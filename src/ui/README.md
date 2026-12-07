@@ -80,12 +80,15 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 
 - `VoiceSessionController` 是唯一持有会话状态的对象；QML 只读属性和调 `Q_INVOKABLE`。
 - 一个 ASR 句柄一个 writer；`end` 必须先于 `stop`。
-- lease 1 s，finishing 6 s，300 s 墙钟。
+- lease 1 s，finishing 6 s，300 s 墙钟；ticket TTL 330 s，比墙钟多 30 s。
 - 快照按 `seq` 去重；`committed_tail` 按 `sid` 去重。
-- `TextDelivery` 已异步化；实现必须回调恰好一次。
+- `TextDelivery` 已异步化；实现必须回调恰好一次；`m_deliveryInFlight` 挡住重复重试。
 - `BrokerTextDelivery` 800 ms 未收到 `commit_result` 返回 `OutcomeUnknown`，不自动重试。
 - `OutcomeUnknown` 不自动重试、不自动复制；`SensitiveBlocked` 不复制。
-- 胶囊 `Qt::WindowDoesNotAcceptFocus`，避免抢焦点导致 ticket 作废。
+- 胶囊 `Qt::WindowDoesNotAcceptFocus`，避免抢焦点导致 ticket 作废；窗口按胶囊/toast 动态 `setMask`，Idle 为 1×1，透明区域输入穿透。
+- UI 用 `QLockFile` 单实例；第二个进程直接退出，不抢 broker socket。
+- 会话中途失败统一走 `failSession()`：停表、`sessionActive=false`、进 Error、再 `cancel()`。
+- `Arming/Recording` 胶囊右侧有“取消”；`OpenSettings` 因设置页未实现，暂显示“知道了”。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
 
-未实现：AT-SPI/libei/剪贴板 sink、Workbench、每会话 nonce、真实 `app_id`、Wayland 验证、真实云端端到端验收。产品级验收前必须补齐；详见 `docs/modules/ui.md`。
+未实现：AT-SPI/libei/剪贴板 sink、Workbench、每会话 nonce、真实 `app_id`、Esc 取消、设置页、Wayland 验证、真实云端端到端验收。产品级验收前必须补齐；详见 `docs/modules/ui.md`。

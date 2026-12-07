@@ -203,6 +203,9 @@ void VoiceSessionController::onFocusOut()
 
 void VoiceSessionController::retryDelivery()
 {
+    if (m_deliveryInFlight) {
+        return;
+    }
     const QString text = m_finalText.trimmed();
     if (text.isEmpty()) {
         // 1014/1012/1007 等启动期错误没有待交付文本；按钮的“重试”只把 UI
@@ -218,6 +221,7 @@ void VoiceSessionController::retryDelivery()
         return;
     }
 
+    m_deliveryInFlight = true;
     QPointer<VoiceSessionController> self(this);
     m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
         if (self) {
@@ -251,6 +255,7 @@ void VoiceSessionController::dismissError()
     clearError();
     invalidateTarget();
     m_sessionActive = false;
+    m_deliveryInFlight = false;
     m_armingTimer.stop();
     setState(SessionState::Idle);
 }
@@ -271,7 +276,7 @@ void VoiceSessionController::onBackendError(int code, const QString &detail)
     if (code == 0) {
         return;
     }
-    setError(code, errorUserText(code), detail, actionForErrorCode(code));
+    failSession(code, errorUserText(code), detail, actionForErrorCode(code));
 }
 
 void VoiceSessionController::onUiTick()
@@ -285,12 +290,8 @@ void VoiceSessionController::onUiTick()
     emit elapsedChanged();
 
     if (m_elapsedMs >= 300000) {
-        m_uiTimer.stop();
-        m_leaseTimer.stop();
-        m_armingTimer.stop();
-        m_backend->cancel();
-        m_sessionActive = false;
-        setError(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"), ErrorAction::Dismiss);
+        failSession(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"),
+                    ErrorAction::Dismiss);
     }
 }
 
@@ -306,11 +307,8 @@ void VoiceSessionController::onLeaseTick()
 void VoiceSessionController::onFinalizeTimeout()
 {
     if (m_state == SessionState::Finalizing) {
-        m_backend->cancel();
-        m_sessionActive = false;
-        m_armingTimer.stop();
-        setError(UI_ERR_FINALIZE_TIMEOUT, QStringLiteral("没等到最终结果"),
-                 QStringLiteral("finishing timeout > 6.0 s"), ErrorAction::Dismiss);
+        failSession(UI_ERR_FINALIZE_TIMEOUT, QStringLiteral("没等到最终结果"),
+                    QStringLiteral("finishing timeout > 6.0 s"), ErrorAction::Dismiss);
     }
 }
 
@@ -324,14 +322,9 @@ void VoiceSessionController::onArmingTimeout()
     if (!m_sessionActive || m_state != SessionState::Arming) {
         return;
     }
-    m_armingTimer.stop();
-    m_uiTimer.stop();
-    m_leaseTimer.stop();
-    m_backend->cancel();
-    m_sessionActive = false;
-    setError(1012, errorUserText(1012),
-             QStringLiteral("%1 ms 内没有进入 streaming").arg(m_armingTimer.interval()),
-             actionForErrorCode(1012));
+    failSession(1012, errorUserText(1012),
+                QStringLiteral("%1 ms 内没有进入 streaming").arg(m_armingTimer.interval()),
+                actionForErrorCode(1012));
 }
 
 void VoiceSessionController::setState(SessionState state)
@@ -380,6 +373,29 @@ void VoiceSessionController::setError(int code,
     qWarning().noquote() << "voice-ui: error" << code << detail;
     emit errorChanged();
     setState(SessionState::Error);
+}
+
+void VoiceSessionController::failSession(int code,
+                                         const QString &userText,
+                                         const QString &detail,
+                                         ErrorAction action)
+{
+    if (m_state == SessionState::Error) {
+        return;
+    }
+    // 所有“会话中途失败”走这里：先停本端计时、清 sessionActive、进入 Error，
+    // 再取消后端。先置 Error 是为了让 cancel() 同步回推的失败快照直接返回，
+    // 不会递归；也不会留下“UI 已报错、ASR 还在跑”的半开状态。
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    m_armingTimer.stop();
+    m_sessionActive = false;
+    // 先置 Error，避免 cancel() 同步回推的失败快照再次进入本函数。
+    setError(code, userText, detail, action);
+    if (m_backend) {
+        m_backend->cancel();
+    }
 }
 
 void VoiceSessionController::applySnapshot(const QJsonObject &root)
@@ -453,14 +469,15 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         return;
     }
     if (asrState == QStringLiteral("failed")) {
-        m_uiTimer.stop();
-        m_leaseTimer.stop();
-        m_finalizeTimer.stop();
-        m_armingTimer.stop();
-        setError(errorCode > 0 ? errorCode : 1008,
-                 errorUserText(errorCode > 0 ? errorCode : 1008),
-                 errorMessage,
-                 actionForErrorCode(errorCode > 0 ? errorCode : 1008));
+        // dismissError 会 cancel 旧任务；如果旧任务的 failed 快照在复位后才到，
+        // 此时 Idle 且没有活跃会话，不能把已经复位掉的错误再弹回来。
+        if (!m_sessionActive && m_state == SessionState::Idle) {
+            return;
+        }
+        failSession(errorCode > 0 ? errorCode : 1008,
+                    errorUserText(errorCode > 0 ? errorCode : 1008),
+                    errorMessage,
+                    actionForErrorCode(errorCode > 0 ? errorCode : 1008));
         return;
     }
     if (asrState == QStringLiteral("idle")) {
@@ -503,6 +520,10 @@ void VoiceSessionController::finishSession()
 
 void VoiceSessionController::deliverFinal()
 {
+    if (m_deliveryInFlight) {
+        return;
+    }
+    m_deliveryInFlight = true;
     const QString text = m_finalText.trimmed();
     QPointer<VoiceSessionController> self(this);
     m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
@@ -514,6 +535,7 @@ void VoiceSessionController::deliverFinal()
 
 void VoiceSessionController::handleDelivery(const DeliveryResult &result)
 {
+    m_deliveryInFlight = false;
     m_lastDelivery = result;
     m_deliveryOutcome = outcomeName(result.outcome);
     m_deliveryDetail = result.detail;

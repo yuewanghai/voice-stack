@@ -15,13 +15,21 @@ void MockTextDelivery::deliver(const QString &text,
     m_lastText = text;
     m_lastAppId = ticket.appId;
 
+    auto finish = [this, callback](const DeliveryResult &r) {
+        if (m_defer) {
+            m_pending.append([callback, r]() { callback(r); });
+        } else {
+            callback(r);
+        }
+    };
+
     DeliveryResult r;
     r.text = text;
 
     if (ticket.sensitive) {
         r.outcome = DeliveryOutcome::SensitiveBlocked;
         r.detail = QStringLiteral("敏感输入框");
-        callback(r);
+        finish(r);
         return;
     }
     if (!ticket.isValid()) {
@@ -29,7 +37,7 @@ void MockTextDelivery::deliver(const QString &text,
         r.detail = QStringLiteral("ticket 缺失或已过期");
         r.retryable = true;
         r.autoCopyAllowed = true;
-        callback(r);
+        finish(r);
         return;
     }
     if (m_forceOutcome != DeliveryOutcome::None) {
@@ -38,13 +46,22 @@ void MockTextDelivery::deliver(const QString &text,
         r.retryable = (m_forceOutcome == DeliveryOutcome::TargetUnavailable);
         r.autoCopyAllowed = (m_forceOutcome != DeliveryOutcome::SensitiveBlocked
                              && m_forceOutcome != DeliveryOutcome::OutcomeUnknown);
-        callback(r);
+        finish(r);
         return;
     }
 
     r.outcome = DeliveryOutcome::Inserted;
     r.detail = QStringLiteral("已写入 %1").arg(ticket.appId);
-    callback(r);
+    finish(r);
+}
+
+void MockTextDelivery::completeNext()
+{
+    if (m_pending.isEmpty()) {
+        return;
+    }
+    auto callback = m_pending.takeFirst();
+    callback();
 }
 
 void MockTextDelivery::copy(const QString &text, DeliveryCallback callback)

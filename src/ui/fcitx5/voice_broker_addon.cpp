@@ -52,7 +52,8 @@ using fcitx::Key;
 using fcitx::TrackableObjectReference;
 
 constexpr int kReconnectDelayUs = 1000 * 1000;
-constexpr int kTicketTtlSeconds = 300;
+// Controller 的硬上限是 300 s；ticket 多留 30 s，避免长口述在 commit 前刚好过期。
+constexpr int kTicketTtlSeconds = 330;
 // X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
 // 若期间收到 press，则判定为自动重复并取消这次 release。
 constexpr int kReleaseDelayMs = 60;

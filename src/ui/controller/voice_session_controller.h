@@ -98,6 +98,8 @@ private:
     void clearSessionText();
     void clearError();
     void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
+    // 统一失败收口：停表、取消后端、清 sessionActive，再进入 Error。
+    void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
     void applySnapshot(const QJsonObject &root);
     void finishSession();
     void deliverFinal();
@@ -132,6 +134,8 @@ private:
     bool m_finished = false;
     // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
     bool m_sessionActive = false;
+    // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
+    bool m_deliveryInFlight = false;
 };
 
 } // namespace voice::ui

@@ -24,6 +24,8 @@ private slots:
     void sensitiveTicketBlocksWithoutCopy();
     void outcomeUnknownDoesNotAutoRetry();
     void explicitRetryIsCounted();
+    void doubleRetryWaitsForResult();
+    void dismissIgnoresStaleFailure();
 
 private:
     void startRecording();
@@ -205,6 +207,41 @@ void UiContractTest::explicitRetryIsCounted()
 
     m_controller->retryDelivery();
     QCOMPARE(m_delivery->deliverCalls(), 2);
+}
+
+void UiContractTest::dismissIgnoresStaleFailure()
+{
+    m_controller->onHotkeyPressed();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    m_backend->publishFailure(1014, QStringLiteral("capture lost"));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    m_controller->dismissError();
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+
+    // dismiss 已经 cancel 旧任务；旧任务的 failed 快照晚到不能把错误弹回来。
+    m_backend->publishFailure(1014, QStringLiteral("stale capture lost"));
+    QTest::qWait(80);
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+
+void UiContractTest::doubleRetryWaitsForResult()
+{
+    m_delivery->setDefer(true);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    QTRY_COMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_delivery->pendingCalls(), 1);
+
+    // 结果未返回前双击重试不能发第二次交付。
+    m_controller->retryDelivery();
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
 }
 
 QTEST_GUILESS_MAIN(UiContractTest)

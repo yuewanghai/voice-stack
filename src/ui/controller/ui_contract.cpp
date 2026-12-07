@@ -65,7 +65,7 @@ QString errorUserText(int code)
 {
     switch (code) {
     case 1006:
-        return QStringLiteral("密钥失效，语音输入暂不可用");
+        return QStringLiteral("密钥失效，请检查 DASHSCOPE_API_KEY");
     case 1007:
         return QStringLiteral("网络中断，请重试");
     case 1008:
@@ -79,9 +79,9 @@ QString errorUserText(int code)
     case 1014:
         return QStringLiteral("麦克风连接中断");
     case 2001:
-        return QStringLiteral("未找到麦克风");
+        return QStringLiteral("未找到麦克风，请检查系统输入设备");
     case 2002:
-        return QStringLiteral("没有麦克风权限");
+        return QStringLiteral("没有麦克风权限，请在系统设置中授权");
     default:
         return QStringLiteral("语音输入暂时不可用");
     }

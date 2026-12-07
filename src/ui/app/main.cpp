@@ -11,13 +11,21 @@
 #include <QCommandLineOption>
 #include <QDebug>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLockFile>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickView>
+#include <QRegion>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+
+#include <QtMath>
+#include <unistd.h>
 
 #include <memory>
 
@@ -28,6 +36,20 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("voice-stack-ui"));
     app.setApplicationDisplayName(QStringLiteral("Voice Stack UI"));
+
+    // 单实例锁：第二个进程直接退出，避免它 removeServer() 把已有 UI 的
+    // broker socket 抢走。激活已有窗口留到托盘/服务化时再做。
+    QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtimeDir.isEmpty()) {
+        runtimeDir = QDir::tempPath();
+    }
+    QLockFile instanceLock(runtimeDir
+                           + QStringLiteral("/voice-stack-ui-%1.lock")
+                                 .arg(static_cast<qint64>(getuid())));
+    if (!instanceLock.tryLock(0)) {
+        qInfo("voice-ui: already running; second instance exits");
+        return 0;
+    }
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("voice-stack 5.0 UI 骨架"));
@@ -116,6 +138,48 @@ int main(int argc, char *argv[])
                          available.bottom() - view.height() + 1);
     }
     view.show();
+
+    // 透明窗口默认仍然接收整块 760×150 的鼠标事件；按 QML 里实际可见的
+    // 胶囊和 toast 设置输入/绘制 mask，其余区域让点击穿透到下面的应用。
+    QQuickItem *rootItem = view.rootObject();
+    QQuickItem *capsuleItem = rootItem
+        ? rootItem->findChild<QQuickItem *>(QStringLiteral("capsule"))
+        : nullptr;
+    QQuickItem *toastItem = rootItem
+        ? rootItem->findChild<QQuickItem *>(QStringLiteral("toast"))
+        : nullptr;
+    auto updateInputMask = [&view, rootItem, capsuleItem, toastItem]() {
+        if (!rootItem) {
+            return;
+        }
+        QRegion region;
+        auto addItem = [&region, rootItem](QQuickItem *item) {
+            if (!item || !item->isVisible()) {
+                return;
+            }
+            const QPointF origin = item->mapToItem(rootItem, QPointF(0, 0));
+            region += QRect(qCeil(origin.x()), qCeil(origin.y()),
+                            qCeil(item->width()), qCeil(item->height()));
+        };
+        addItem(capsuleItem);
+        addItem(toastItem);
+        // 空 mask 在部分平台会变成不可见；留 1×1 像素保证窗口存在但不拦截点击。
+        if (region.isEmpty()) {
+            region = QRegion(0, 0, 1, 1);
+        }
+        view.setMask(region);
+    };
+    QObject::connect(&controller, &VoiceSessionController::stateChanged,
+                     &view, updateInputMask);
+    for (QQuickItem *item : {capsuleItem, toastItem}) {
+        if (!item) {
+            continue;
+        }
+        QObject::connect(item, &QQuickItem::widthChanged, &view, updateInputMask);
+        QObject::connect(item, &QQuickItem::heightChanged, &view, updateInputMask);
+        QObject::connect(item, &QQuickItem::visibleChanged, &view, updateInputMask);
+    }
+    QTimer::singleShot(0, &view, updateInputMask);
 
     if (parser.isSet(demoOption)) {
         QTimer::singleShot(600, &controller, &VoiceSessionController::onHotkeyPressed);

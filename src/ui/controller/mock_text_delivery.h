@@ -3,6 +3,10 @@
 
 #include "text_delivery.h"
 
+#include <functional>
+
+#include <QVector>
+
 namespace voice::ui {
 
 /**
@@ -24,17 +28,23 @@ public:
 
     void setForceOutcome(DeliveryOutcome outcome) { m_forceOutcome = outcome; }
     void clearForceOutcome() { m_forceOutcome = DeliveryOutcome::None; }
+    // 延迟回调，用于验证“结果未返回前不允许重复交付”。
+    void setDefer(bool defer) { m_defer = defer; }
+    void completeNext();
     int deliverCalls() const { return m_deliverCalls; }
     int copyCalls() const { return m_copyCalls; }
+    int pendingCalls() const { return m_pending.size(); }
     QString lastText() const { return m_lastText; }
     QString lastAppId() const { return m_lastAppId; }
 
 private:
     DeliveryOutcome m_forceOutcome = DeliveryOutcome::None;
+    bool m_defer = false;
     int m_deliverCalls = 0;
     int m_copyCalls = 0;
     QString m_lastText;
     QString m_lastAppId;
+    QVector<std::function<void()>> m_pending;
 };
 
 } // namespace voice::ui

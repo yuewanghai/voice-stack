@@ -7,6 +7,7 @@ Item {
 
     Capsule {
         id: capsule
+        objectName: "capsule"
         controller: voiceController
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -15,6 +16,7 @@ Item {
 
     Rectangle {
         id: toast
+        objectName: "toast"
         width: Math.min(520, toastText.implicitWidth + 32)
         height: 34
         radius: 8

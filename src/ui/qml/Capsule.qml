@@ -80,13 +80,29 @@ Item {
         Text {
             id: timer
             anchors.right: parent.right
-            anchors.rightMargin: 18
+            anchors.rightMargin: 60
             anchors.verticalCenter: dot.verticalCenter
             visible: root.state === "Recording" || root.state === "Finalizing"
             text: mmss(root.elapsedMs)
             color: "#646A73"
             font.pixelSize: 12
             font.family: "monospace"
+        }
+
+        Text {
+            id: cancelAction
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            anchors.verticalCenter: dot.verticalCenter
+            text: "取消"
+            color: "#8F959E"
+            font.pixelSize: 12
+            visible: root.state === "Recording" || root.state === "Arming"
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: controller.onCancel()
+            }
         }
 
         Row {
@@ -168,7 +184,8 @@ Item {
                 radius: 7
                 color: "#F2F5FA"
                 visible: root.errorAction === "OpenSettings"
-                Text { anchors.centerIn: parent; text: "设置"; color: "#4D6BFE"; font.pixelSize: 12 }
+                // 设置页还没有落地；先给一个诚实的“知道了”，避免假入口。
+                Text { anchors.centerIn: parent; text: "知道了"; color: "#4D6BFE"; font.pixelSize: 12 }
                 MouseArea { anchors.fill: parent; onClicked: controller.dismissError() }
             }
 

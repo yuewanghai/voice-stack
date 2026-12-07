@@ -189,7 +189,7 @@ sequenceDiagram
 ### 5.3 addon 的 ticket 与校验
 
 - `EventType::InputContextFocusIn` 时 `context->watch()`，`focus_epoch++`，清空旧 ticket。
-- F8 按下时生成 `ticket_id = UUID`，`created_at` 为 UTC，`expires_at = created_at + 300 s`；`sensitive` 取 `CapabilityFlag::PasswordOrSensitive`。
+- F8 按下时生成 `ticket_id = UUID`，`created_at` 为 UTC，`expires_at = created_at + 330 s`；`sensitive` 取 `CapabilityFlag::PasswordOrSensitive`。330 s 比 Controller 的 300 s 会话硬上限多 30 s，避免长口述在最终 commit 前刚好过期。
 - F8 在 `EventWatcherPhase::PreInputMethod` 截获；只有 `connected`、`keyEvent.inputContext()` 有效且 `hasFocus()` 时才 `filterAndAccept()`。UI 不在线时 F8 原样放行，避免变成死键。
 - `onKeyEvent` 以 `keyEvent.inputContext()` 为权威，不依赖 FocusIn 事件先到。context 变化时更新 `m_context`、`focus_epoch++`、清 ticket；如果 `m_keyHeld` 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 `focus_out` 取消。
 - X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。
@@ -297,9 +297,27 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 - 恢复源节点后按 F8：控制器清错并 `asr start dispatch rc=0`，说明热键重试路径成立；但本夹具重载 `module-pipe-source` 后第二次采集仍报 1014，虚拟源不能替代物理 DM30 的热插拔验收。
 - `voice-ui-tests` 新增 `hotkeyRetryAfterCaptureLost`：Mock 推 1014 失败快照后，再按 F8 能进入新 `Recording`，`dispatch_start` 至少 2 次。
 
+### 5.10 HUD 输入穿透、单实例与错误收口
+
+本轮把 HUD 从“视觉透明”推进到“输入透明”，并补了单实例、统一错误收口、交付防重入和取消入口。
+
+**输入穿透**：`QQuickView` 仍是 760×150 的透明窗口，但 `main.cpp` 会按 QML 里 `objectName=capsule` / `objectName=toast` 的实际可见区域动态 `setMask()`。胶囊和 toast 之外的区域不接收鼠标，点击会落到下面的目标应用；Idle 且 toast 已消失时 mask 缩成 1×1，窗口存在但不拦截任何点击。X11 下用 `xwininfo -shape` 验证：录音态 shape 为 `460x68+150+68`，Idle 为 `1x1+0+0`。
+
+**单实例**：`main.cpp` 在 `QStandardPaths::RuntimeLocation` 下拿 `voice-stack-ui-<uid>.lock`（`QLockFile`）。第二个进程拿不到锁就打印 `already running; second instance exits` 并返回 0，不再执行 `TargetBrokerServer::removeServer()` 抢走第一个进程的 socket。验证：第一个 `--demo` 运行中启动第二个，第二个退出码 0、进程数仍为 1。
+
+**错误统一收口**：Controller 新增 `failSession(code, text, detail, action)`。所有会话中途失败——`onBackendError`、快照 `failed`、Arming 8 s 超时、6 s 收尾超时、300 s 硬上限——都先停 `m_uiTimer/m_leaseTimer/m_finalizeTimer/m_armingTimer`、把 `m_sessionActive=false`、进入 `Error`，再 `backend->cancel()`。先置 Error 是为了让 `cancel()` 同步回推的失败快照直接返回，不递归。这样不会留下“UI 已报错、ASR 还在跑”的半开状态。`dismissError()` 之后旧任务的 `failed` 快照如果晚到，`Idle + 无活跃会话` 会被忽略，不会把已复位错误再弹回来。
+
+**交付防重入**：`retryDelivery()` 和 `deliverFinal()` 共用 `m_deliveryInFlight`。结果未返回前再次点“重试”不会发第二次 commit；`handleDelivery()` 和 `dismissError()` 清位。测试用 `MockTextDelivery::setDefer(true)` 挂起回调，验证双击重试只产生 1 次交付。
+
+**取消入口**：胶囊右侧在 `Arming/Recording` 显示“取消”，点击走 `controller.onCancel()`；`timer` 右移 60 px 给它让位。Esc 取消和 addon 侧 Esc 仍未实现。
+
+**设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
+
+回归：`voice-ui-tests` 从 10 个用例增至 14 个（新增 `doubleRetryWaitsForResult`、`dismissIgnoresStaleFailure`），全部通过；`voice-ui-broker-tests` 7 个通过；HUD mask 与单实例已在本机 X11 上验证。
+
 ## 6. HUD 实现
 
-窗口是 760×150 透明 `QQuickView`，`Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus`，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。
+窗口是 760×150 透明 `QQuickView`，`Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus`，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 `setMask()`，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。
 
 | 态 | 胶囊尺寸 | 内容 |
 | --- | --- | --- |
@@ -313,9 +331,10 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 - 宽度/高度用 140 ms `OutCubic` 动画，避免状态切换跳动。
 - 12 格电平按 `level` 0–12 填色；未达到的格子用 `#E5E7EB`。
 - partial 单行 `elide: Text.ElideRight`，不滚动、不换行。
-- 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示设置，其他显示关闭/知道了。
+- 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示“知道了”（设置页未实现，只关闭错误），其他显示关闭/知道了。
+- `Arming/Recording` 时胶囊右侧显示“取消”，点击立即 `onCancel()`；`Finalizing` 不显示取消，避免 final 已产生后误取消。
 - 底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。
-- `Idle/Disabled` 时胶囊整体隐藏；窗口仍保留，便于下次按下立即显示。
+- `Idle/Disabled` 时胶囊整体隐藏，mask 缩成 1×1；窗口仍保留，便于下次按下立即显示。
 
 视觉 token 与旧设计一致：`#FFFFFF` 卡片、`#E5E7EB` 边框、`#1F2329` 主文字、`#646A73` 次要文字、`#4D6BFE` 强调、`#F54A45` 录音红、`#FF8800` 错误橙；12 px 圆角、13–14 px 主字号。浅色、紧凑，不使用深色底和大面积渐变。
 
@@ -413,7 +432,8 @@ signals:
 | 没有 Workbench | 无转写时间线和诊断面板 | V1 可先做只读 QML 面板 |
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
-| 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | capture 前加能量/VAD 门控，保留 256 ms pre-roll |
+| 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | 用户已决定 5.0 不做 VAD 门控；只保留旁路能量/静音观测，不切音频、不替代服务端降噪。若后续要做，先以只读指标验证收益 |
+| 设置页未实现 | 1006/2001/2002 只能提示“知道了”，用户仍需自己去改环境变量或系统设备 | 做最小设置页：API Key、输入设备、热键；在此之前不把按钮伪装成设置入口 |
 | 焦点宽限只覆盖单一 X11 目标 | 多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证 | 保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参 |
 | 断网/拔麦恢复只做了 1014 注入 | 1014 已能上报并热键重试；1006/1007 跨任务恢复、物理 DM30 热插拔未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入；ASR 当前重连只恢复链路，不恢复旧 task |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
@@ -422,13 +442,14 @@ signals:
 
 ### 9.1 后续加固优先级
 
-1. **P0 端侧 VAD + 硬会话上限**：静音不上传；超过单次上限强制 `stop`，不依赖租约。
-2. **P0 断网恢复语义**：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。
+1. **P0 断网恢复语义**：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。
+2. **P1 设置页**：API Key、输入设备、热键的最小可操作入口；在此之前错误动作只做“知道了”。
 3. **P1 热键可配置 + 冲突检测**：F8 与 OpenLess 等 addon 冲突时能改键。
 4. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
-5. **P1 单实例与打包**：UI 单实例锁、addon 安装/卸载、用户级服务守护。
+5. **P1 打包与守护**：addon 安装/卸载、用户级服务守护；UI 单实例已落地，剩余是分发和自启动。
+6. **P2 静音观测**：不做 VAD 音频门控；只在旁路统计静音时长/上传字节，给成本与隐私决策提供数据。
 
-启动看门狗和 400 ms 焦点宽限已在 `d30711e` 落地；剩余 P0 是 VAD 与断网/拔麦恢复。
+启动看门狗、400 ms 焦点宽限、HUD 输入穿透、单实例、统一错误收口、交付防重入和取消入口已落地；剩余 P0 是断网/物理拔麦恢复。
 
 ## 10. 验收口径
 
