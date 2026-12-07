@@ -15,6 +15,7 @@ private slots:
     void cleanup();
 
     void beginAndStopOrder();
+    void shortPressStopsWithoutWaitingLease();
     void normalSessionDeliversOnce();
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
@@ -77,6 +78,19 @@ void UiContractTest::beginAndStopOrder()
     QVERIFY(dispatchStart > captureBegin);
     QVERIFY(captureEnd >= 0);
     QVERIFY(dispatchStop > captureEnd);
+}
+
+void UiContractTest::shortPressStopsWithoutWaitingLease()
+{
+    // 真实后端 start 后可能先推 idle；短按在 streaming 之前松键，不能因此丢掉 stop。
+    m_backend->setStartWithIdleSnapshot(true);
+    m_controller->onHotkeyPressed();
+    m_controller->onHotkeyReleased();
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    const QStringList calls = m_backend->calls();
+    QVERIFY(calls.contains(QStringLiteral("capture_end")));
+    QVERIFY(calls.contains(QStringLiteral("dispatch_stop")));
 }
 
 void UiContractTest::normalSessionDeliversOnce()

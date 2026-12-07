@@ -65,6 +65,7 @@ void VoiceSessionController::shutdown()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_sessionActive = false;
     if (m_backend) {
         m_backend->shutdown();
     }
@@ -93,10 +94,11 @@ void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive,
 
 void VoiceSessionController::onHotkeyPressed()
 {
-    if (m_state != SessionState::Idle) {
+    if (m_state != SessionState::Idle || m_sessionActive) {
         return;
     }
 
+    m_sessionActive = true;
     clearSessionText();
     clearError();
     m_finished = false;
@@ -104,6 +106,7 @@ void VoiceSessionController::onHotkeyPressed()
 
     const int rc = m_backend->beginSession();
     if (rc != 0) {
+        m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("begin rc=%1").arg(rc), actionForErrorCode(rc));
         return;
     }
@@ -116,7 +119,10 @@ void VoiceSessionController::onHotkeyPressed()
 
 void VoiceSessionController::onHotkeyReleased()
 {
-    if (m_state != SessionState::Arming && m_state != SessionState::Recording) {
+    // 以“会话是否活跃”为准，而不是只看 UI 状态：真实后端启动时可能先推一帧
+    // idle 快照，把 Arming 暂时压回 Idle；短按若按状态判断会被丢掉，留下
+    // 一个直到租约到期才收尾的会话。
+    if (!m_sessionActive || m_state == SessionState::Error || m_state == SessionState::Finalizing) {
         return;
     }
 
@@ -126,6 +132,7 @@ void VoiceSessionController::onHotkeyReleased()
 
     const int rc = m_backend->endAndStop();
     if (rc != 0) {
+        m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("endAndStop rc=%1").arg(rc), actionForErrorCode(rc));
         return;
     }
@@ -143,6 +150,7 @@ void VoiceSessionController::onCancel()
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
     m_backend->cancel();
+    m_sessionActive = false;
     clearSessionText();
     clearError();
     invalidateTarget();
@@ -165,6 +173,7 @@ void VoiceSessionController::onFocusOut()
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
     m_backend->cancel();
+    m_sessionActive = false;
     clearSessionText();
     clearError();
     invalidateTarget();
@@ -214,6 +223,7 @@ void VoiceSessionController::dismissError()
 {
     clearError();
     invalidateTarget();
+    m_sessionActive = false;
     setState(SessionState::Idle);
 }
 
@@ -250,6 +260,7 @@ void VoiceSessionController::onUiTick()
         m_uiTimer.stop();
         m_leaseTimer.stop();
         m_backend->cancel();
+        m_sessionActive = false;
         setError(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"), ErrorAction::Dismiss);
     }
 }
@@ -267,6 +278,7 @@ void VoiceSessionController::onFinalizeTimeout()
 {
     if (m_state == SessionState::Finalizing) {
         m_backend->cancel();
+        m_sessionActive = false;
         setError(UI_ERR_FINALIZE_TIMEOUT, QStringLiteral("没等到最终结果"),
                  QStringLiteral("finishing timeout > 6.0 s"), ErrorAction::Dismiss);
     }
@@ -400,7 +412,7 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
     if (asrState == QStringLiteral("idle")) {
         if (m_state == SessionState::Finalizing || m_endedSeq > 0) {
             finishSession();
-        } else if (m_state == SessionState::Arming) {
+        } else if (m_state == SessionState::Arming && !m_sessionActive) {
             setState(SessionState::Idle);
         }
         if (errorCode > 0 && m_finalText.trimmed().isEmpty()
@@ -416,6 +428,7 @@ void VoiceSessionController::finishSession()
         return;
     }
     m_finished = true;
+    m_sessionActive = false;
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();

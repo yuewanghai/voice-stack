@@ -125,6 +125,8 @@ private:
     QHash<int, QString> m_committedById;
     int m_endedSeq = 0;
     bool m_finished = false;
+    // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
+    bool m_sessionActive = false;
 };
 
 } // namespace voice::ui

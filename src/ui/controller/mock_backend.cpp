@@ -58,7 +58,8 @@ int MockBackend::beginSession()
     m_stateSeq = 0;
     m_partialTick = 0;
 
-    publish(QStringLiteral("starting"), QString(), QString(), 0, 0);
+    publish(m_startWithIdleSnapshot ? QStringLiteral("idle") : QStringLiteral("starting"),
+            QString(), QString(), 0, 0);
     m_streamTimer.start(120);
     return 0;
 }
