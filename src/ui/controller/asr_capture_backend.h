@@ -54,6 +54,7 @@ private:
     int routeTo(int slot);
     int beginCaptureOn(int slot);
     void prewarmSlot(int slot);
+    bool slotPrewarmReady(int slot) const;
 
     qwen_asr *m_asr[2] = {nullptr, nullptr};
     HandleCtx m_ctx[2];
@@ -68,8 +69,10 @@ private:
     bool m_captureRecording = false;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
     bool m_prearmed = false;
-    // 备用句柄至少预连接这么久后，才允许“按下即切”，避免握手尚未完成就 start。
-    qint64 m_spareReadyAfter = 0;
+    // 备用句柄的真实预连接就绪由 ASR stats 的 prewarm_ready 提供；这里只保留
+    // 一个看门狗兜底，防止旧库/异常路径把 overlap 永久关死。
+    qint64 m_spareReadyFallback = 0;
+    bool m_awaitingStart[2] = {false, false};
 
     // 每个句柄的已提交文本，用于旧句柄切走后拼出完整 final。
     QString m_text[2];

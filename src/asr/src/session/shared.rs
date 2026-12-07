@@ -47,6 +47,8 @@ pub(crate) struct SessionShared {
     /// 本任务内待发帧数峰值（3.0.6）：入队后由 `refresh_depth` 采样，任务启动时归零。
     /// 用于回答“排空是否跟上”——`queue_depth` 只给快照，抓不到瞬时的积压尖峰。
     lag_frames: AtomicU64,
+    /// 预连接是否已完成且仍空闲。只用于宿主选择备用槽，不参与任务状态判定。
+    prewarm_ready: AtomicBool,
 }
 
 /// `qwen_asr_session_get_stats` 的取值快照；字段语义与 C 侧 `QwenAsrStats` 一一对应。
@@ -64,6 +66,7 @@ pub(crate) struct StatsSnapshot {
     pub intermediates_coalesced: u64,
     pub pong_late_count: u64,
     pub lag_frames: u64,
+    pub prewarm_ready: bool,
 }
 
 impl SessionShared {
@@ -96,6 +99,7 @@ impl SessionShared {
             intermediates_coalesced: AtomicU64::new(0),
             pong_late_count: AtomicU64::new(0),
             lag_frames: AtomicU64::new(0),
+            prewarm_ready: AtomicBool::new(false),
         })
     }
 
@@ -112,6 +116,15 @@ impl SessionShared {
 
     pub(crate) fn set_conn(&self, conn: ConnState) {
         *self.conn.lock().unwrap() = conn;
+    }
+
+    /// 预连接完成标记：只在链路已建立且任务仍 Idle 时为真。
+    pub(crate) fn set_prewarm_ready(&self, ready: bool) {
+        self.prewarm_ready.store(ready, Ordering::Release);
+    }
+
+    pub(crate) fn prewarm_ready(&self) -> bool {
+        self.prewarm_ready.load(Ordering::Acquire)
     }
 
     pub(crate) fn set_task(&self, task: TaskState) {
@@ -227,6 +240,7 @@ impl SessionShared {
             intermediates_coalesced: self.intermediates_coalesced.load(Ordering::Relaxed),
             pong_late_count: self.pong_late_count.load(Ordering::Relaxed),
             lag_frames: self.lag_frames.load(Ordering::Relaxed),
+            prewarm_ready: self.prewarm_ready(),
         }
     }
 

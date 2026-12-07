@@ -11,6 +11,12 @@
 
 namespace voice::ui {
 
+namespace {
+// Finalizing 里“按下又松开”的最短有效按住时长。短于它的更像是误触，
+// 不替用户在旧 final 之后再开一段空会话；真实短词（“好/行”）通常 >100 ms。
+constexpr int kPendingReleaseMinHoldMs = 90;
+} // namespace
+
 VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
                                                TextDelivery *delivery,
                                                QObject *parent)
@@ -114,7 +120,11 @@ void VoiceSessionController::onHotkeyPressed()
     qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch();
     // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
     if (m_state == SessionState::Cancelling) {
+        if (!m_restartPending) {
+            m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
+        }
         m_restartPending = true;
+        m_restartReleased = false;
         return;
     }
     // 松键后旧任务还在 final/交付：第二次按下不能丢。先排队，等旧会话真正
@@ -127,10 +137,16 @@ void VoiceSessionController::onHotkeyPressed()
             && !m_deferredDeliveryInFlight) {
             qInfo().noquote() << "voice-ui: evt overlap_start"
                               << QDateTime::currentMSecsSinceEpoch();
+            m_restartPending = false;
+            m_restartReleased = false;
             startSession(true);
             return;
         }
+        if (!m_restartPending) {
+            m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
+        }
         m_restartPending = true;
+        m_restartReleased = false;
         // 单句柄回退：先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
         // 旧 final/commit 完成后再 dispatch(start)，不丢第二段开头。
         if (m_prearmEnabled && m_backend) {
@@ -149,7 +165,9 @@ void VoiceSessionController::onHotkeyPressed()
     if (m_state == SessionState::Error
         && m_error.action == ErrorAction::Retry
         && m_finalText.trimmed().isEmpty()) {
+        m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
         m_restartPending = true;
+        m_restartReleased = false;
         dismissError();
         // Mock 的 cancel 是同步的，dismissError 里可能已经完成了重启；
         // 真实后端异步时由 idle/超时回调完成。
@@ -180,6 +198,7 @@ void VoiceSessionController::startSession(bool overlap)
                           << QDateTime::currentMSecsSinceEpoch();
     }
     m_restartPending = false;
+    m_restartReleased = false;
     m_sessionActive = true;
     m_sessionTarget = m_target;
     clearSessionText();
@@ -190,8 +209,10 @@ void VoiceSessionController::startSession(bool overlap)
 
     const int rc = m_backend->beginSession();
     if (rc != 0) {
-        m_sessionActive = false;
-        setError(rc, errorUserText(rc), QStringLiteral("begin rc=%1").arg(rc), actionForErrorCode(rc));
+        // begin 失败时后端可能仍留着上一任务（例如 1003）；必须 cancel 收口，
+        // 否则 UI 已报错、ASR 还占着麦克风，下一次按 F8 也恢复不了。
+        failSession(rc, errorUserText(rc), QStringLiteral("begin rc=%1").arg(rc),
+                    actionForErrorCode(rc));
         return;
     }
 
@@ -205,10 +226,18 @@ void VoiceSessionController::startSession(bool overlap)
 void VoiceSessionController::onHotkeyReleased()
 {
     m_keyDown = false;
-    // 第二段在 Finalizing 里按下又松开：放弃预开采集，旧会话继续收尾。
+    // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
+    // 等旧 final 后补一段 start→stop；短按则当作误触，放弃预开采集。
     if (m_state == SessionState::Finalizing) {
         if (m_restartPending) {
-            clearRestartPending();
+            const qint64 held = QDateTime::currentMSecsSinceEpoch() - m_restartPressedAt;
+            if (held >= kPendingReleaseMinHoldMs) {
+                m_restartReleased = true;
+                qInfo().noquote() << "voice-ui: evt pending_released" << held;
+            } else {
+                qInfo().noquote() << "voice-ui: evt pending_too_short" << held;
+                clearRestartPending();
+            }
         } else if (m_backend) {
             m_backend->discardPrearm();
         }
@@ -371,9 +400,18 @@ void VoiceSessionController::settleAndMaybeRestart()
     if (m_state != SessionState::Idle || m_sessionActive) {
         return;
     }
-    if (m_restartPending && m_keyDown) {
+    if (m_restartPending && (m_keyDown || m_restartReleased)) {
+        const bool released = !m_keyDown && m_restartReleased;
         m_restartPending = false;
+        m_restartReleased = false;
         startSession();
+        // 这段的按下已经结束：把预开采集 ring 里的音频当成一个完整短会话，
+        // 立即 start→stop，而不是再等用户按住。
+        if (released && m_sessionActive && m_state != SessionState::Error) {
+            qInfo().noquote() << "voice-ui: evt pending_segment_stop"
+                              << QDateTime::currentMSecsSinceEpoch();
+            onHotkeyReleased();
+        }
     } else {
         clearRestartPending();
     }
@@ -382,6 +420,7 @@ void VoiceSessionController::settleAndMaybeRestart()
 void VoiceSessionController::clearRestartPending()
 {
     m_restartPending = false;
+    m_restartReleased = false;
     if (m_backend) {
         m_backend->discardPrearm();
     }

@@ -101,6 +101,7 @@ ErrorAction actionForErrorCode(int code)
     case 1009:
     case 1012:
     case 1014:
+    case 1003:
         return ErrorAction::Retry;
     case 1013:
         return ErrorAction::Dismiss;

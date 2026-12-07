@@ -146,9 +146,9 @@ bool AsrCaptureBackend::initialize(QString *error)
         return false;
     }
 
-    // 备用句柄先握手，不 run-task；握手通常 150–160 ms，给 250 ms 的宽限。
+    // 备用句柄先握手，不 run-task；是否可切换由 stats 的 prewarm_ready 决定。
     prewarmSlot(m_spareSlot);
-    m_spareReadyAfter = QDateTime::currentMSecsSinceEpoch() + 250;
+    m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
     return true;
 }
 
@@ -180,6 +180,14 @@ bool AsrCaptureBackend::canStartOverlap() const
     if (!m_asr[0] || !m_asr[1] || !m_capture) {
         return false;
     }
+    const bool ready = (m_spareSlot >= 0) && slotPrewarmReady(m_spareSlot);
+    qDebug().noquote() << "voice-ui: overlap_gate"
+                       << "drain" << m_drainingSlot
+                       << "spare" << m_spareSlot
+                       << "active" << m_activeSlot
+                       << "taskA" << m_taskActive[m_activeSlot]
+                       << "taskS" << (m_spareSlot >= 0 ? m_taskActive[m_spareSlot] : -1)
+                       << "ready" << ready;
     if (m_drainingSlot >= 0 || m_spareSlot < 0) {
         return false;
     }
@@ -189,7 +197,51 @@ bool AsrCaptureBackend::canStartOverlap() const
     if (!m_taskActive[m_activeSlot]) {
         return false;
     }
-    return QDateTime::currentMSecsSinceEpoch() >= m_spareReadyAfter;
+    if (slotPrewarmReady(m_spareSlot)) {
+        return true;
+    }
+    // 旧库没有 prewarm_ready 字段时不能永久堵死热切换；只在字段缺失时用兜底。
+    char buffer[4096];
+    size_t len = sizeof(buffer);
+    if (qwen_asr_stats(m_asr[m_spareSlot], buffer, &len) != 0) {
+        return false;
+    }
+    QJsonParseError parseError{};
+    QByteArray raw(buffer, static_cast<int>(len));
+    if (raw.endsWith('\0')) {
+        raw.chop(1);
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        return false;
+    }
+    if (doc.object().contains(QStringLiteral("prewarm_ready"))) {
+        return false;
+    }
+    return QDateTime::currentMSecsSinceEpoch() >= m_spareReadyFallback;
+}
+
+bool AsrCaptureBackend::slotPrewarmReady(int slot) const
+{
+    if (slot < 0 || slot > 1 || !m_asr[slot]) {
+        return false;
+    }
+    char buffer[4096];
+    size_t len = sizeof(buffer);
+    if (qwen_asr_stats(m_asr[slot], buffer, &len) != 0) {
+        return false;
+    }
+    QJsonParseError parseError{};
+    QByteArray raw(buffer, static_cast<int>(len));
+    if (raw.endsWith('\0')) {
+        raw.chop(1);
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        return false;
+    }
+    const QJsonValue ready = doc.object().value(QStringLiteral("prewarm_ready"));
+    return ready.toBool(false) || ready.toInt(0) != 0;
 }
 
 int AsrCaptureBackend::beginSession()
@@ -250,6 +302,7 @@ int AsrCaptureBackend::beginSession()
             return rc;
         }
         m_taskActive[nextSlot] = true;
+        m_awaitingStart[nextSlot] = true;
         m_active = true;
         m_prearmed = false;
         return 0;
@@ -284,6 +337,7 @@ int AsrCaptureBackend::beginSession()
     }
 
     m_taskActive[slot] = true;
+    m_awaitingStart[slot] = true;
     m_active = true;
     return 0;
 }
@@ -359,10 +413,11 @@ int AsrCaptureBackend::cancel()
     m_active = false;
     m_prearmed = false;
     m_drainingSlot = -1;
+    m_awaitingStart[0] = m_awaitingStart[1] = false;
     if (m_spareSlot < 0) {
         m_spareSlot = 1 - m_activeSlot;
         prewarmSlot(m_spareSlot);
-        m_spareReadyAfter = QDateTime::currentMSecsSinceEpoch() + 250;
+        m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
     }
     return 0;
 }
@@ -390,7 +445,11 @@ QString AsrCaptureBackend::statsJson() const
     if (qwen_asr_stats(m_asr[m_activeSlot], buffer, &len) != 0) {
         return QStringLiteral("{}");
     }
-    return QString::fromUtf8(buffer, static_cast<int>(len));
+    int n = static_cast<int>(len);
+    if (n > 0 && buffer[n - 1] == '\0') {
+        --n;
+    }
+    return QString::fromUtf8(buffer, n);
 }
 
 int AsrCaptureBackend::dispatchSlot(int slot, const QByteArray &cmd)
@@ -488,10 +547,24 @@ void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
         return;
     }
     const QJsonObject root = doc.object();
-    noteSnapshotText(slot, root);
-
     const QString state = root.value(QStringLiteral("state")).toString();
     const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
+
+    // 代际过滤：新任务 dispatch 之后，先到的旧 idle 不能把新会话结束掉。
+    // 只有看到本次任务的 starting/streaming/finishing/failed 才解除等待。
+    if (slot == m_activeSlot && m_awaitingStart[slot]) {
+        if (state == QStringLiteral("idle")) {
+            qInfo().noquote() << "voice-ui: drop stale idle slot" << slot
+                              << QDateTime::currentMSecsSinceEpoch();
+            return;
+        }
+        if (state == QStringLiteral("starting") || state == QStringLiteral("streaming")
+            || state == QStringLiteral("finishing") || state == QStringLiteral("failed")) {
+            m_awaitingStart[slot] = false;
+        }
+    }
+
+    noteSnapshotText(slot, root);
 
     if (slot == m_activeSlot) {
         emit snapshotJson(json);
@@ -509,8 +582,9 @@ void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
         emit deferredFinal(text);
         m_drainingSlot = -1;
         m_spareSlot = slot;
+        m_awaitingStart[slot] = false;
         prewarmSlot(slot);
-        m_spareReadyAfter = QDateTime::currentMSecsSinceEpoch() + 250;
+        m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
     }
 }
 

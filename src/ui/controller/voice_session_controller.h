@@ -154,6 +154,10 @@ private:
     bool m_sessionActive = false;
     // Cancelling 期间用户又按了 F8：等 idle 后直接开新会话，而不是把这次按键丢掉。
     bool m_restartPending = false;
+    // Finalizing 里按下又松开：如果按住超过阈值，旧 final 后仍要启动这一段，
+    // 用预开采集 ring 里的音频补一次 start→stop，不能把用户说的话丢掉。
+    bool m_restartReleased = false;
+    qint64 m_restartPressedAt = 0;
     // 物理热键当前是否按住；Cancelling 里如果已经松开，就不能在 idle 后凭空开会话。
     bool m_keyDown = false;
     // Finalizing 期间是否预开采集（默认开）。关闭只用于 A/B 对比。

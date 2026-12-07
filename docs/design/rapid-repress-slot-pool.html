@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>快速重按：槽位池与就绪策略时序评估</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>快速重按：槽位池与就绪策略时序评估</h1>
+  <div class="sub">5 连按、2/3/4 槽、250/60/事件 ready 的时间模型对比；结论未落地</div>
+  <div class="tags"><span class="tag">rapid repress</span><span class="tag">slot pool</span><span class="tag">timing model</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="_1">快速重按：槽位池与就绪策略时序评估</h1>
+<h2 id="_2">结论先行</h2>
+<ol>
+<li><strong>A/B/C 三槽有正收益</strong>：在当前双槽实现下，5 连按在 gap≤100 ms 或旧 final≥300 ms 时已经会丢段；三槽能把大部分场景从“丢 1 段”变成“5/5 接住”。</li>
+<li><strong>250 ms 固定闸门应该去掉</strong>：它不是协议要求，而是 <code>prewarm</code> 后的本地时间闸门，约占槽位恢复周期的一半。改成事件驱动 ready 后，三槽在 final=500 ms、gap=60 ms 的极端场景也能做到 5/5。</li>
+<li><strong>60 ms 不能替代 ready 事件</strong>：实测 prewarm 约 65 ms，60 ms 比它还短；在模型里 60 ms 等价于 65 ms，看似可用，但真实网络稍慢就会在握手完成前 dispatch。</li>
+<li><strong>四槽在 5 连按场景没有额外收益</strong>：三槽 + 事件 ready 已经覆盖测试矩阵；四槽只对更长的连按或更慢的 final 有意义，成本和状态复杂度不值得先上。</li>
+<li><strong>这仍不是“竞争问题”的完整解</strong>：槽位池解决容量，解决不了旧快照、单 pending、1003 和 commit 归属；这些需要会话代际与有界队列。</li>
+</ol>
+<blockquote>
+<p>本文的表格是时间模型，不是真实 broker 实测。模型脚本：<code>tools/slot_timing_sim.py</code>。</p>
+</blockquote>
+<h2 id="_3">时序分解</h2>
+<p>当前槽位从“上一段松手”到“能接下一段”的时间：</p>
+<p>[
+T_{\text{slot}} = D_{\text{release}} + F_{\text{final}} + P_{\text{prewarm}} + G_{\text{ready}}
+]</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th style="text-align: right;">当前值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>D_release</code></td>
+<td style="text-align: right;">60 ms</td>
+<td>addon 松手后的 release 去抖/合并窗口</td>
+</tr>
+<tr>
+<td><code>F_final</code></td>
+<td style="text-align: right;">80–500 ms</td>
+<td>旧段 final 到达；慢网络或长文本会更长</td>
+</tr>
+<tr>
+<td><code>P_prewarm</code></td>
+<td style="text-align: right;">约 65 ms</td>
+<td>实测 <code>prewarm_connection=true</code> 的连接建立</td>
+</tr>
+<tr>
+<td><code>G_ready</code></td>
+<td style="text-align: right;">250 ms</td>
+<td><code>m_spareReadyAfter</code> 固定闸门</td>
+</tr>
+</tbody>
+</table>
+<p>所以当前单槽恢复约 <strong>455–875 ms</strong>，不是 60 ms。三槽不是“每 60 ms 轮转一次”，而是每约 150–290 ms 才稳定提供一个可用槽位。</p>
+<p><code>m_spareReadyAfter</code> 的代码位置：</p>
+<pre><code class="language-cpp">prewarmSlot(m_spareSlot);
+m_spareReadyAfter = now + 250;
+</code></pre>
+<pre><code class="language-cpp">bool canStartOverlap() const {
+    ...
+    return now &gt;= m_spareReadyAfter;
+}
+</code></pre>
+<p>它是“预连接后 250 ms 内不准用备用槽”的保守闸门，不是真实连接状态。预连接 65 ms 已完成时，它仍然空等 185 ms；网络慢于 250 ms 时，它又会提前放行。</p>
+<h2 id="_4">方案候选</h2>
+<h3 id="a-250-ms">方案 A：只加第三槽，保留 250 ms</h3>
+<ul>
+<li>A/B/C 三个句柄，仍用固定 <code>m_spareReadyAfter=250</code>。</li>
+<li>容量增加，但单槽恢复仍被 250 ms 拖住。</li>
+<li>适合快速落地，但不是最优。</li>
+</ul>
+<h3 id="b-ready">方案 B：三槽 + 事件驱动 ready</h3>
+<ul>
+<li>每个槽维护 <code>ready</code> 标志：<code>prewarm</code> 成功、连接已建立、任务为 Idle 时置真。</li>
+<li><code>canStartOverlap()</code> 从 ready 池里选槽，不再看固定时间。</li>
+<li>保留一个较长的兜底超时（例如 1 s）防止回调丢失，不作为正常路径等待。</li>
+<li>这是本文推荐的容量方案。</li>
+</ul>
+<h3 id="c">方案 C：四槽</h3>
+<ul>
+<li>容量更大，但每条 WS、每个 ASR 会话、每份保活和缓冲都要乘以 4。</li>
+<li>在 5 连按矩阵中没有比三槽更好的结果，暂不推荐。</li>
+</ul>
+<h2 id="_5">模拟结果</h2>
+<p>固定参数：5 次按压，按住 150 ms，<code>prewarm=65 ms</code>，<code>D_release</code> 已体现在“松手到下一次按下”的 gap 中。</p>
+<h3 id="1final300-msgap100-ms">场景 1：final=300 ms，gap=100 ms</h3>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">丢段</th>
+<th style="text-align: right;">启动</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td>当前双槽在中等 final 下已经丢</td>
+</tr>
+<tr>
+<td>2 槽 + 250 + 队列 3</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td>队列仍被两个槽的占用卡住</td>
+</tr>
+<tr>
+<td>3 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td>三槽覆盖</td>
+</tr>
+<tr>
+<td>3 槽 + 事件 ready + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td>无额外等待</td>
+</tr>
+<tr>
+<td>4 槽 + 事件 ready + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td>无额外收益</td>
+</tr>
+</tbody>
+</table>
+<h3 id="2final500-msgap60-ms">场景 2：final=500 ms，gap=60 ms（极端）</h3>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">丢段</th>
+<th style="text-align: right;">启动</th>
+<th style="text-align: right;">最大启动延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">2/5</td>
+<td style="text-align: right;">3/5</td>
+<td style="text-align: right;">150 ms</td>
+</tr>
+<tr>
+<td>2 槽 + 事件 ready + 队列 3</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">420 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">150 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 事件 ready + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">150 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 事件 ready + 队列 3</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">210 ms</td>
+</tr>
+<tr>
+<td>4 槽 + 事件 ready + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">0 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 固定 60 + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">150 ms</td>
+</tr>
+</tbody>
+</table>
+<p>这张表是核心证据：</p>
+<ul>
+<li>三槽 + 250 仍会丢 1 段；</li>
+<li>三槽 + 事件 ready 才能 5/5；</li>
+<li>固定 60 在模型里与事件 ready 结果相同，因为 <code>prewarm=65 ms</code>，60 ms 实际被 65 ms 盖住；</li>
+<li>四槽没有比三槽更好。</li>
+</ul>
+<h3 id="3final300-msgap180-ms">场景 3：final=300 ms，gap=180 ms</h3>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">丢段</th>
+<th style="text-align: right;">启动</th>
+<th style="text-align: right;">最大启动延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">150 ms</td>
+</tr>
+<tr>
+<td>2 槽 + 250 + 队列 3</td>
+<td style="text-align: right;">1/5</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">330 ms</td>
+</tr>
+<tr>
+<td>2 槽 + 事件 ready + 队列 3</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">0 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 250 + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">0 ms</td>
+</tr>
+<tr>
+<td>3 槽 + 事件 ready + 单 pending</td>
+<td style="text-align: right;">0/5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">0 ms</td>
+</tr>
+</tbody>
+</table>
+<p>即使不增加第三槽，事件 ready 也能让双槽在这个中等场景从“丢 1 段”变成“5/5”，但需要队列兜住松手后的 pending 段。</p>
+<h2 id="_6">是否落地</h2>
+<h3 id="60-ms">推荐：分阶段，暂不整体落“三槽 + 60 ms”</h3>
+<ol>
+<li><strong>先落事件驱动 ready</strong>：去掉 <code>m_spareReadyAfter=250</code> 的正常路径固定等待，改为 <code>prewarm</code> 成功回调置 ready；保留兜底超时。</li>
+<li><strong>再落三槽池</strong>：A/B/C 三个句柄，ready 池选槽；暂不上四槽。</li>
+<li><strong>补有界 pending 队列</strong>：<code>m_restartPending</code> 从 bool 改成有界队列，解决“松手早于旧 final 就丢段”。</li>
+<li><strong>补会话代际过滤</strong>：旧槽 idle 快照不能结束新会话，避免假 Idle → 1003。</li>
+<li><strong>短按单独处理</strong>：PreStart / 最短按住 / 预输入 RMS 门控，避免误触占槽。</li>
+</ol>
+<h3 id="_7">不推荐</h3>
+<ul>
+<li><strong>不要只把 250 改成 60</strong>：它可能比真实 prewarm 还短，属于把“等太久”换成“可能没准备好”。</li>
+<li><strong>不要用四槽替代队列</strong>：四槽只是多一张桌子，不能保证每一段都被记住。</li>
+<li><strong>不要认为三槽自动解决竞争</strong>：竞争是会话所有权问题，不是槽位数问题。</li>
+</ul>
+<h2 id="_8">验证边界</h2>
+<p>本文只做了时间模型，没有改产品代码，也没有跑真实三槽 broker。下一步若要落地，需要补：</p>
+<ul>
+<li>真实 <code>prewarm</code> 成功事件与 <code>ConnState</code> 的映射；</li>
+<li>三槽下真实 5 连按探针（不是 broker 直连绕过 addon 的版本）；</li>
+<li>物理 F8 / Fcitx5 addon 路径的端到端复测；</li>
+<li>旧 final 跨窗口、1003 恢复、短按 PreStart 的真实日志验证。</li>
+</ul>
+<p>复跑命令：</p>
+<pre><code class="language-bash">python3 tools/slot_timing_sim.py
+python3 tools/slot_timing_sim.py --final 300 --gap 100
+python3 tools/slot_timing_sim.py --final 500 --gap 60
+</code></pre>
+</section></main></body></html>

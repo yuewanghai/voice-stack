@@ -144,6 +144,7 @@ private slots:
     void releaseDuringCancellingDoesNotStart();
     void pressDuringFinalizingRestartsAfterFinal();
     void releaseDuringFinalizingDoesNotStart();
+    void releaseDuringFinalizingAfterHoldStartsPendingSegment();
     void pressDuringFinalizingWaitsForDelivery();
     void pressDuringFinalizingKeepsOldTarget();
     void dualHandleOverlapsBeforeOldFinal();
@@ -414,6 +415,24 @@ void UiContractTest::releaseDuringFinalizingDoesNotStart()
     QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
     QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end")));
 }
+
+void UiContractTest::releaseDuringFinalizingAfterHoldStartsPendingSegment()
+{
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 按住超过最短阈值才松开：这段不能丢，旧 final 后要用预开采集补 start→stop。
+    m_controller->onHotkeyPressed();
+    QTest::qWait(120);
+    m_controller->onHotkeyReleased();
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    QTRY_COMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QTRY_COMPARE(m_delivery->deliverCalls(), 2);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
 
 void UiContractTest::pressDuringFinalizingWaitsForDelivery()
 {

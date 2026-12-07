@@ -27,6 +27,9 @@ impl SessionTask {
             .clone()
             .ok_or_else(|| CoreError::InvalidConfig("尚未注入配置".to_string()))?;
 
+        if matches!(intent, ConnectIntent::Prewarm) {
+            self.shared.set_prewarm_ready(false);
+        }
         self.shared.set_conn(ConnState::Connecting);
         let factory = self.factory.clone().unwrap_or_else(default_factory);
         let timeout = Duration::from_millis(cfg.connect_timeout_ms.max(1));
@@ -66,8 +69,9 @@ impl SessionTask {
                         }
                     }
                     Some(ConnectIntent::Prewarm) => {
-                        // 预热成功：链路就绪、任务仍 Idle；不发事件，避免宿主误判任务已开始。
+                        // 预热成功：链路就绪、任务仍 Idle；不发任务事件，避免宿主误判任务已开始。
                         self.shared.set_task(TaskState::Idle);
+                        self.shared.set_prewarm_ready(true);
                         self.shared.handler.on_log(
                             LogLevel::Debug,
                             "连接预热完成，等待 start_task",
@@ -127,6 +131,7 @@ impl SessionTask {
         self.starting_deadline = None;
         if prewarm {
             // 预热失败只是“没提前建链”，不改变可用性，也不进重连循环。
+            self.shared.set_prewarm_ready(false);
             self.shared.set_conn(ConnState::Disconnected);
             self.shared.set_task(TaskState::Idle);
             self.shared.handler.on_log(LogLevel::Debug, "连接预热失败，留待 start_task 建链");
@@ -162,6 +167,8 @@ impl SessionTask {
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         self.active_task_id = Some(task_id.clone());
 
+        // 预连接链路被真正用于任务：它不再是“可切换的备用槽”。
+        self.shared.set_prewarm_ready(false);
         let frame = build_run_task(&task_id, &cfg);
         // 先置 Starting 再发包：send_text 是 await 点，期间 feed 必须仍进启动缓冲，
         // 不能因任务态还是 Idle 被拒（§21.5）。
