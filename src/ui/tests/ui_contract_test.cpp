@@ -19,6 +19,7 @@ public:
     bool initialize(QString *error) override { if (error) error->clear(); return true; }
     void shutdown() override { m_oldTimer.stop(); m_finalTimer.stop(); active = false; }
     bool canStartOverlap() const override { return m_oldPending && !active; }
+    int activeSlot() const override { return 0; }
 
     int beginSession() override
     {
@@ -29,7 +30,7 @@ public:
             calls << QStringLiteral("overlap_begin");
             startTask(QStringLiteral("new"));
             QTimer::singleShot(150, this, [this]() {
-                emit deferredFinal(QStringLiteral("旧会话文本"));
+                emit deferredFinal(0, QStringLiteral("旧会话文本"));
             });
             return 0;
         }

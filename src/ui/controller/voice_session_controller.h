@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QTimer>
+#include <QVector>
 
 namespace voice::ui {
 
@@ -111,7 +112,8 @@ private:
     void finishSession();
     void deliverFinal();
     void handleDelivery(const DeliveryResult &result);
-    void onDeferredFinal(const QString &text);
+    void onDeferredFinal(int slot, const QString &text);
+    void pumpDeferred();
     void clearDeferred();
     void invalidateTarget();
 
@@ -165,9 +167,13 @@ private:
     // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
     bool m_deliveryInFlight = false;
 
-    // 旧会话切走后，它的 final 会在新会话进行中才到达；用旧 target 单独交付。
-    TargetTicket m_deferredTarget;
-    bool m_deferredPending = false;
+    // 旧会话切走后，它的 final 会在新会话进行中才到达；按槽位映射回旧 target。
+    struct DeferredItem {
+        TargetTicket target;
+        QString text;
+    };
+    QHash<int, TargetTicket> m_deferredTargets;
+    QVector<DeferredItem> m_deferredQueue;
     bool m_deferredDeliveryInFlight = false;
 };
 

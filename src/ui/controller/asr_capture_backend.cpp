@@ -57,8 +57,9 @@ QByteArray simpleCommand(const char *name)
 AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     : VoiceBackend(parent)
 {
-    m_ctx[0] = HandleCtx{this, 0};
-    m_ctx[1] = HandleCtx{this, 1};
+    for (int slot = 0; slot < kSlotCount; ++slot) {
+        m_ctx[slot] = HandleCtx{this, slot};
+    }
 }
 
 AsrCaptureBackend::~AsrCaptureBackend()
@@ -105,7 +106,7 @@ bool AsrCaptureBackend::initialize(QString *error)
     const QByteArray asrBytes = compact(asrConfig);
     const QByteArray captureBytes = compact(captureConfig);
 
-    for (int slot = 0; slot < 2; ++slot) {
+    for (int slot = 0; slot < kSlotCount; ++slot) {
         int rc = qwen_asr_create(asrBytes.constData(), &AsrCaptureBackend::snapshotCallback,
                                  &AsrCaptureBackend::logCallback, &m_ctx[slot], &m_asr[slot]);
         if (rc != 0 || !m_asr[slot]) {
@@ -125,7 +126,7 @@ bool AsrCaptureBackend::initialize(QString *error)
         if (error) {
             *error = QStringLiteral("qwen_capture_create failed rc=%1").arg(rc);
         }
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < kSlotCount; ++i) {
             qwen_asr_destroy(m_asr[i]);
             m_asr[i] = nullptr;
         }
@@ -139,16 +140,15 @@ bool AsrCaptureBackend::initialize(QString *error)
         }
         qwen_capture_destroy(m_capture);
         m_capture = nullptr;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < kSlotCount; ++i) {
             qwen_asr_destroy(m_asr[i]);
             m_asr[i] = nullptr;
         }
         return false;
     }
 
-    // 备用句柄先握手，不 run-task；是否可切换由 stats 的 prewarm_ready 决定。
-    prewarmSlot(m_spareSlot);
-    m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
+    // 其余槽位先握手，不 run-task；是否可切换由 stats 的 prewarm_ready 决定。
+    prewarmIdleSlots();
     return true;
 }
 
@@ -160,7 +160,7 @@ void AsrCaptureBackend::shutdown()
         m_capture = nullptr;
     }
     const QByteArray cancel = simpleCommand("cancel");
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < kSlotCount; ++i) {
         if (!m_asr[i]) {
             continue;
         }
@@ -171,59 +171,46 @@ void AsrCaptureBackend::shutdown()
     m_active = false;
     m_prearmed = false;
     m_captureRecording = false;
-    m_taskActive[0] = m_taskActive[1] = false;
-    m_drainingSlot = -1;
+    for (int i = 0; i < kSlotCount; ++i) {
+        m_taskActive[i] = false;
+        m_draining[i] = false;
+        m_awaitingStart[i] = false;
+    }
 }
 
 bool AsrCaptureBackend::canStartOverlap() const
 {
-    if (!m_asr[0] || !m_asr[1] || !m_capture) {
-        return false;
-    }
-    const bool ready = (m_spareSlot >= 0) && slotPrewarmReady(m_spareSlot);
-    qDebug().noquote() << "voice-ui: overlap_gate"
-                       << "drain" << m_drainingSlot
-                       << "spare" << m_spareSlot
-                       << "active" << m_activeSlot
-                       << "taskA" << m_taskActive[m_activeSlot]
-                       << "taskS" << (m_spareSlot >= 0 ? m_taskActive[m_spareSlot] : -1)
-                       << "ready" << ready;
-    if (m_drainingSlot >= 0 || m_spareSlot < 0) {
-        return false;
-    }
-    if (m_spareSlot == m_activeSlot || m_taskActive[m_spareSlot]) {
+    if (!m_asr[0] || !m_asr[1] || !m_asr[2] || !m_capture) {
         return false;
     }
     if (!m_taskActive[m_activeSlot]) {
         return false;
     }
-    if (slotPrewarmReady(m_spareSlot)) {
-        return true;
+    const int readySlot = findReadySlot();
+    qDebug().noquote() << "voice-ui: overlap_gate"
+                       << "active" << m_activeSlot
+                       << "ready" << readySlot
+                       << "taskA" << m_taskActive[m_activeSlot];
+    return readySlot >= 0;
+}
+
+int AsrCaptureBackend::findReadySlot() const
+{
+    // 跳过当前槽、任务态槽和还在 draining 的槽；只接受真实 prewarm_ready 的槽。
+    for (int slot = 0; slot < kSlotCount; ++slot) {
+        if (slot == m_activeSlot || m_taskActive[slot] || m_draining[slot]) {
+            continue;
+        }
+        if (slotPrewarmReady(slot)) {
+            return slot;
+        }
     }
-    // 旧库没有 prewarm_ready 字段时不能永久堵死热切换；只在字段缺失时用兜底。
-    char buffer[4096];
-    size_t len = sizeof(buffer);
-    if (qwen_asr_stats(m_asr[m_spareSlot], buffer, &len) != 0) {
-        return false;
-    }
-    QJsonParseError parseError{};
-    QByteArray raw(buffer, static_cast<int>(len));
-    if (raw.endsWith('\0')) {
-        raw.chop(1);
-    }
-    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        return false;
-    }
-    if (doc.object().contains(QStringLiteral("prewarm_ready"))) {
-        return false;
-    }
-    return QDateTime::currentMSecsSinceEpoch() >= m_spareReadyFallback;
+    return -1;
 }
 
 bool AsrCaptureBackend::slotPrewarmReady(int slot) const
 {
-    if (slot < 0 || slot > 1 || !m_asr[slot]) {
+    if (slot < 0 || slot >= kSlotCount || !m_asr[slot]) {
         return false;
     }
     char buffer[4096];
@@ -246,44 +233,37 @@ bool AsrCaptureBackend::slotPrewarmReady(int slot) const
 
 int AsrCaptureBackend::beginSession()
 {
-    if (!m_asr[0] || !m_asr[1] || !m_capture) {
+    if (!m_asr[0] || !m_asr[1] || !m_asr[2] || !m_capture) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     if (m_active) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
 
-    // 旧任务还在收尾、备用句柄已预连接：不结束采集，直接路由到备用句柄。
+    // 旧任务还在收尾、池里有真实 ready 槽：不结束采集，直接路由过去。
     const bool overlap = canStartOverlap();
     if (overlap) {
         const int oldSlot = m_activeSlot;
-        const int nextSlot = m_spareSlot;
-        m_drainingSlot = oldSlot;
+        const int nextSlot = findReadySlot();
+        if (nextSlot < 0) {
+            return QWEN_ASR_ERR_INVALID_STATE;
+        }
+        m_draining[oldSlot] = true;
         m_activeSlot = nextSlot;
-        m_spareSlot = -1;
         resetSlotText(nextSlot);
 
         int rc = 0;
         if (m_captureRecording) {
             rc = routeTo(nextSlot);
-            if (rc != 0) {
-                qWarning("voice-ui: capture route to slot %d failed rc=%d", nextSlot, rc);
-                m_activeSlot = oldSlot;
-                m_drainingSlot = -1;
-                m_spareSlot = nextSlot;
-                m_active = false;
-                return rc;
-            }
         } else {
             rc = beginCaptureOn(nextSlot);
-            if (rc != 0) {
-                qWarning("voice-ui: capture begin on slot %d failed rc=%d", nextSlot, rc);
-                m_activeSlot = oldSlot;
-                m_drainingSlot = -1;
-                m_spareSlot = nextSlot;
-                m_active = false;
-                return rc;
-            }
+        }
+        if (rc != 0) {
+            qWarning("voice-ui: capture switch to slot %d failed rc=%d", nextSlot, rc);
+            m_activeSlot = oldSlot;
+            m_draining[oldSlot] = false;
+            m_active = false;
+            return rc;
         }
 
         qInfo().noquote() << "voice-ui: evt overlap_switch" << QDateTime::currentMSecsSinceEpoch();
@@ -293,11 +273,15 @@ int AsrCaptureBackend::beginSession()
         qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
         qInfo("voice-ui: asr start dispatch rc=%d (overlap slot=%d)", rc, nextSlot);
         if (rc != 0) {
-            qwen_capture_end(m_capture);
-            m_captureRecording = false;
+            if (m_captureRecording) {
+                const int back = routeTo(oldSlot);
+                if (back != 0) {
+                    qwen_capture_end(m_capture);
+                    m_captureRecording = false;
+                }
+            }
             m_activeSlot = oldSlot;
-            m_drainingSlot = -1;
-            m_spareSlot = nextSlot;
+            m_draining[oldSlot] = false;
             m_active = false;
             return rc;
         }
@@ -404,7 +388,7 @@ int AsrCaptureBackend::cancel()
     qwen_capture_end(m_capture);
     m_captureRecording = false;
     const QByteArray cancel = simpleCommand("cancel");
-    for (int slot = 0; slot < 2; ++slot) {
+    for (int slot = 0; slot < kSlotCount; ++slot) {
         if (m_asr[slot]) {
             dispatchSlot(slot, cancel);
             m_taskActive[slot] = false;
@@ -412,13 +396,12 @@ int AsrCaptureBackend::cancel()
     }
     m_active = false;
     m_prearmed = false;
-    m_drainingSlot = -1;
-    m_awaitingStart[0] = m_awaitingStart[1] = false;
-    if (m_spareSlot < 0) {
-        m_spareSlot = 1 - m_activeSlot;
-        prewarmSlot(m_spareSlot);
-        m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
+    for (int slot = 0; slot < kSlotCount; ++slot) {
+        m_taskActive[slot] = false;
+        m_draining[slot] = false;
+        m_awaitingStart[slot] = false;
     }
+    prewarmIdleSlots();
     return 0;
 }
 
@@ -454,7 +437,7 @@ QString AsrCaptureBackend::statsJson() const
 
 int AsrCaptureBackend::dispatchSlot(int slot, const QByteArray &cmd)
 {
-    if (slot < 0 || slot > 1 || !m_asr[slot]) {
+    if (slot < 0 || slot >= kSlotCount || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     return qwen_asr_dispatch(m_asr[slot], cmd.constData(), static_cast<size_t>(cmd.size()));
@@ -462,7 +445,7 @@ int AsrCaptureBackend::dispatchSlot(int slot, const QByteArray &cmd)
 
 int AsrCaptureBackend::routeTo(int slot)
 {
-    if (slot < 0 || slot > 1 || !m_capture || !m_asr[slot]) {
+    if (slot < 0 || slot >= kSlotCount || !m_capture || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     return qwen_capture_route(m_capture, m_asr[slot]);
@@ -470,7 +453,7 @@ int AsrCaptureBackend::routeTo(int slot)
 
 int AsrCaptureBackend::beginCaptureOn(int slot)
 {
-    if (slot < 0 || slot > 1 || !m_capture || !m_asr[slot]) {
+    if (slot < 0 || slot >= kSlotCount || !m_capture || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     if (m_captureRecording) {
@@ -489,9 +472,19 @@ int AsrCaptureBackend::beginCaptureOn(int slot)
     return rc;
 }
 
+void AsrCaptureBackend::prewarmIdleSlots()
+{
+    for (int slot = 0; slot < kSlotCount; ++slot) {
+        if (slot == m_activeSlot || m_taskActive[slot] || m_draining[slot]) {
+            continue;
+        }
+        prewarmSlot(slot);
+    }
+}
+
 void AsrCaptureBackend::prewarmSlot(int slot)
 {
-    if (slot < 0 || slot > 1 || !m_asr[slot]) {
+    if (slot < 0 || slot >= kSlotCount || !m_asr[slot]) {
         return;
     }
     const QByteArray prewarm = simpleCommand("prewarm");
@@ -505,7 +498,7 @@ void AsrCaptureBackend::prewarmSlot(int slot)
 
 void AsrCaptureBackend::resetSlotText(int slot)
 {
-    if (slot < 0 || slot > 1) {
+    if (slot < 0 || slot >= kSlotCount) {
         return;
     }
     m_text[slot].clear();
@@ -515,7 +508,7 @@ void AsrCaptureBackend::resetSlotText(int slot)
 
 void AsrCaptureBackend::noteSnapshotText(int slot, const QJsonObject &root)
 {
-    if (slot < 0 || slot > 1) {
+    if (slot < 0 || slot >= kSlotCount) {
         return;
     }
     const QJsonArray tail = root.value(QStringLiteral("committed_tail")).toArray();
@@ -574,17 +567,15 @@ void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
         m_taskActive[slot] = false;
     }
 
-    if (slot == m_drainingSlot && (state == QStringLiteral("idle")
-                                   || state == QStringLiteral("failed"))) {
-        // 空文本也要回一帧，让 Controller 清掉 deferredPending；否则旧 target
+    if (m_draining[slot] && (state == QStringLiteral("idle")
+                             || state == QStringLiteral("failed"))) {
+        // 空文本也要回一帧，让 Controller 清掉该槽的 deferred target；否则旧 target
         // 会一直挂着，下一次热切换还会误以为是同一条旧会话。
         const QString text = state == QStringLiteral("idle") ? m_text[slot].trimmed() : QString();
-        emit deferredFinal(text);
-        m_drainingSlot = -1;
-        m_spareSlot = slot;
+        emit deferredFinal(slot, text);
+        m_draining[slot] = false;
         m_awaitingStart[slot] = false;
         prewarmSlot(slot);
-        m_spareReadyFallback = QDateTime::currentMSecsSinceEpoch() + 1500;
     }
 }
 

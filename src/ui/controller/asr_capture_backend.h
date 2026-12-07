@@ -16,9 +16,9 @@ namespace voice::ui {
  * 真实 ASR/capture 适配器（双句柄热备）。
  *
  * 只做 C ABI 到 VoiceBackend 的转换：不解析最终文本、不做状态机、不做交付。
- * 两个 ASR 句柄同进程、同采集流；同一时刻只有一个句柄接收 PCM，另一个只保持
- * WS 预连接。旧句柄收尾期间切到备用句柄，旧 final 通过 deferredFinal 异步回传，
- * 由 Controller 用旧 target 单独交付。
+ * 三个 ASR 句柄同进程、同采集流；同一时刻只有一个句柄接收 PCM，另外两个只保持
+ * WS 预连接。旧句柄收尾期间切到任意 ready 槽，旧 final 通过 deferredFinal(slot)
+ * 异步回传，由 Controller 用该槽对应的旧 target 单独交付。
  */
 class AsrCaptureBackend : public VoiceBackend {
     Q_OBJECT
@@ -37,6 +37,7 @@ public:
     QString statsJson() const override;
 
     bool canStartOverlap() const override;
+    int activeSlot() const override { return m_activeSlot; }
 
 private:
     struct HandleCtx {
@@ -56,28 +57,30 @@ private:
     void prewarmSlot(int slot);
     bool slotPrewarmReady(int slot) const;
 
-    qwen_asr *m_asr[2] = {nullptr, nullptr};
-    HandleCtx m_ctx[2];
+    static constexpr int kSlotCount = 3;
+
+    qwen_asr *m_asr[kSlotCount] = {nullptr, nullptr, nullptr};
+    HandleCtx m_ctx[kSlotCount];
     qwen_capture *m_capture = nullptr;
 
-    // m_activeSlot 是当前会话句柄；m_spareSlot 是预连接好的备用句柄。
+    // m_activeSlot 是当前会话句柄；其余任务态槽位要么 ready，要么正在 draining。
     int m_activeSlot = 0;
-    int m_spareSlot = 1;
-    int m_drainingSlot = -1;
-    bool m_taskActive[2] = {false, false};
+    bool m_taskActive[kSlotCount] = {false, false, false};
+    bool m_draining[kSlotCount] = {false, false, false};
     bool m_active = false;
     bool m_captureRecording = false;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
     bool m_prearmed = false;
-    // 备用句柄的真实预连接就绪由 ASR stats 的 prewarm_ready 提供；这里只保留
-    // 一个看门狗兜底，防止旧库/异常路径把 overlap 永久关死。
-    qint64 m_spareReadyFallback = 0;
-    bool m_awaitingStart[2] = {false, false};
+    // 槽位是否可切由 ASR stats 的 prewarm_ready 提供，不再用固定时间猜状态。
+    bool m_awaitingStart[kSlotCount] = {false, false, false};
 
     // 每个句柄的已提交文本，用于旧句柄切走后拼出完整 final。
-    QString m_text[2];
-    QString m_lastComposing[2];
-    QSet<int> m_sids[2];
+    QString m_text[kSlotCount];
+    QString m_lastComposing[kSlotCount];
+    QSet<int> m_sids[kSlotCount];
+
+    int findReadySlot() const;
+    void prewarmIdleSlots();
 };
 
 } // namespace voice::ui

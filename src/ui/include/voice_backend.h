@@ -43,12 +43,14 @@ public:
      * 默认 false，保持单句柄的排队语义；真实双 ASR 后端返回 true。
      */
     virtual bool canStartOverlap() const { return false; }
+    /** 当前接收 PCM 的槽位；Controller 用它把旧 final 映射回旧 target。 */
+    virtual int activeSlot() const { return -1; }
 
 signals:
     void snapshotJson(const QString &json);
     void backendError(int code, const QString &detail);
     /** 旧句柄的 final 在新会话开始后才到达；Controller 用旧 target 单独交付。 */
-    void deferredFinal(const QString &text);
+    void deferredFinal(int slot, const QString &text);
 };
 
 } // namespace voice::ui
