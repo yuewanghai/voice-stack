@@ -446,7 +446,7 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 </tr>
 <tr>
 <td>无语音 6 s</td>
-<td>无提交；<code>fed_bytes≈370 KB</code> 全是静音，说明静音也会上传</td>
+<td>无提交；累计 <code>fed_bytes</code> 从 185948 增到 370916，本次静音新增约 185 KB（约 5.8 s），说明静音也会上传</td>
 </tr>
 <tr>
 <td>录音中杀 UI</td>
@@ -638,7 +638,7 @@ signals:
 </tr>
 <tr>
 <td>端侧静音门控缺失</td>
-<td>无语音 6 s 也会上传约 370 KB；增加成本与隐私面</td>
+<td>无语音 6 s 新增约 185 KB 上传；增加成本与隐私面</td>
 <td>capture 前加能量/VAD 门控，保留 256 ms pre-roll</td>
 </tr>
 <tr>

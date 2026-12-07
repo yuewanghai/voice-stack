@@ -234,7 +234,7 @@ addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets `QLineEdi
 | 录音中把焦点切到 Firefox 再松键 | 原目标无文本，新窗口不提交 |
 | 密码框（`--password`） | 无文本、无 commit |
 | 短按 0.2 s | `start rc=0` → `stop rc=0`；无提交；不再等到租约到期 |
-| 无语音 6 s | 无提交；`fed_bytes≈370 KB` 全是静音，说明静音也会上传 |
+| 无语音 6 s | 无提交；累计 `fed_bytes` 从 185948 增到 370916，本次静音新增约 185 KB（约 5.8 s），说明静音也会上传 |
 | 录音中杀 UI | 无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交 |
 
 ### 5.6 真实 ASR + 真实 commit 验证
@@ -379,7 +379,7 @@ signals:
 | 没有 Workbench | 无转写时间线和诊断面板 | V1 可先做只读 QML 面板 |
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
-| 端侧静音门控缺失 | 无语音 6 s 也会上传约 370 KB；增加成本与隐私面 | capture 前加能量/VAD 门控，保留 256 ms pre-roll |
+| 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | capture 前加能量/VAD 门控，保留 256 ms pre-roll |
 | 焦点丢失立即取消 | 桌面短暂抢焦点会误取消整段录音 | 加 300–500 ms grace；同一 context 回来则继续，否则显式取消 |
 | 断网/拔麦恢复未做故障注入 | 1006/1007 重连、1014 热插拔的恢复行为未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入 |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
