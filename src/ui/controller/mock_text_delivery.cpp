@@ -7,7 +7,9 @@ MockTextDelivery::MockTextDelivery(QObject *parent)
 {
 }
 
-DeliveryResult MockTextDelivery::deliver(const QString &text, const TargetTicket &ticket)
+void MockTextDelivery::deliver(const QString &text,
+                               const TargetTicket &ticket,
+                               DeliveryCallback callback)
 {
     ++m_deliverCalls;
     m_lastText = text;
@@ -19,14 +21,16 @@ DeliveryResult MockTextDelivery::deliver(const QString &text, const TargetTicket
     if (ticket.sensitive) {
         r.outcome = DeliveryOutcome::SensitiveBlocked;
         r.detail = QStringLiteral("敏感输入框");
-        return r;
+        callback(r);
+        return;
     }
     if (!ticket.isValid()) {
         r.outcome = DeliveryOutcome::TargetUnavailable;
         r.detail = QStringLiteral("ticket 缺失或已过期");
         r.retryable = true;
         r.autoCopyAllowed = true;
-        return r;
+        callback(r);
+        return;
     }
     if (m_forceOutcome != DeliveryOutcome::None) {
         r.outcome = m_forceOutcome;
@@ -34,15 +38,16 @@ DeliveryResult MockTextDelivery::deliver(const QString &text, const TargetTicket
         r.retryable = (m_forceOutcome == DeliveryOutcome::TargetUnavailable);
         r.autoCopyAllowed = (m_forceOutcome != DeliveryOutcome::SensitiveBlocked
                              && m_forceOutcome != DeliveryOutcome::OutcomeUnknown);
-        return r;
+        callback(r);
+        return;
     }
 
     r.outcome = DeliveryOutcome::Inserted;
     r.detail = QStringLiteral("已写入 %1").arg(ticket.appId);
-    return r;
+    callback(r);
 }
 
-DeliveryResult MockTextDelivery::copy(const QString &text)
+void MockTextDelivery::copy(const QString &text, DeliveryCallback callback)
 {
     ++m_copyCalls;
     m_lastText = text;
@@ -50,7 +55,7 @@ DeliveryResult MockTextDelivery::copy(const QString &text)
     r.outcome = DeliveryOutcome::CopiedFallback;
     r.text = text;
     r.detail = QStringLiteral("已复制，请粘贴");
-    return r;
+    callback(r);
 }
 
 } // namespace voice::ui

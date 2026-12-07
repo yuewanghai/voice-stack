@@ -16,8 +16,10 @@ class MockTextDelivery : public TextDelivery {
 public:
     explicit MockTextDelivery(QObject *parent = nullptr);
 
-    DeliveryResult deliver(const QString &text, const TargetTicket &ticket) override;
-    DeliveryResult copy(const QString &text) override;
+    void deliver(const QString &text,
+                 const TargetTicket &ticket,
+                 DeliveryCallback callback) override;
+    void copy(const QString &text, DeliveryCallback callback) override;
     QString name() const override { return QStringLiteral("MockTextDelivery"); }
 
     void setForceOutcome(DeliveryOutcome outcome) { m_forceOutcome = outcome; }

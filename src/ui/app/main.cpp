@@ -1,4 +1,6 @@
 #include "mock_backend.h"
+#include "broker/broker_text_delivery.h"
+#include "broker/target_broker_server.h"
 #include "mock_text_delivery.h"
 #include "voice_session_controller.h"
 
@@ -37,9 +39,12 @@ int main(int argc, char *argv[])
     QCommandLineOption snapshotOption(QStringLiteral("snapshot"),
                                       QStringLiteral("渲染一帧到 PNG 后退出"),
                                       QStringLiteral("path"));
+    QCommandLineOption brokerOption(QStringLiteral("broker"),
+                                    QStringLiteral("启动 Fcitx5 target broker 服务端；等待 addon 连接"));
     parser.addOption(demoOption);
     parser.addOption(realOption);
     parser.addOption(snapshotOption);
+    parser.addOption(brokerOption);
     parser.process(app);
 
     std::unique_ptr<VoiceBackend> backend;
@@ -54,12 +59,41 @@ int main(int argc, char *argv[])
         backend = std::make_unique<MockBackend>();
     }
 
-    auto delivery = std::make_unique<MockTextDelivery>();
+    const bool useBroker = parser.isSet(brokerOption)
+                           || qgetenv("VOICE_STACK_BROKER") == "1";
+    std::unique_ptr<broker::TargetBrokerServer> brokerServer;
+    std::unique_ptr<TextDelivery> delivery;
+    if (useBroker) {
+        brokerServer = std::make_unique<broker::TargetBrokerServer>();
+        QString error;
+        if (!brokerServer->start(&error)) {
+            qCritical("voice-ui: cannot start target broker: %s", qPrintable(error));
+            return 4;
+        }
+        delivery = std::make_unique<broker::BrokerTextDelivery>(brokerServer.get());
+    } else {
+        delivery = std::make_unique<MockTextDelivery>();
+    }
+
     VoiceSessionController controller(backend.get(), delivery.get());
     if (!controller.initialize()) {
         return 1;
     }
-    controller.setMockTarget(QStringLiteral("mock-editor"), false, 60000);
+    if (!useBroker) {
+        controller.setMockTarget(QStringLiteral("mock-editor"), false, 60000);
+    } else {
+        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::pressReceived,
+                         &controller, [&controller](const TargetTicket &ticket) {
+                             controller.setTargetTicket(ticket);
+                             controller.onHotkeyPressed();
+                         });
+        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::releaseReceived,
+                         &controller, &VoiceSessionController::onHotkeyReleased);
+        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::focusOutReceived,
+                         &controller, &VoiceSessionController::onFocusOut);
+        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::brokerDisconnected,
+                         &controller, &VoiceSessionController::onFocusOut);
+    }
 
     QQuickView view;
     view.setColor(Qt::transparent);

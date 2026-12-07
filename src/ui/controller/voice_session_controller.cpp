@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QPointer>
 #include <QTimer>
 
 namespace voice::ui {
@@ -186,7 +187,12 @@ void VoiceSessionController::retryDelivery()
         return;
     }
 
-    handleDelivery(m_delivery->deliver(text, m_target));
+    QPointer<VoiceSessionController> self(this);
+    m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
+        if (self) {
+            self->handleDelivery(result);
+        }
+    });
 }
 
 void VoiceSessionController::copyCurrentText()
@@ -196,7 +202,12 @@ void VoiceSessionController::copyCurrentText()
         return;
     }
 
-    handleDelivery(m_delivery->copy(text));
+    QPointer<VoiceSessionController> self(this);
+    m_delivery->copy(text, [self](const DeliveryResult &result) {
+        if (self) {
+            self->handleDelivery(result);
+        }
+    });
 }
 
 void VoiceSessionController::dismissError()
@@ -424,7 +435,13 @@ void VoiceSessionController::finishSession()
 
 void VoiceSessionController::deliverFinal()
 {
-    handleDelivery(m_delivery->deliver(m_finalText.trimmed(), m_target));
+    const QString text = m_finalText.trimmed();
+    QPointer<VoiceSessionController> self(this);
+    m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
+        if (self) {
+            self->handleDelivery(result);
+        }
+    });
 }
 
 void VoiceSessionController::handleDelivery(const DeliveryResult &result)

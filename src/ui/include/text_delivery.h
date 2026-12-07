@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 namespace voice::ui {
 
 /**
@@ -20,8 +22,16 @@ public:
     explicit TextDelivery(QObject *parent = nullptr) : QObject(parent) {}
     ~TextDelivery() override = default;
 
-    virtual DeliveryResult deliver(const QString &text, const TargetTicket &ticket) = 0;
-    virtual DeliveryResult copy(const QString &text) = 0;
+    using DeliveryCallback = std::function<void(const DeliveryResult &)>;
+
+    /**
+     * 异步交付。实现必须在有限时间内调用 callback 恰好一次：
+     * 成功、失败、超时都要有结果；Controller 依赖它离开 Finalizing/Error。
+     */
+    virtual void deliver(const QString &text,
+                         const TargetTicket &ticket,
+                         DeliveryCallback callback) = 0;
+    virtual void copy(const QString &text, DeliveryCallback callback) = 0;
     virtual QString name() const = 0;
 };
 

@@ -1,0 +1,66 @@
+#ifndef VOICE_UI_TARGET_BROKER_SERVER_H
+#define VOICE_UI_TARGET_BROKER_SERVER_H
+
+#include "ui_contract.h"
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+
+class QLocalServer;
+class QLocalSocket;
+
+namespace voice::ui::broker {
+
+/**
+ * UI 进程内的 target broker 服务端。
+ *
+ * Fcitx5 addon 作为客户端连接；addon 负责 InputContext/ticket/commit，
+ * 本类只做协议编解码与信号转发，不直接调 Fcitx API。
+ */
+class TargetBrokerServer : public QObject {
+    Q_OBJECT
+public:
+    explicit TargetBrokerServer(QObject *parent = nullptr);
+    ~TargetBrokerServer() override;
+
+    bool start(QString *error = nullptr);
+    void stop();
+
+    QString socketPath() const;
+    bool isConnected() const { return m_connected; }
+
+    /** 向 addon 发 commit 请求；返回 false 表示当前不可用。 */
+    bool sendCommit(const QString &requestId,
+                    const QString &ticketId,
+                    quint64 focusEpoch,
+                    const QString &text);
+
+signals:
+    void brokerConnected();
+    void brokerDisconnected();
+    void pressReceived(const TargetTicket &ticket);
+    void releaseReceived();
+    void focusOutReceived(const QString &ticketId);
+    void commitResult(const QString &requestId, DeliveryOutcome outcome, const QString &detail);
+
+private slots:
+    void onNewConnection();
+    void onReadyRead();
+    void onDisconnected();
+
+private:
+    bool send(const QJsonObject &message);
+    void handleMessage(const QJsonObject &message);
+    void resetSocket();
+
+    QLocalServer *m_server = nullptr;
+    QLocalSocket *m_socket = nullptr;
+    QByteArray m_buffer;
+    bool m_connected = false;
+};
+
+} // namespace voice::ui::broker
+
+#endif // VOICE_UI_TARGET_BROKER_SERVER_H

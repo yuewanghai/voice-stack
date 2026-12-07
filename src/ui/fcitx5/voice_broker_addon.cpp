@@ -1,0 +1,462 @@
+#include <fcitx/addonfactory.h>
+#include <fcitx/addoninstance.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/event.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/instance.h>
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
+#include <fcitx-utils/eventloopinterface.h>
+#include <fcitx-utils/key.h>
+#include <fcitx-utils/log.h>
+#include <fcitx-utils/trackableobject.h>
+
+#include "broker/broker_protocol.h"
+
+#include <QDateTime>
+#include <QJsonObject>
+#include <QUuid>
+
+#ifdef Q_FOREACH
+#undef Q_FOREACH
+#endif
+#ifdef emit
+#undef emit
+#endif
+
+#include <cerrno>
+#include <cstring>
+#include <memory>
+#include <string>
+
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace {
+
+using fcitx::AddonInstance;
+using fcitx::AddonManager;
+using fcitx::Event;
+using fcitx::EventHandler;
+using fcitx::EventSourceIO;
+using fcitx::EventSourceTime;
+using fcitx::IOEventFlag;
+using fcitx::IOEventFlags;
+using fcitx::InputContext;
+using fcitx::InputContextEvent;
+using fcitx::Instance;
+using fcitx::KeyEvent;
+using fcitx::Key;
+using fcitx::TrackableObjectReference;
+
+constexpr int kReconnectDelayUs = 1000 * 1000;
+constexpr int kTicketTtlSeconds = 300;
+
+class VoiceBrokerAddon : public AddonInstance {
+public:
+    explicit VoiceBrokerAddon(AddonManager *manager)
+        : m_instance(manager->instance())
+    {
+        if (!m_instance) {
+            return;
+        }
+        m_keyWatcher = m_instance->watchEvent(
+            fcitx::EventType::InputContextKeyEvent,
+            fcitx::EventWatcherPhase::PreInputMethod,
+            [this](Event &event) { onKeyEvent(event); });
+        m_focusInWatcher = m_instance->watchEvent(
+            fcitx::EventType::InputContextFocusIn,
+            fcitx::EventWatcherPhase::PreInputMethod,
+            [this](Event &event) { onFocusIn(event); });
+        m_focusOutWatcher = m_instance->watchEvent(
+            fcitx::EventType::InputContextFocusOut,
+            fcitx::EventWatcherPhase::PreInputMethod,
+            [this](Event &event) { onFocusOut(event); });
+        m_capabilityWatcher = m_instance->watchEvent(
+            fcitx::EventType::InputContextCapabilityChanged,
+            fcitx::EventWatcherPhase::PreInputMethod,
+            [this](Event &event) { onCapabilityChanged(event); });
+
+        connectToUi();
+    }
+
+    ~VoiceBrokerAddon() override
+    {
+        disconnectFromUi();
+    }
+
+private:
+    void connectToUi()
+    {
+        if (m_fd >= 0) {
+            return;
+        }
+        const QString path = voice::ui::broker::socketPath();
+        const QByteArray nativePath = path.toLocal8Bit();
+
+        sockaddr_un addr{};
+        if (nativePath.size() >= static_cast<int>(sizeof(addr.sun_path))) {
+            FCITX_ERROR() << "voicebroker: socket path too long" << path.toStdString();
+            scheduleReconnect();
+            return;
+        }
+
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) {
+            scheduleReconnect();
+            return;
+        }
+
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, nativePath.constData(), nativePath.size());
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
+            ::close(fd);
+            scheduleReconnect();
+            return;
+        }
+
+        const int flags = ::fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) {
+            ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        }
+        m_fd = fd;
+        m_buffer.clear();
+        m_helloAck = false;
+        m_connected = false;
+        m_io = m_instance->eventLoop().addIOEvent(
+            fd, IOEventFlags{IOEventFlag::In, IOEventFlag::Err, IOEventFlag::Hup},
+            [this](EventSourceIO *, int, IOEventFlags flags) {
+                if (flags.test(IOEventFlag::Err) || flags.test(IOEventFlag::Hup)) {
+                    disconnectFromUi();
+                    scheduleReconnect();
+                    return false;
+                }
+                if (flags.test(IOEventFlag::In)) {
+                    readFromUi();
+                }
+                return m_fd >= 0;
+            });
+
+        QJsonObject hello;
+        hello.insert(QStringLiteral("type"), QStringLiteral("hello"));
+        hello.insert(QStringLiteral("protocol"), voice::ui::broker::kProtocolVersion);
+        hello.insert(QStringLiteral("pid"), static_cast<double>(::getpid()));
+        writeJson(hello);
+    }
+
+    void scheduleReconnect()
+    {
+        if (!m_instance || m_reconnectTimer) {
+            return;
+        }
+        m_reconnectTimer = m_instance->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC) + kReconnectDelayUs,
+            0,
+            [this](EventSourceTime *, uint64_t) {
+                m_reconnectTimer.reset();
+                connectToUi();
+                return false;
+            });
+    }
+
+    void disconnectFromUi()
+    {
+        m_io.reset();
+        if (m_fd >= 0) {
+            ::close(m_fd);
+            m_fd = -1;
+        }
+        m_buffer.clear();
+        m_connected = false;
+        m_helloAck = false;
+        m_pressed = false;
+    }
+
+    void readFromUi()
+    {
+        char buffer[4096];
+        while (true) {
+            const ssize_t n = ::read(m_fd, buffer, sizeof(buffer));
+            if (n > 0) {
+                m_buffer.append(buffer, static_cast<int>(n));
+                continue;
+            }
+            if (n == 0) {
+                disconnectFromUi();
+                scheduleReconnect();
+                return;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            }
+            disconnectFromUi();
+            scheduleReconnect();
+            return;
+        }
+
+        while (true) {
+            const int newline = m_buffer.indexOf('\n');
+            if (newline < 0) {
+                break;
+            }
+            const QByteArray line = m_buffer.left(newline);
+            m_buffer.remove(0, newline + 1);
+            if (line.trimmed().isEmpty()) {
+                continue;
+            }
+            QJsonObject message;
+            if (!voice::ui::broker::decodeLine(line, &message)) {
+                FCITX_WARN() << "voicebroker: invalid JSON from UI";
+                continue;
+            }
+            handleUiMessage(message);
+        }
+    }
+
+    bool writeJson(const QJsonObject &message)
+    {
+        if (m_fd < 0) {
+            return false;
+        }
+        const QByteArray line = voice::ui::broker::encodeLine(message);
+        size_t offset = 0;
+        while (offset < static_cast<size_t>(line.size())) {
+            const ssize_t n = ::write(m_fd, line.constData() + offset, line.size() - offset);
+            if (n > 0) {
+                offset += static_cast<size_t>(n);
+                continue;
+            }
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                // 协议消息很小；本地 socket 出现 EAGAIN 视为连接异常，避免阻塞输入线程。
+                disconnectFromUi();
+                scheduleReconnect();
+                return false;
+            }
+            disconnectFromUi();
+            scheduleReconnect();
+            return false;
+        }
+        return true;
+    }
+
+    void handleUiMessage(const QJsonObject &message)
+    {
+        const QString type = message.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("hello_ack")) {
+            if (message.value(QStringLiteral("protocol")).toInt(0)
+                == voice::ui::broker::kProtocolVersion) {
+                m_helloAck = true;
+                m_connected = true;
+                FCITX_INFO() << "voicebroker: connected to voice-stack UI";
+            } else {
+                disconnectFromUi();
+                scheduleReconnect();
+            }
+            return;
+        }
+        if (type == QStringLiteral("hello_error")) {
+            disconnectFromUi();
+            scheduleReconnect();
+            return;
+        }
+        if (type == QStringLiteral("commit")) {
+            handleCommit(message);
+            return;
+        }
+        if (type == QStringLiteral("error")) {
+            FCITX_WARN() << "voicebroker: UI error"
+                         << message.value(QStringLiteral("detail")).toString().toStdString();
+        }
+    }
+
+    void handleCommit(const QJsonObject &message)
+    {
+        const QString requestId = message.value(QStringLiteral("request_id")).toString();
+        const QString ticketId = message.value(QStringLiteral("ticket_id")).toString();
+        const quint64 focusEpoch = static_cast<quint64>(
+            message.value(QStringLiteral("focus_epoch")).toDouble());
+        const QString text = message.value(QStringLiteral("text")).toString();
+
+        QString outcome;
+        QString detail;
+
+        InputContext *context = m_context.get();
+        if (!context || !context->hasFocus()) {
+            outcome = QStringLiteral("TargetUnavailable");
+            detail = QStringLiteral("目标输入框已失焦");
+        } else if (ticketId != m_ticketId || focusEpoch != m_focusEpoch) {
+            outcome = QStringLiteral("TargetUnavailable");
+            detail = QStringLiteral("ticket 不匹配或 focus epoch 已变化");
+        } else if (context->capabilityFlags().test(fcitx::CapabilityFlag::PasswordOrSensitive)) {
+            outcome = QStringLiteral("SensitiveBlocked");
+            detail = QStringLiteral("目标输入框为密码/敏感字段");
+        } else if (text.trimmed().isEmpty()) {
+            outcome = QStringLiteral("Unsupported");
+            detail = QStringLiteral("空文本不提交");
+        } else {
+            context->commitString(text.toStdString());
+            outcome = QStringLiteral("Inserted");
+            detail = QStringLiteral("commitString 已发送");
+            FCITX_INFO() << "voicebroker: committed" << text.size() << "chars";
+            m_pressed = false;
+        }
+
+        QJsonObject result;
+        result.insert(QStringLiteral("type"), QStringLiteral("commit_result"));
+        result.insert(QStringLiteral("request_id"), requestId);
+        result.insert(QStringLiteral("outcome"), outcome);
+        result.insert(QStringLiteral("detail"), detail);
+        writeJson(result);
+    }
+
+    void onKeyEvent(Event &event)
+    {
+        auto &keyEvent = static_cast<KeyEvent &>(event);
+        if (keyEvent.key().sym() != FcitxKey_F8) {
+            return;
+        }
+        if (!m_connected || !m_context.isValid()) {
+            return;
+        }
+        InputContext *context = m_context.get();
+        if (!context || !context->hasFocus()) {
+            return;
+        }
+
+        if (keyEvent.isRelease()) {
+            if (!m_pressed) {
+                return;
+            }
+            m_pressed = false;
+            QJsonObject release;
+            release.insert(QStringLiteral("type"), QStringLiteral("release"));
+            writeJson(release);
+            keyEvent.filterAndAccept();
+            return;
+        }
+
+        if (m_pressed) {
+            keyEvent.filterAndAccept();
+            return;
+        }
+        m_pressed = true;
+        ensureTicket();
+
+        QJsonObject press;
+        press.insert(QStringLiteral("type"), QStringLiteral("press"));
+        press.insert(QStringLiteral("ticket"), ticketJson());
+        writeJson(press);
+        keyEvent.filterAndAccept();
+    }
+
+    void onFocusIn(Event &event)
+    {
+        InputContext *context = static_cast<InputContextEvent &>(event).inputContext();
+        if (!context) {
+            return;
+        }
+        m_context = context->watch();
+        ++m_focusEpoch;
+        m_ticketId.clear();
+        m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
+        m_pressed = false;
+    }
+
+    void onFocusOut(Event &event)
+    {
+        InputContext *context = static_cast<InputContextEvent &>(event).inputContext();
+        if (!context || context != m_context.get()) {
+            return;
+        }
+        if (m_connected && !m_ticketId.isEmpty()) {
+            QJsonObject message;
+            message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
+            message.insert(QStringLiteral("ticket_id"), m_ticketId);
+            writeJson(message);
+        }
+        m_context.unwatch();
+        m_ticketId.clear();
+        m_pressed = false;
+    }
+
+    void onCapabilityChanged(Event &event)
+    {
+        InputContext *context = static_cast<InputContextEvent &>(event).inputContext();
+        if (!context || context != m_context.get()) {
+            return;
+        }
+        if (context->capabilityFlags().test(fcitx::CapabilityFlag::PasswordOrSensitive)
+            && m_pressed) {
+            // 录音过程中切到密码框：让 UI 取消并给出可见错误。
+            if (m_connected) {
+                QJsonObject message;
+                message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
+                message.insert(QStringLiteral("ticket_id"), m_ticketId);
+                writeJson(message);
+            }
+            m_pressed = false;
+        }
+    }
+
+    void ensureTicket()
+    {
+        if (!m_ticketId.isEmpty()) {
+            return;
+        }
+        m_ticketId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
+    }
+
+    QJsonObject ticketJson() const
+    {
+        InputContext *context = m_context.get();
+        QJsonObject ticket;
+        ticket.insert(QStringLiteral("ticket_id"), m_ticketId);
+        ticket.insert(QStringLiteral("app_id"), QStringLiteral("fcitx5-input-context"));
+        ticket.insert(QStringLiteral("focus_epoch"), static_cast<double>(m_focusEpoch));
+        ticket.insert(QStringLiteral("sensitive"),
+                      context
+                          && context->capabilityFlags().test(
+                              fcitx::CapabilityFlag::PasswordOrSensitive));
+        ticket.insert(QStringLiteral("created_at"),
+                      m_ticketCreatedAt.toString(Qt::ISODateWithMs));
+        ticket.insert(QStringLiteral("expires_at"),
+                      m_ticketCreatedAt.addSecs(kTicketTtlSeconds)
+                          .toString(Qt::ISODateWithMs));
+        return ticket;
+    }
+
+    Instance *m_instance = nullptr;
+    TrackableObjectReference<InputContext> m_context;
+    quint64 m_focusEpoch = 0;
+    QString m_ticketId;
+    QDateTime m_ticketCreatedAt;
+
+    int m_fd = -1;
+    bool m_connected = false;
+    bool m_helloAck = false;
+    bool m_pressed = false;
+    QByteArray m_buffer;
+
+    std::unique_ptr<EventSourceIO> m_io;
+    std::unique_ptr<EventSourceTime> m_reconnectTimer;
+    std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_keyWatcher;
+    std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_focusInWatcher;
+    std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_focusOutWatcher;
+    std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_capabilityWatcher;
+};
+
+class VoiceBrokerFactory : public fcitx::AddonFactory {
+public:
+    AddonInstance *create(AddonManager *manager) override
+    {
+        return new VoiceBrokerAddon(manager);
+    }
+};
+
+} // namespace
+
+FCITX_ADDON_FACTORY_V2(voicebroker, VoiceBrokerFactory)
