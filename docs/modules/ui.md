@@ -309,7 +309,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **交付防重入**：`retryDelivery()` 和 `deliverFinal()` 共用 `m_deliveryInFlight`。结果未返回前再次点“重试”不会发第二次 commit；`handleDelivery()` 和 `dismissError()` 清位。测试用 `MockTextDelivery::setDefer(true)` 挂起回调，验证双击重试只产生 1 次交付。
 
-**取消入口**：胶囊右侧在 `Arming/Recording` 显示“取消”，点击走 `controller.onCancel()`；`timer` 右移 60 px 给它让位。Esc 取消和 addon 侧 Esc 仍未实现。
+**取消入口**：胶囊右侧在 `Arming/Recording` 显示“取消”，点击走 `controller.onCancel()`；`timer` 右移 60 px 给它让位。X11 实测点击后 shape 从 `460x68+150+68` 变为 toast 的 `68x34+346+10`。Esc 取消和 addon 侧 Esc 仍未实现。
 
 **设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
 
