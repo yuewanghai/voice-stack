@@ -18,6 +18,12 @@ scope: <模块/范围>
 | `modules/ui.md` | design | UI 工程：controller/HUD/Workbench、状态机、错误文案、待决问题 |
 | `product/voice-stack-5.0.md` | design | 整体产品：模块串联、指标、验收、风险 |
 
+## 设计文档
+
+| 文档 | 状态 | 作用 |
+| --- | --- | --- |
+| `design/atlas-guideline.md` | design | Architecture Atlas 设计稿指导方针：语义缩放、统一表达语言、模块页模板、ASR 状态机页规范、交互与验收 |
+
 ## 支撑文档
 
 | 文档 | 作用 |

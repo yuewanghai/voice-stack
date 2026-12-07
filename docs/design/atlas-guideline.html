@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Architecture Atlas 设计稿指导方针</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>Architecture Atlas 设计稿指导方针</h1>
+  <div class="sub">voice-stack 5.0 · 设计前基线 · 语义缩放、统一表达语言、模块页模板与 ASR 状态机页规范</div>
+  <div class="tags"><span class="tag">Atlas</span><span class="tag">语义缩放</span><span class="tag">统一表达语言</span><span class="tag">ASR 状态机</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<hr>
+<p>status: design
+version: 5.0.0-alpha.1
+verified_commit: v5.0.0-alpha.1
+scope: Architecture Atlas / docs/design</p>
+<hr>
+<h1 id="architecture-atlas-50">Architecture Atlas 设计稿指导方针（5.0）</h1>
+<p>本文是 Atlas 进入视觉设计与前端实现前的基线。它不定义具体页面像素，而是定义<strong>信息层级、表达语言、下钻规则、交互约束和验收口径</strong>。任何 Atlas 页面、节点、边、检查器、导出格式，都必须服从本文。</p>
+<p>Atlas 要回答三个问题：</p>
+<ol>
+<li>系统由哪些模块组成，它们通过什么契约相连？</li>
+<li>每个模块内部由什么组成，状态怎么变，数据怎么流？</li>
+<li>失败落到哪里，证据在哪，哪些地方还没实现？</li>
+</ol>
+<p>Atlas 不是代码调用图，也不是把所有函数画出来的“大屏”。它是<strong>契约图 + 可下钻的运行时视图 + 证据索引</strong>。</p>
+<h2 id="1">1. 整体性约束</h2>
+<p>以下六条先于任何视觉设计，不能为了好看而破坏。</p>
+<ol>
+<li><strong>一个图，多种投影。</strong> 只有一份图数据；L0/L1/L2/L3 是同一份图的不同分辨率，不是四张各自维护的图。</li>
+<li><strong>语义缩放，不是几何缩放。</strong> 拉远时切换表示层级，不是把同一层的字缩到看不清；拉近时增加语义细节，不是单纯放大像素。</li>
+<li><strong>统一语法，不强行统一词汇。</strong> 外部契约名和内部实现名可以不同，但必须用同一套节点/边本体、同一套检查器、同一套视觉语法，并通过 <code>exposes</code> / <code>implements</code> 边显式映射。</li>
+<li><strong>边是一等对象。</strong> 箭头不能只是装饰；每条边都要能选中，并回答方向、类型、线程、payload、返回码、超时、失败路径和证据。</li>
+<li><strong>ASR 的状态机是 ASR 页的主脊。</strong> 线程、队列、协议、看门狗都是执行体；对外五态和合法转换才是公共契约。</li>
+<li><strong>细节可以隐藏，风险不能隐藏。</strong> 缩放出去可以隐藏内部组件，但不能隐藏未实现项、已知缺口和失败分支；风险必须上卷成徽章。</li>
+</ol>
+<h2 id="2">2. 语义缩放模型</h2>
+<h3 id="21">2.1 四个层级</h3>
+<table>
+<thead>
+<tr>
+<th>层级</th>
+<th>看到什么</th>
+<th>隐藏什么</th>
+<th>回答什么问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>L0 系统层</strong></td>
+<td>模块、公共端口、跨模块契约、通道</td>
+<td>内部组件、线程、状态细节</td>
+<td>谁和谁相连，边界在哪</td>
+</tr>
+<tr>
+<td><strong>L1 模块层</strong></td>
+<td>模块边界、内部组件、线程、队列、状态机主脊</td>
+<td>转换的 guard/action、源码</td>
+<td>这个模块怎么运转</td>
+</tr>
+<tr>
+<td><strong>L2 聚焦层</strong></td>
+<td>选中的状态、转换、组件展开；复合子状态、失败路径</td>
+<td>无关模块、无关边</td>
+<td>这个状态为什么变，失败怎么走</td>
+</tr>
+<tr>
+<td><strong>L3 证据层</strong></td>
+<td>源码符号、测试、ADR、提交、错误码</td>
+<td>布局与大部分连线</td>
+<td>这条边凭什么存在</td>
+</tr>
+</tbody>
+</table>
+<h3 id="22">2.2 层级切换规则</h3>
+<ul>
+<li>层级是离散的，缩放是连续的。滚轮在 L0 内只做平移和有限缩放；跨过阈值后切换为 L1，不允许把 L0 的标签无限缩小。</li>
+<li>任何层级正文不得小于 11 px。放不下就聚合、省略或交给检查器，不缩小字号。</li>
+<li>L0 节点最多两行标签：模块名 + 一句职责。端口只显示契约名，不显示内部线程。</li>
+<li>L1 显示组件名、线程名、队列名和状态名；转换只显示主干，细节留给 L2。</li>
+<li>L2 显示 <code>event [guard] / action</code>、快照字段、错误码、超时和失败分支。</li>
+<li>L3 显示源码路径、符号名、测试 ID、ADR 编号和 <code>verified_commit</code>。</li>
+<li>双击下钻，<code>Esc</code> 上一层，面包屑常驻，深链接可直达任意层级。</li>
+</ul>
+<h3 id="23">2.3 聚合与风险上卷</h3>
+<ul>
+<li>折叠的模块显示计数徽章，例如 <code>7 components · 3 threads · 5 states · 2 gaps</code>。</li>
+<li>折叠的契约边按 <code>contract_id</code> 聚合，显示调用数、最坏状态和错误码集合；不能把无关边混成一条。</li>
+<li>子节点有 <code>gap</code>、<code>design</code> 或 <code>failed</code> 状态时，父节点必须显示警告徽章，不能因为拉远就看不见。</li>
+<li>聚合只合并同一契约下的内部路径；不同契约不合并。</li>
+<li>点击徽章直接下钻到对应子节点或失败路径。</li>
+</ul>
+<h3 id="24">2.4 焦点与上下文</h3>
+<ul>
+<li>下钻时，父模块保留幽灵边框，兄弟模块降到 20% 透明度而不是完全消失。</li>
+<li>面包屑显示 <code>System / ASR / streaming / stop</code>。</li>
+<li>小地图显示当前视口和所在层级。</li>
+<li>提供“聚焦模式”开关：打开后无关模块淡出，但面包屑和小地图仍在。</li>
+<li>返回上一层时保留原视口位置，避免用户重新找路。</li>
+</ul>
+<h2 id="3">3. 统一表达语言</h2>
+<h3 id="31">3.1 统一的是语法</h3>
+<p>外部语言是契约：端口、符号、payload、返回码、快照字段。<br>
+内部语言是实现：线程、队列、组件、函数。<br>
+两者不能强行合并，否则图会撒谎。正确做法是：</p>
+<pre><code class="language-text">外部端口 contract.asr.feed_pcm
+  └─ implements → 内部 asr.audio_ingest.enqueue
+                   └─ calls → asr.uplink.push
+                              └─ calls → asr.protocol.send
+</code></pre>
+<p>Atlas 在 L0 只显示外部端口；L1 展开内部路径；L2 显示队列/线程/状态；L3 显示源码和测试。<strong>同一条契约边，随层级展开，不换 ID。</strong></p>
+<h3 id="32">3.2 节点本体</h3>
+<p>全图只允许以下节点类型，新增类型必须先改本文件：</p>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>用途</th>
+<th>典型例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>module</code></td>
+<td>有独立边界的模块</td>
+<td>ASR、Capture、UI Process、Fcitx5 Bridge</td>
+</tr>
+<tr>
+<td><code>component</code></td>
+<td>模块内部职责单元</td>
+<td>CommandQueue、AudioIngest、SnapshotStore</td>
+</tr>
+<tr>
+<td><code>thread</code></td>
+<td>执行线程</td>
+<td><code>asr.t0</code>、<code>asr.t1</code>、<code>asr.w</code>、<code>capture.rt</code></td>
+</tr>
+<tr>
+<td><code>queue</code></td>
+<td>有界/无界缓冲</td>
+<td>UplinkQueue、RingBuffer</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>公共或复合状态</td>
+<td><code>asr.task.streaming</code>、<code>ui.session.recording</code></td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td>公共契约入口/出口</td>
+<td><code>contract.asr.feed_pcm</code></td>
+</tr>
+<tr>
+<td><code>external_service</code></td>
+<td>外部依赖</td>
+<td>DashScope、PipeWire、Fcitx5</td>
+</tr>
+<tr>
+<td><code>test</code></td>
+<td>验证证据</td>
+<td>状态机矩阵、真机探针</td>
+</tr>
+<tr>
+<td><code>adr</code></td>
+<td>决策记录</td>
+<td>ADR-0002、ADR-0004</td>
+</tr>
+<tr>
+<td><code>source_symbol</code></td>
+<td>源码符号</td>
+<td><code>qwen_asr_dispatch</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="33">3.3 边本体</h3>
+<p>边必须带类型，不能是裸箭头。允许的边类型：</p>
+<table>
+<thead>
+<tr>
+<th>边类型</th>
+<th>语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>contains</code></td>
+<td>父节点包含子节点</td>
+</tr>
+<tr>
+<td><code>exposes</code></td>
+<td>模块暴露公共端口</td>
+</tr>
+<tr>
+<td><code>implements</code></td>
+<td>内部实现支撑外部契约</td>
+</tr>
+<tr>
+<td><code>calls</code></td>
+<td>同步调用</td>
+</tr>
+<tr>
+<td><code>emits</code></td>
+<td>发出事件/快照</td>
+</tr>
+<tr>
+<td><code>consumes</code></td>
+<td>消费数据</td>
+</tr>
+<tr>
+<td><code>reads</code> / <code>writes</code></td>
+<td>读写状态或缓冲</td>
+</tr>
+<tr>
+<td><code>transitions</code></td>
+<td>状态转换</td>
+</tr>
+<tr>
+<td><code>guards</code></td>
+<td>转换守卫</td>
+</tr>
+<tr>
+<td><code>verified_by</code></td>
+<td>测试/证据验证节点或边</td>
+</tr>
+<tr>
+<td><code>documented_by</code></td>
+<td>ADR/文档解释节点或边</td>
+</tr>
+<tr>
+<td><code>supersedes</code></td>
+<td>版本替代关系</td>
+</tr>
+</tbody>
+</table>
+<p>每条边的检查器必须回答：</p>
+<ul>
+<li>方向：从哪到哪；</li>
+<li>类型：控制 / 音频 / 快照 / 生命周期 / 错误 / 证据；</li>
+<li>调用线程与被调线程；</li>
+<li>payload / schema；</li>
+<li>同步或异步；</li>
+<li>超时；</li>
+<li>成功返回码与失败返回码；</li>
+<li>不变量；</li>
+<li>源码符号；</li>
+<li>测试与 ADR。</li>
+</ul>
+<h3 id="34">3.4 检查器五段</h3>
+<p>节点和边共用同一套检查器骨架，字段按类型条件显示：</p>
+<ol>
+<li><strong>Identity</strong>：<code>id</code>、<code>level</code>、<code>kind</code>、<code>name</code>、<code>parent</code>、<code>status</code>。</li>
+<li><strong>Contract</strong>：公共符号、输入/输出 schema、返回码、快照字段。</li>
+<li><strong>Runtime</strong>：线程、队列、状态、定时器、同步/异步、超时。</li>
+<li><strong>Failure</strong>：失败模式、恢复动作、错误码、相关测试。</li>
+<li><strong>Evidence</strong>：源码路径、测试 ID、ADR、<code>verified_commit</code>。</li>
+</ol>
+<p>顺序不允许按页面随意调整。用户从 ASR 切到 Capture，检查器应该像同一份表格换了内容，而不是换了一套语言。</p>
+<h3 id="35">3.5 视觉语法</h3>
+<table>
+<thead>
+<tr>
+<th>语义</th>
+<th>形状</th>
+<th>颜色</th>
+<th>线型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模块</td>
+<td>12 px 圆角矩形</td>
+<td>白底、<code>#E5E7EB</code> 边框</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>组件</td>
+<td>8 px 圆角矩形</td>
+<td>白底、浅灰边框</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>线程</td>
+<td>竖向泳道/侧条</td>
+<td><code>#646A73</code> 灰</td>
+<td>虚线</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>圆柱</td>
+<td><code>#FF8800</code> 琥珀</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>状态</td>
+<td>胶囊</td>
+<td><code>#4D6BFE</code> 品牌蓝</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>端口</td>
+<td>小方块</td>
+<td><code>#4D6BFE</code></td>
+<td>实线</td>
+</tr>
+<tr>
+<td>外部服务</td>
+<td>六边形</td>
+<td>中性灰</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>契约/控制边</td>
+<td>箭头</td>
+<td>品牌蓝</td>
+<td>实线，同步</td>
+</tr>
+<tr>
+<td>音频边</td>
+<td>箭头</td>
+<td><code>#34C724</code> 绿</td>
+<td>实线</td>
+</tr>
+<tr>
+<td>快照/事件边</td>
+<td>箭头</td>
+<td><code>#FF8800</code> 橙</td>
+<td>虚线，异步</td>
+</tr>
+<tr>
+<td>生命周期边</td>
+<td>箭头</td>
+<td><code>#7B61FF</code> 紫</td>
+<td>点划线</td>
+</tr>
+<tr>
+<td>错误边</td>
+<td>箭头 + 警告符号</td>
+<td><code>#F54A45</code> 红</td>
+<td>实线或点线</td>
+</tr>
+<tr>
+<td>证据边</td>
+<td>箭头</td>
+<td><code>#646A73</code> 灰</td>
+<td>点线</td>
+</tr>
+</tbody>
+</table>
+<p>颜色不能是唯一编码。形状、线型、标签和图标必须同时表达语义，保证色觉障碍用户也能读。</p>
+<h3 id="36">3.6 命名空间</h3>
+<p>禁止裸名跨模块复用。所有 ID 带命名空间：</p>
+<ul>
+<li>状态：<code>asr.task.idle</code>、<code>asr.task.streaming</code>、<code>ui.session.recording</code>、<code>capture.stream.running</code>。</li>
+<li>线程：<code>asr.t0</code>、<code>asr.t1</code>、<code>asr.w</code>、<code>ui.main</code>、<code>capture.rt</code>、<code>fcitx.main</code>。</li>
+<li>契约：<code>contract.asr.feed_pcm</code>、<code>contract.capture.end</code>、<code>contract.ui.snapshot</code>。</li>
+<li>队列：<code>asr.uplink.queue</code>、<code>capture.ring</code>、<code>ui.snapshot.store</code>。</li>
+</ul>
+<p>显示层可以用中文短标签，但 <code>id</code> 必须稳定、可搜索、可深链接。</p>
+<h3 id="37">3.7 外部与内部的映射</h3>
+<ul>
+<li>公共契约只暴露模块边界上的端口，不把内部线程名当 API。</li>
+<li>内部组件通过 <code>implements</code> 边挂到它支撑的外部端口。</li>
+<li>同一个外部端口可以有多个内部实现路径；Atlas 要显示“主路径”和“旁路/降级路径”，不能只画一条理想路径。</li>
+<li>错误码是全局词汇。<code>1014</code> 在 L0 是契约边上的徽章，在 L1 是 Capture 的失败边，在 L2 是 ASR <code>failed</code> 转换的 effect，在 L3 是测试 ID。<strong>同一个码，逐层展开，不换说法。</strong></li>
+</ul>
+<h2 id="4">4. 模块页统一模板</h2>
+<p>每个模块页都回答同样的九个问题，顺序固定。骨架相同，重心不同。</p>
+<ol>
+<li><strong>它对外承诺什么？</strong> 公共端口、ABI 符号、输入/输出、返回码。</li>
+<li><strong>它明确不做什么？</strong> 非目标、边界外的职责。</li>
+<li><strong>它内部由什么组成？</strong> 组件、线程、队列、状态存储。</li>
+<li><strong>它在哪些线程上跑？</strong> 线程归属、同步点、禁止跨线程的操作。</li>
+<li><strong>它的状态怎么变？</strong> 公共状态机、复合子状态、单写者。</li>
+<li><strong>它的数据怎么流？</strong> 主流水线、旁路、降级路径。</li>
+<li><strong>它怎么失败、怎么恢复？</strong> 错误码、失败路径、自止损、重试。</li>
+<li><strong>它怎么被观测和验证？</strong> stats、快照、日志、测试矩阵。</li>
+<li><strong>它的证据在哪？</strong> 源码、测试、ADR、<code>verified_commit</code>。</li>
+</ol>
+<p>模块页头部还必须显示：<code>status</code>、<code>version</code>、<code>owner</code>、公共 ABI、<code>verified_commit</code>。</p>
+<h2 id="5-asr">5. ASR 页设计规范</h2>
+<h3 id="51">5.1 第一屏布局</h3>
+<p>ASR 的 L1 第一屏按以下顺序组织：</p>
+<ul>
+<li><strong>左侧</strong>：9 个 ABI 符号 + 公共命令面（<code>start / stop / cancel / lease / sync / config</code>）。</li>
+<li><strong>中间</strong>：<code>TaskState</code> 主脊，占最大面积。</li>
+<li><strong>右侧</strong>：转换检查器。</li>
+<li><strong>下方</strong>：状态 × 事件矩阵。</li>
+<li><strong>再下方</strong>：T0/T1/W、UplinkQueue、Inbound、SnapshotAggregator、ProtocolAdapter、Stats，作为执行体挂在状态上。</li>
+</ul>
+<p>状态机不是 ASR 页的一个子面板，它是主脊。线程和队列围绕它展开，不是反过来。</p>
+<h3 id="52-taskstate">5.2 TaskState 主脊</h3>
+<p>对外只暴露五态：</p>
+<pre><code class="language-text">idle ──start──▶ starting ──TaskStarted──▶ streaming
+ ▲                  │                         │
+ │                  │ stop/cancel             │ stop/cancel/wallclock/lease-hard
+ │                  ▼                         ▼
+ └──TaskFinished── finishing ◀────────────────┘
+        │
+        └──TaskFailed──▶ failed
+</code></pre>
+<p>Atlas 必须按 <code>docs/modules/asr.md</code> 的状态矩阵渲染，不允许另造一套。关键转换表：</p>
+<table>
+<thead>
+<tr>
+<th>当前态</th>
+<th>事件</th>
+<th>下一态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>idle</code></td>
+<td><code>start</code></td>
+<td><code>starting</code></td>
+<td>只允许 idle 发 start；其他态返回 1003</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td><code>TaskStarted</code></td>
+<td><code>streaming</code></td>
+<td>云端任务已建立</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td><code>stop</code> / <code>cancel</code></td>
+<td><code>finishing</code></td>
+<td>未开始音频不承诺被识别</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td>鉴权/网络/任务失败/15 s 超时</td>
+<td><code>failed</code></td>
+<td>具体错误看 <code>last_error</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>stop</code></td>
+<td><code>finishing</code></td>
+<td>先 flush 残尾，再 finish-task</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>cancel</code></td>
+<td><code>finishing</code></td>
+<td>丢弃未发送音频，尽快收尾</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td>墙钟 300 s</td>
+<td><code>finishing</code></td>
+<td><code>last_error.code=1013</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td>租约硬到期</td>
+<td><code>finishing</code></td>
+<td><code>last_error.code=1012</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>TaskFailed</code> / <code>ConnectionLost</code></td>
+<td><code>failed</code></td>
+<td><code>1008</code> / <code>1007</code></td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td><code>TaskFinished</code></td>
+<td><code>idle</code></td>
+<td><code>ended_seq</code> 标记结束帧</td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td>1.5 s 宽限到期</td>
+<td><code>idle</code></td>
+<td>发 Reset 关链，不保证有 final</td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td><code>TaskFailed</code></td>
+<td><code>failed</code></td>
+<td>服务端任务失败</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>cancel</code></td>
+<td><code>idle</code></td>
+<td>清错；允许重新 start</td>
+</tr>
+<tr>
+<td><code>idle</code></td>
+<td><code>stop</code> / <code>cancel</code></td>
+<td><code>idle</code></td>
+<td>no-op，返回 0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="53">5.3 复合子状态</h3>
+<p>不要把连接、队列、租约拉平成主状态。它们作为复合子状态，挂在 <code>starting / streaming / finishing</code> 内部：</p>
+<ul>
+<li><code>ConnectionState</code>：<code>disconnected / connecting / ready / closed</code>。</li>
+<li><code>QueueState</code>：<code>normal / high-water / full</code>。</li>
+<li><code>LeaseState</code>：<code>ok / soft-warn / hard-expired</code>。</li>
+</ul>
+<p>复合子状态是<strong>内部可见</strong>，不改变对外五态。L1 只显示折叠徽章；L2 展开显示。</p>
+<h3 id="54">5.4 单写者</h3>
+<ul>
+<li><code>TaskStateStore</code> 只有一个写者，放在 T1 事件循环。</li>
+<li>T0 命令、W 硬到期、网络错误、<code>TaskFinished</code> 都作为事件入队，不直接改状态。</li>
+<li>W 不直接改状态，只发 <code>HardLeaseExpired</code> 事件。</li>
+<li>每次转换 <code>state_seq++</code>，快照原子读。</li>
+<li><code>failed</code> 需要显式复位，不允许下一次 <code>start</code> 悄悄清掉 <code>last_error</code>。</li>
+</ul>
+<p>Atlas 的线程视图必须标出“谁写状态”。不标写者的状态机图只是示意图，不是可实现契约。</p>
+<h3 id="55">5.5 转换检查器</h3>
+<p>每条转换边选中后显示：</p>
+<ul>
+<li><code>from</code> / <code>to</code>；</li>
+<li><code>event</code>；</li>
+<li><code>guard</code>；</li>
+<li><code>entry action</code> / <code>exit action</code>；</li>
+<li>是否发快照、<code>state_seq</code> 是否递增；</li>
+<li>是否 flush、是否关 WS、是否停租约；</li>
+<li><code>last_error</code> 错误码；</li>
+<li>超时；</li>
+<li>对应测试 ID；</li>
+<li>源码位置；</li>
+<li>相关 ADR。</li>
+</ul>
+<h3 id="56">5.6 状态 × 事件矩阵</h3>
+<p>矩阵是 Atlas 的测试预言，不只是文档表格。每格至少包含：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>from</code></td>
+<td>当前状态</td>
+</tr>
+<tr>
+<td><code>event</code></td>
+<td>事件/命令</td>
+</tr>
+<tr>
+<td><code>guard</code></td>
+<td>守卫条件</td>
+</tr>
+<tr>
+<td><code>to</code></td>
+<td>期望下一状态</td>
+</tr>
+<tr>
+<td><code>action</code></td>
+<td>副作用</td>
+</tr>
+<tr>
+<td><code>snapshot</code></td>
+<td>期望快照字段变化</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>期望错误码</td>
+</tr>
+<tr>
+<td><code>test</code></td>
+<td>覆盖该格的测试 ID</td>
+</tr>
+</tbody>
+</table>
+<p>CI 必须检查：每个合法转换至少有一个测试；每个测试至少映射到一格；不存在没有测试的“孤儿转换”。</p>
+<h3 id="57-ui">5.7 与 UI 状态不是一一对应</h3>
+<table>
+<thead>
+<tr>
+<th>ASR 状态</th>
+<th>UI 状态</th>
+<th>HUD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>idle</code></td>
+<td><code>Idle</code></td>
+<td>隐藏</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td><code>Arming</code></td>
+<td>“正在连接…”</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>Recording</code></td>
+<td>红点、电平、partial</td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td><code>Finalizing</code></td>
+<td>“正在收尾…”</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>Error</code></td>
+<td>错误文案 + 主动作</td>
+</tr>
+</tbody>
+</table>
+<p>UI 另有 <code>Disabled</code>，以及本地 capture 错误 2001/2002/1014，这些不是 ASR 五态。Atlas 用“映射边”连接两套状态，不合并。</p>
+<h2 id="6">6. 其他模块页</h2>
+<p>所有模块共用第 4 节的九问模板。各自的第一屏重心：</p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>L1 第一屏重心</th>
+<th>核心状态/结构</th>
+<th>主要证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Fcitx5 Bridge</strong></td>
+<td>按键/焦点事件到 UI 命令的薄桥接</td>
+<td>事件映射，无音频</td>
+<td>桥接测试、输入法集成测试</td>
+</tr>
+<tr>
+<td><strong>UI Process</strong></td>
+<td>Controller + HUD + Workbench</td>
+<td><code>ui.session</code> 六态</td>
+<td>UI 验收、HUD 状态矩阵</td>
+</tr>
+<tr>
+<td><strong>Capture</strong></td>
+<td>生命周期 + 数据面</td>
+<td><code>stream_state</code>：running/paused/idle</td>
+<td>Rust 测试、真机探针、<code>dropped_bytes/xruns</code></td>
+</tr>
+<tr>
+<td><strong>ASR</strong></td>
+<td>TaskState 主脊</td>
+<td>对外五态 + 三个复合子状态</td>
+<td>状态矩阵、ABI 4 测试、模拟矩阵</td>
+</tr>
+<tr>
+<td><strong>Config / Secrets</strong></td>
+<td>配置加载、校验、轮换</td>
+<td>配置生命周期、密钥状态</td>
+<td>配置测试、启动诊断</td>
+</tr>
+<tr>
+<td><strong>Observability</strong></td>
+<td>stats / 日志 / 快照</td>
+<td>指标字典，无任务状态</td>
+<td>指标定义、探针输出</td>
+</tr>
+<tr>
+<td><strong>Test Harness</strong></td>
+<td>覆盖矩阵与探针</td>
+<td>测试状态、覆盖缺口</td>
+<td>测试 ID、结果</td>
+</tr>
+<tr>
+<td><strong>Build / Release</strong></td>
+<td>tag / branch / artifact</td>
+<td>构建与发布状态</td>
+<td>git 记录、构建日志</td>
+</tr>
+<tr>
+<td><strong>Docs / Contract Registry</strong></td>
+<td>文档索引与 ADR</td>
+<td>文档状态、契约版本</td>
+<td><code>docs/README.md</code>、ADR</td>
+</tr>
+</tbody>
+</table>
+<p>Capture 页必须显式标注“无 <code>arm</code> 接口”的已知缺口：不能承诺按键前常开采集；pre-roll 只能靠 <code>begin</code> 时 ring 已有历史。UI 页必须显式标注本地错误与 ASR 错误的边界。</p>
+<h2 id="7">7. 跨模块契约与边</h2>
+<h3 id="71">7.1 关键契约边</h3>
+<table>
+<thead>
+<tr>
+<th>From → To</th>
+<th>类型</th>
+<th>payload</th>
+<th>主要失败</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fcitx5 Bridge → UI</td>
+<td>控制/事件</td>
+<td>按键、焦点、取消</td>
+<td>桥接断开，UI 进 <code>Disabled</code></td>
+</tr>
+<tr>
+<td>UI → Capture</td>
+<td>生命周期</td>
+<td><code>begin(task)</code> / <code>end()</code> / <code>set_active</code></td>
+<td>2001/2002/1014</td>
+</tr>
+<tr>
+<td>Capture → ASR</td>
+<td>音频</td>
+<td>偶数字节 PCM</td>
+<td>1003/1004/1001</td>
+</tr>
+<tr>
+<td>UI → ASR</td>
+<td>控制</td>
+<td><code>dispatch</code> JSON、<code>lease</code></td>
+<td>1003/1004/1006</td>
+</tr>
+<tr>
+<td>ASR → UI</td>
+<td>快照</td>
+<td>完整 JSON</td>
+<td>旧 <code>seq</code> 丢弃、<code>truncated</code></td>
+</tr>
+<tr>
+<td>Config → UI/ASR</td>
+<td>配置/密钥</td>
+<td>key、endpoint、参数</td>
+<td>1006/1002</td>
+</tr>
+<tr>
+<td>ASR/Capture → Observability</td>
+<td>观测</td>
+<td>stats JSON、日志</td>
+<td>指标缺失</td>
+</tr>
+<tr>
+<td>Test Harness → 所有模块</td>
+<td>证据</td>
+<td>测试 ID、结果</td>
+<td>覆盖缺口</td>
+</tr>
+</tbody>
+</table>
+<h3 id="72">7.2 边的展开</h3>
+<p>以 <code>UI → ASR</code> 为例：</p>
+<pre><code class="language-text">L0：UI ──dispatch(start/stop)──▶ ASR
+L1：UI.controller → ASR.command_queue → ASR.task_state
+L2：idle ──start──▶ starting
+</code></pre>
+<p>同一条契约边在 L0 是箭头，L1 展开为内部路径，L2 落到状态转换。不是三张图，是同一张图的三种分辨率。</p>
+<h3 id="73">7.3 边不能丢的东西</h3>
+<ul>
+<li>方向与调用线程；</li>
+<li>payload / schema；</li>
+<li>同步/异步；</li>
+<li>超时；</li>
+<li>成功/失败返回码；</li>
+<li>不变量；</li>
+<li>失败路径；</li>
+<li>源码符号；</li>
+<li>测试/ADR。</li>
+</ul>
+<p>缺任何一项，边就只能算“示意连线”，不能进 L0 主图。</p>
+<h2 id="8">8. 交互与导航</h2>
+<ul>
+<li><strong>下钻</strong>：双击节点/边进入下一层；<code>Esc</code> 返回上一层；面包屑常驻。</li>
+<li><strong>深链接</strong>：<code>#/module/asr/state/streaming</code>、<code>#/edge/contract.asr.feed_pcm</code>，可复制、可分享。</li>
+<li><strong>搜索</strong>：按符号、错误码、状态名、模块名搜索；结果按层级分组，选中后自动切到对应层级并居中。</li>
+<li><strong>过滤</strong>：按通道（控制/音频/快照/生命周期/错误/证据）、状态徽章、模块、线程过滤；过滤条件跨层级保持。</li>
+<li><strong>检查器</strong>：悬停显示一行摘要；单击选中并在右侧打开五段检查器；双击下钻。</li>
+<li><strong>图层</strong>：控制层、音频层、快照层、生命周期层、错误层、证据层，可单独开关。</li>
+<li><strong>图例</strong>：常驻可折叠；颜色、形状、线型同时表达语义。</li>
+<li><strong>键盘</strong>：支持 Tab 遍历节点、Enter 选中、Esc 返回；不依赖鼠标悬停才能读关键信息。</li>
+<li><strong>小地图</strong>：显示当前视口、层级和未展开的 <code>gap</code> 徽章。</li>
+<li><strong>导出</strong>：L0/L1 可导出 SVG/PDF；同时导出 Mermaid/Graphviz 源，供 AI 和 PR diff 使用。</li>
+</ul>
+<p>搜索 <code>1014</code> 时，必须同时高亮：</p>
+<ol>
+<li>Capture 的失败边；</li>
+<li>ASR <code>streaming → failed</code> 的转换；</li>
+<li>UI 的 <code>Error</code> 展示与“重按”动作。</li>
+</ol>
+<p>不是只搜当前画布。</p>
+<h2 id="9">9. 数据与构建约束</h2>
+<ul>
+<li><strong>唯一数据源</strong>：<code>atlas.yaml</code>。页面不直接维护节点坐标和文案；坐标由布局引擎生成，文案从 YAML 读。</li>
+<li><strong>构建产物</strong>：<code>atlas.yaml → atlas.json → 页面</code>。页面只读 JSON，不读 YAML。</li>
+<li><strong>布局</strong>：React Flow + ELK.js；DOM/SVG 无限画布，不用位图 <code>&lt;canvas&gt;</code>。</li>
+<li><strong>导出</strong>：同一份数据导出 Mermaid / Graphviz，给 AI 阅读和 PR diff；导出物不是第二套手工图。</li>
+<li><strong>稳定 ID</strong>：节点、边、契约、状态、线程都有稳定 ID；ID 一旦发布，不随文案改变。</li>
+<li><strong>Schema 版本</strong>：<code>atlas.yaml</code> 带 <code>schema_version</code>；破坏性字段变更必须升版本并写迁移说明。</li>
+<li><strong>CI 校验</strong>：</li>
+<li>每条边有 <code>kind</code>、方向、调用线程、payload、返回码；</li>
+<li>每个公共符号至少有一条契约边；</li>
+<li>每个状态转换有 <code>event/guard/action</code> 和至少一个测试；</li>
+<li>没有孤儿节点、没有无父节点的内部组件；</li>
+<li>边引用的源码符号存在；</li>
+<li>节点/边的 <code>status</code> 合法；</li>
+<li><code>verified_commit</code> 可解析。</li>
+<li><strong>禁止手改 SVG/PNG 作为源</strong>。图必须从数据生成；手改会在下一次构建被覆盖，也会制造漂移。</li>
+</ul>
+<h2 id="10">10. 状态、证据与治理</h2>
+<h3 id="101">10.1 状态徽章</h3>
+<table>
+<thead>
+<tr>
+<th>徽章</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design</code></td>
+<td>已设计，未实现</td>
+</tr>
+<tr>
+<td><code>implemented</code></td>
+<td>已实现，未验收</td>
+</tr>
+<tr>
+<td><code>verified</code></td>
+<td>有测试/实测证据</td>
+</tr>
+<tr>
+<td><code>deprecated</code></td>
+<td>已废弃，保留追溯</td>
+</tr>
+<tr>
+<td><code>archived</code></td>
+<td>已归档，不参与当前图</td>
+</tr>
+<tr>
+<td><code>gap</code></td>
+<td>已知缺口，未实现或不承诺</td>
+</tr>
+</tbody>
+</table>
+<p>父节点状态取子节点最坏值：任一子节点 <code>gap</code>，父节点至少显示 <code>gap</code> 警告；任一子节点 <code>design</code>，父节点不能标 <code>verified</code>。</p>
+<h3 id="102">10.2 证据</h3>
+<p>每个节点和边都必须能挂：</p>
+<ul>
+<li><code>source</code>：源码路径 + 符号；</li>
+<li><code>tests</code>：测试 ID / 套件；</li>
+<li><code>adr</code>：相关决策；</li>
+<li><code>verified_commit</code>：验证时的提交；</li>
+<li><code>notes</code>：已知限制。</li>
+</ul>
+<p>没有证据的节点只能标 <code>design</code>，不能标 <code>verified</code>。Atlas 不是宣传图，不能把“设计过”画成“已验证”。</p>
+<h3 id="103">10.3 文档与图不漂移</h3>
+<ul>
+<li>模块文档是语义权威；Atlas 是导航与契约视图。两者冲突时，以模块文档为准，并修 Atlas 数据。</li>
+<li>每次模块契约变更，必须同时更新：模块文档、<code>atlas.yaml</code>、相关测试；CI 检查公共符号和错误码是否对得上。</li>
+<li><code>docs/README.md</code> 是文档索引入口；Atlas 页面从同一份索引读取模块状态。</li>
+</ul>
+<h2 id="11">11. 第一版范围与验收</h2>
+<h3 id="111-v1">11.1 V1 范围</h3>
+<ul>
+<li>L0 系统图：全部模块与公共契约边。</li>
+<li>L1：ASR、Capture、UI Process 三个模块。</li>
+<li>L2：ASR <code>TaskState</code> 主脊 + 转换检查器 + 状态 × 事件矩阵。</li>
+<li>L3：ASR 的源码/测试/ADR 证据。</li>
+<li>交互：语义缩放、面包屑、深链接、搜索、图层过滤、图例、小地图。</li>
+<li>数据：<code>atlas.yaml</code> + <code>atlas.json</code> + 构建脚本 + CI schema 校验。</li>
+</ul>
+<p>V1 不做：场景播放器、版本 diff、所有模块的 L3、导出 PDF 的精细排版。这些放 V2/V3。</p>
+<h3 id="112">11.2 验收清单</h3>
+<ol>
+<li>L0 能在不展开内部的情况下回答“谁和谁相连、边界在哪”。</li>
+<li>L1 的 ASR 页第一眼能看到 <code>TaskState</code> 五态和主干转换，而不是先看到线程和队列。</li>
+<li>点开任一条 ASR 转换，检查器能显示 <code>event/guard/action</code>、快照变化、错误码、测试和源码。</li>
+<li>搜索 <code>1014</code> 能同时定位 Capture 失败边、ASR <code>failed</code> 转换、UI 错误展示。</li>
+<li>缩放出去后，未实现项和已知缺口仍以徽章可见，不能消失。</li>
+<li>任意层级正文不小于 11 px；放不下时聚合，不缩小。</li>
+<li>同一条契约边在 L0/L1/L2 使用同一个 <code>contract_id</code>，下钻不换图。</li>
+<li>CI schema 校验通过；没有孤儿节点、没有无证据的 <code>verified</code> 节点。</li>
+<li>深链接能直达指定状态/转换/边，刷新后仍可复现。</li>
+<li>色觉障碍模式下，形状/线型/标签仍能区分通道和状态。</li>
+</ol>
+<h2 id="12">12. 禁止模式</h2>
+<p>以下做法直接判定为设计不合格：</p>
+<ol>
+<li><strong>一张平铺所有模块和内部组件的超级大图。</strong></li>
+<li><strong>几何缩放同一层，把字缩到 6–8 px。</strong></li>
+<li><strong>每个层级维护一套独立图，靠手工同步。</strong></li>
+<li><strong>把代码调用图当 Atlas 主图，画成毛线团。</strong></li>
+<li><strong>把外部契约名强行套到内部实现，制造“统一”的假象。</strong></li>
+<li><strong>只用颜色区分通道，没有形状/线型/标签冗余。</strong></li>
+<li><strong>拉远后隐藏失败分支和 <code>gap</code>，只留漂亮模块框。</strong></li>
+<li><strong>箭头没有方向、类型、线程或返回码。</strong></li>
+<li><strong>用 PNG/SVG 手绘图当唯一数据源。</strong></li>
+<li><strong>不同模块共用裸名 <code>idle</code>、<code>main thread</code>、<code>queue</code>，造成歧义。</strong></li>
+</ol>
+<h2 id="13">13. 设计阶段待确认</h2>
+<p>以下不阻塞本文作为设计基线，但进入视觉设计前应拍板：</p>
+<ol>
+<li><strong>双语策略</strong>：建议中文显示名 + 英文稳定 ID；不把英文 ID 直接当主标签。</li>
+<li><strong>L2 默认展开</strong>：建议 composite substates 默认折叠，点击 <code>streaming</code> 后展开；不默认铺满。</li>
+<li><strong>V1 是否带场景播放器</strong>：建议不带，先保证静态下钻和检查器正确。</li>
+<li><strong>聚合徽章阈值</strong>：建议超过 7 个子节点或 3 条同类边时折叠为徽章，阈值可在设计阶段调。</li>
+<li><strong>状态矩阵生成方式</strong>：建议从 <code>atlas.yaml</code> 生成，不手写表格，避免与 ASR 文档漂移。</li>
+</ol>
+<h2 id="14">14. 变更与评审</h2>
+<ul>
+<li>本文是设计基线，不是最终页面规格。视觉设计可以在不违反第 1、3、12 节的前提下细化布局。</li>
+<li>任何新增节点/边类型、改变层级定义、改变检查器五段顺序，必须先改本文并评审。</li>
+<li>评审时按第 11.2 节逐条验收；不接受“看起来很清楚”作为通过理由。</li>
+<li>文档更新后重新生成 HTML，不手改 HTML；<code>verified_commit</code> 随仓库提交更新。</li>
+</ul>
+</section></main></body></html>
