@@ -55,7 +55,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </code></pre>
 <p>它只做采集与喂帧，不做任务状态机、不做网络、不做文本、不做 UI。</p>
 <h2 id="2-abi">2. 公共 ABI</h2>
-<p>头文件：<code>src/capture/include/qwen_capture.h</code>。ABI 2，SONAME <code>libqwen_capture.so.2</code>。导出 9 个符号：</p>
+<p>头文件：<code>src/capture/include/qwen_capture.h</code>。ABI 2，SONAME <code>libqwen_capture.so.2</code>。导出 11 个符号：</p>
 <table>
 <thead>
 <tr>
@@ -82,15 +82,23 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td><code>qwen_capture_route</code></td>
-<td>录音中原子切换目标 ASR 句柄（A/B/C 槽位池）</td>
+<td>录音中切换目标 ASR 句柄（A/B/C 槽位池）</td>
 </tr>
 <tr>
 <td><code>qwen_capture_begin</code></td>
-<td>开麦、回捞 pre-roll、开始喂帧</td>
+<td>开麦、回捞 pre-roll、开始喂帧；<code>ending</code> 时接管现有流</td>
 </tr>
 <tr>
 <td><code>qwen_capture_end</code></td>
-<td>关麦、停止喂帧、清 ring</td>
+<td><strong>同步</strong>关麦、停止喂帧、清 ring；兼容旧调用点</td>
+</tr>
+<tr>
+<td><code>qwen_capture_end_async</code></td>
+<td><strong>异步</strong>排队收尾，立即返回；tail 在独立线程完成</td>
+</tr>
+<tr>
+<td><code>qwen_capture_is_ending</code></td>
+<td>查询异步收尾是否仍在进行</td>
 </tr>
 <tr>
 <td><code>qwen_capture_set_active</code></td>
@@ -102,6 +110,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 </tbody>
 </table>
+<blockquote>
+<p><code>end_async</code> / <code>is_ending</code> 是新增符号，未改 ABI 主版本；旧宿主只链 <code>end</code> 时行为不变。新宿主必须用 <code>is_ending</code> 或轮询收尾完成，不能假设 <code>end_async</code> 返回 0 就已经关麦。</p>
+</blockquote>
 <h2 id="3">3. 默认配置</h2>
 <table>
 <thead>
@@ -156,8 +167,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   → begin(task)        开麦、回捞 pre-roll、开始喂
   → set_active(0/1)    焦点暂停/恢复，可多次
   → route(asr2)        录音中切到备用句柄；旧句柄仍可继续收尾
-  → end()              关麦、停止喂、清 ring
-  → destroy()          隐式 end + 释放
+  → end_async()        立即返回；tail 在独立线程完成
+  → begin(task)        若仍在 tail 窗口，接管现有流，不重新开麦
+  → end() / destroy()  同步收尾 + 释放
 </code></pre>
 <h3 id="41-bind">4.1 <code>bind</code></h3>
 <ul>
@@ -168,9 +180,10 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <h3 id="411-route">4.1.1 <code>route</code></h3>
 <ul>
 <li>与 <code>bind</code> 的差别：<strong>允许在 <code>recording=1</code> 时调用</strong>，不做 <code>end → bind → begin</code>。</li>
-<li>实现只改 <code>bound</code> 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 <code>end</code> 之前不被 destroy。</li>
+<li>实现只改 <code>bound</code> 原子槽并 <code>feed_generation+1</code>；drain 线程<strong>每一轮都重读 <code>bound</code></strong>，不是启动时缓存。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 <code>end</code> 之前不被 destroy。</li>
 <li>新句柄尚未 <code>start</code> 时 <code>feed_pcm</code> 返回 1003，帧留在 ring 不推进读指针；<code>dispatch("start")</code> 成功后自然补喂。这是槽位池“第二段开头不丢”的基础。</li>
 <li>返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。</li>
+<li><code>route</code> 不负责旧句柄的 tail 归属：切走后旧句柄若还没 <code>stop</code>，它收不到新帧。宿主需要先决定“旧尾字”和“新开头”哪个优先；5.0 的选择是新会话接管时立即 <code>stop</code> 旧槽。</li>
 </ul>
 <h3 id="42-begin">4.2 <code>begin</code></h3>
 <ul>
@@ -178,16 +191,30 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>内部用 <code>has_fed_successfully</code> 区分“任务还没起”（继续等）与“任务已结束”（关麦）。</li>
 <li>返回：0 已开始；1001 cap 为空；1003 已录音或未 bind；2001 设备打开失败；2002 权限被拒。</li>
 </ul>
-<h3 id="43-end-stop">4.3 <code>end</code> 与 <code>stop</code> 的顺序（硬契约）</h3>
-<p><strong>必须先 <code>end()</code> 再 <code>dispatch("stop")</code>。</strong> 旧文档“任意先后等价”已撤回。</p>
-<p>原因：<code>end</code> 会先等 <code>tail_ms</code>，让 drain 线程把松键后的尾音采进来再停喂；如果先 <code>stop</code>，ASR 已进入 <code>finishing</code>，后续尾音会被 <code>1003</code> 拒绝，最后一句的尾字可能丢失。</p>
-<p>推荐顺序：</p>
+<h3 id="421-begin-tail">4.2.1 <code>begin</code> 在 tail 窗口内接管</h3>
+<ul>
+<li>条件：<code>ending=1</code>，且收尾线程还没拿到 <code>end_gate</code> 完成关麦；<code>backend</code> / <code>drain</code> 仍存在。</li>
+<li>动作：代际 +1、<code>ending=0</code>、取走并 detach 收尾线程（不 join）、<code>feed_generation+1</code>、<code>recording=1</code>、<code>stop_drain=0</code>。</li>
+<li>ring <strong>不清空</strong>，从当前写指针 <code>seek_preroll(preroll_ms)</code> 重新定位。这样第二次按下前的 pre-roll（包括 prearm 期间已经写入的音频）不会丢。</li>
+<li>返回 0，不重新开麦。典型接管窗口是 <code>tail_ms</code>（默认 256 ms）；超过窗口、收尾线程已经关流时，<code>begin</code> 发现 <code>backend/drain</code> 缺失，走正常重开路径。</li>
+<li><code>begin</code> 接管和 <code>end_async</code> 的收尾线程用 <code>end_gate</code> 互斥；谁先拿到 gate 谁决定“复用流”还是“真正关麦”。</li>
+</ul>
+<h3 id="43-endend_async-stop">4.3 <code>end</code>、<code>end_async</code> 与 <code>stop</code> 的顺序（硬契约）</h3>
+<p><strong>逻辑顺序仍是先收尾采集、再 <code>dispatch("stop")</code>。</strong> 但 <code>end_async</code> 允许宿主立即返回：</p>
 <pre><code class="language-text">按键松开
-  → capture_end()        先收尾音、关麦
-  → dispatch(&quot;stop&quot;)     再让 ASR flush + finish
-  → dispatch(&quot;lease&quot;)    停止；finishing 期不判租约
+  → capture_end_async()   立即返回；tail 在独立线程采
+  → 宿主轮询 is_ending() / 或等下一次 begin 接管
+  → tail 完成 / 被接管后
+  → dispatch(&quot;stop&quot;)      再让 ASR flush + finish
+  → dispatch(&quot;lease&quot;)     停止；finishing 期不判租约
 </code></pre>
-<p><code>end</code> 幂等：未录音时返回 0。<code>end</code> 不替宿主发 stop；stop 是 ASR 侧动作。</p>
+<p>原因：如果先 <code>stop</code>，ASR 已进入 <code>finishing</code>，后续尾音会被 <code>1003</code> 拒绝，最后一句的尾字可能丢失。<code>end_async</code> 只是把“等 tail”从 UI 线程挪走，不改变这个顺序。</p>
+<ul>
+<li><code>end()</code> 是同步兼容接口：内部调用 <code>end_async</code> 后 <code>join</code> 收尾线程。</li>
+<li><code>end_async()</code> 幂等：未录音时返回 0；已在 ending 时返回 0，不重复起线程。</li>
+<li><code>end_async()</code> 返回 0 <strong>只表示收尾已排队</strong>，不代表流已关；必须用 <code>is_ending()</code> 确认。</li>
+<li><code>end</code> 不替宿主发 stop；stop 是 ASR 侧动作。UI 的 <code>AsrCaptureBackend</code> 在 tail 完成后才补 <code>stop</code>；若新会话先接管，则在接管时立即补旧 <code>stop</code>。</li>
+</ul>
 <h3 id="44-set_active">4.4 <code>set_active</code></h3>
 <ul>
 <li><code>active=0</code>：停止向 ring 写入，但不关麦、不停止喂帧；已缓冲部分继续送完。</li>
@@ -218,7 +245,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>1003 首次成功喂帧后</td>
-<td>任务已结束（stop/超时/租约/cancel），立即关麦清 ring</td>
+<td>任务已结束（stop/超时/租约/cancel），立即关麦清 ring；<strong><code>ending=1</code> 的 tail 窗口例外：只 backoff，不提前关麦</strong></td>
 </tr>
 <tr>
 <td>1004</td>
@@ -309,7 +336,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </ul>
 <h2 id="8">8. 已知限制</h2>
 <ul>
-<li>没有 <code>arm</code> 接口：无法在按键前常开采集流。当前 pre-roll 依赖 begin 时 ring 里已有的历史，冷启动常为 0。</li>
+<li>没有独立 <code>arm</code> 接口：无法在按键前常开采集流。当前的“接管”只在 <code>end_async</code> 的 tail 窗口内复用同一条 PipeWire 流；超过 256 ms 后下一次 <code>begin</code> 仍要重新开麦（典型 <code>capture_begin</code> 约 28 ms）。冷启动 pre-roll 常为 0。</li>
+<li>tail 窗口内接管会优先保第二段开头；旧句柄的 release→press 尾音可能被截，旧尾字损失需要在产品层明确取舍。</li>
 <li><code>resampler:"pw"</code> 未实现，传 <code>pw</code> 直接 1002。</li>
 <li>物理拔 DM30 无法稳定触发 1014；测试用销毁目标节点方式模拟。本机已验证销毁虚拟 <code>module-pipe-source</code> 节点后约 1.2 s 出现 UI 1014，且不提交；但重载该虚拟源后第二次采集仍 1014，虚拟源不能替代物理 DM30 热插拔。</li>
 <li>Wayland 下悬浮窗定位与全局抓键不属于本模块，属于 UI。</li>
@@ -318,11 +346,13 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <pre><code class="language-bash">cd src/capture
 cargo test
 </code></pre>
-<p>覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。<code>cargo test</code> 当前 7 条 Rust 用例；<code>tests/abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不计入 7 条。</p>
+<p>覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。<code>cargo test</code> 当前 unit 12 + integration 7；<code>tests/abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不计入这 19 条。</p>
 <p>契约级测试必须覆盖：</p>
 <ol>
 <li><code>begin</code> 早于 <code>start</code>：feed 1003，ring 不推进；start 后 pre-roll 能补上。</li>
 <li><code>end</code> 先于 <code>stop</code>：尾音被采到，final 不被 1003 砍掉。</li>
+<li><code>end_async</code> 后立即 <code>begin</code>：同一条流被接管，不重新开麦，pre-roll 仍可用。</li>
+<li><code>end_async</code> 的 tail 窗口内 <code>feed_pcm</code> 返回 1003 时不提前关麦。</li>
 <li><code>set_active(0)</code> 后恢复：ring 被清空，旧音频不混入新句。</li>
 <li>ASR 先 destroy：采集层下一次 feed 拿到 1001 并关麦。</li>
 <li>ring 溢出：<code>dropped_bytes</code> 增长，不阻塞 RT 线程。</li>

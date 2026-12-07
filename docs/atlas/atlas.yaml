@@ -37,6 +37,8 @@ modules:
       - qwen_capture_route
       - qwen_capture_begin
       - qwen_capture_end
+      - qwen_capture_end_async
+      - qwen_capture_is_ending
       - qwen_capture_set_active
       - qwen_capture_stats
   - id: asr
@@ -114,10 +116,10 @@ nodes:
     layout: {col: 2, row: 1, w: 160, h: 96}
     status: verified
     summary: 真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。
-    contract: qwen_capture ABI 2 / 9 symbols
+    contract: qwen_capture ABI 2 / 11 symbols
     source: src/capture/include/qwen_capture.h
-    tests: [cargo test (capture) 7 passed]
-    notes: 无 arm 接口；pre-roll 只能靠 begin 时 ring 已有历史。
+    tests: [cargo test (capture) 19 passed]
+    notes: 无独立 arm；end_async 后 256 ms tail 窗口内 begin 可接管现有流，超过窗口重新开麦。
   - id: mod.asr
     level: L0
     kind: module
@@ -182,7 +184,7 @@ nodes:
     summary: 14 条模拟矩阵、ABI4 回归、采集 Rust 测试、真麦克风 mock 探针。
     contract: test IDs / results
     source: tools/simtest/run_matrix.sh
-    tests: [simtest 14/14, ABI4 22 passed, capture 7 passed]
+    tests: [simtest 14/14, ABI4 22 passed, capture 19 passed]
     notes: 物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。
   - id: mod.build
     level: L0
@@ -897,7 +899,7 @@ edges:
     label: verified_by
     status: verified
     source: src/capture/tests
-    tests: [capture 7 passed]
+    tests: [capture 19 passed]
   - id: e.test.ui
     level: L0
     kind: evidence

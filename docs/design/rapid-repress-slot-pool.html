@@ -43,7 +43,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>快速重按：槽位池与就绪策略</h1>
-  <div class="sub">真实 ready + 三槽池，含 2026-12-08 实测</div>
+  <div class="sub">异步收尾 + 三槽池，含 2026-12-08 实测</div>
   <div class="tags"><span class="tag">5.0</span><span class="tag">快速重按</span><span class="tag">三槽</span></div>
 </header>
 <main class="wrap"><section class="card">
@@ -53,8 +53,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><strong>A/B/C 三槽对 180 ms 级连按有稳定正收益</strong>：真实 raw 节拍 5 连按，两槽 3 次均 4/5、固定丢 1 段；三槽 3 次均 5/5、0 丢段。</li>
 <li><strong>250 ms 固定闸门已从正常路径移除</strong>：它不是协议要求，而是 <code>prewarm</code> 后的本地时间闸门；现改为读取 ASR <code>prewarm_ready</code>，预连接成功即可用。</li>
 <li><strong>60 ms 不能替代 ready 事件</strong>：实测 prewarm 约 65 ms，60 ms 比它还短；真实网络稍慢就会在握手完成前 dispatch。三槽把 250 ms 从正常路径去掉，但没有把 60 ms 当成就绪保证。</li>
-<li><strong>四槽没有先上</strong>：三槽已覆盖 180 ms 档；100 ms 档剩余丢段的主因是“物理按住被 UI 主线程压缩到 &lt;20 ms”，不是槽位数。四槽对这条路径收益有限。</li>
-<li><strong>槽位池解决容量，不自动解决竞争</strong>：旧快照、1003、commit 归属仍需代际过滤、失败 cancel、按槽 target 映射。单 pending 有界队列仍未做；当前用 20 ms 最短按住兜底，不是完整队列。</li>
+<li><strong>四槽没有先上</strong>：三槽 + 异步收尾已覆盖 180/150 与 100/100 的启动；100 ms 档原来的丢段主因是“UI 主线程被 <code>capture_end</code> 占住、物理按住被压到 &lt;20 ms”，不是槽位数。</li>
+<li><strong>槽位池解决容量，不自动解决竞争</strong>：旧快照、1003、commit 归属仍需代际过滤、失败 cancel、按槽 target 映射。第三批又拆掉了 UI 主线程的 256 ms 同步收尾，并让下一次 <code>begin</code> 在 tail 窗口内接管采集流。</li>
+<li><strong>100/100 的 5/5 是启动计数，不是逐段文本 5/5</strong>：第 4、5 段是 pending <code>start→stop</code> 短会话，复用 pre-roll ring；文本仍需逐段验证。</li>
 </ol>
 <blockquote>
 <p>本文的模型表是时间推演；真实结果见 <code>docs/reports/rapid-repress-2026-12-08.md</code>。模型脚本：<code>tools/slot_timing_sim.py</code>。</p>
@@ -292,8 +293,50 @@ m_spareReadyAfter = now + 250;
 <li><code>deferredFinal(text)</code> 改成 <code>deferredFinal(slot, text)</code>；Controller 按槽位保存旧 target，多旧 final FIFO 串行 commit。</li>
 <li><code>VoiceBackend::activeSlot()</code> 让 Controller 在 overlap 前记录旧槽 target。</li>
 </ol>
+<h3 id="tail">第三批：异步收尾 + tail 接管 + 事件时间</h3>
+<ol>
+<li><code>qwen_capture_end_async</code> / <code>qwen_capture_is_ending</code>：松键只置 <code>ending=1</code>，tail 在独立线程完成；UI 主线程不再 <code>sleep(256 ms)</code>。</li>
+<li><code>begin</code> 在 <code>ending=1</code> 且 <code>backend/drain</code> 还在时接管：拿 <code>end_gate</code>、代际 +1、detach 收尾线程、<code>feed_generation+1</code>，从 ring 重新 <code>seek_preroll(256 ms)</code>，不重新开麦。</li>
+<li><code>drain_loop</code> 每轮重读 <code>bound</code>；<code>ending=1</code> 时 1003 只 backoff，不提前关麦。</li>
+<li><code>AsrCaptureBackend</code> 用 10 ms <code>onCaptureEndPoll</code> 在 tail 完成后补旧 <code>stop</code>；新会话接管时先补旧 <code>stop</code> 再 start 新槽。</li>
+<li>addon/broker/Controller 全链路 <code>event_ms</code>，按住时长按物理事件时间计算；release 定时器触发时仍发原始事件时间。</li>
+<li>取舍：新会话接管时旧 ASR 立即 <code>stop</code>，release→press 的旧 tail 可能被截；优先保第二段开头。若产品要求旧尾字也完整，需要 capture 多 cursor fan-out，而不是单 <code>bound</code>。</li>
+</ol>
 <h2 id="_7">真实测试结果</h2>
-<p>真实 ASR、虚拟麦克风、broker 直连；raw 节拍探针，5 连按，3 次重复：</p>
+<p>第三批同轮复跑（真实 ASR、虚拟麦克风、raw 节拍探针）：</p>
+<table>
+<thead>
+<tr>
+<th>间隔 / 按住</th>
+<th style="text-align: right;">基线双槽</th>
+<th style="text-align: right;">第二批三槽</th>
+<th style="text-align: right;">第三批三槽 + 异步收尾</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>180 / 150 ms，5 连按</td>
+<td style="text-align: right;">4/5，丢 1</td>
+<td style="text-align: right;">5/5，丢 0</td>
+<td style="text-align: right;"><strong>5/5，丢 0</strong></td>
+</tr>
+<tr>
+<td>100 / 100 ms，5 连按</td>
+<td style="text-align: right;">3/5，丢 2</td>
+<td style="text-align: right;">4/5，丢 1</td>
+<td style="text-align: right;"><strong>5/5，丢 0</strong></td>
+</tr>
+<tr>
+<td>100 / 100 ms，8 连按</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><strong>8/8，丢 0</strong></td>
+</tr>
+</tbody>
+</table>
+<p>第三批 100/100 的 press→Recording：第 2、3 段约 61/52 ms；第 4、5 段走 pending 段，约 134/146 ms。UI 处理按键的排队延迟从基线的 161–243 ms 降到 1–5 ms。详细日志与逐项对照见 <code>docs/reports/rapid-repress-2026-12-08.md</code>。</p>
+<h3 id="sanity">第二批历史结果与对齐 sanity</h3>
+<p>第二批当时（2026-12-08，raw 节拍，3 次重复）：</p>
 <table>
 <thead>
 <tr>
@@ -327,9 +370,9 @@ m_spareReadyAfter = now + 250;
 <p>对齐探针（等 UI 收到 press 再计 hold）三槽 60/60 5 连按 5/5、8 连按 8/8，但 press→Recording 涨到 370–581 ms；它会把 gap 拉大，不能用来证明容量。</p>
 <h2 id="_8">边界与未做</h2>
 <ul>
-<li><strong>100 ms 级仍可能丢 1 段</strong>：UI 主线程忙时 press/release 被压缩，Controller 看到的按住时长可能只有 20 ms 级；不是加第四槽能解决。</li>
-<li><strong>最短按住阈值不能调高</strong>：20 ms 是当前兜底；更准的做法是 addon 在 release 消息里带上物理 <code>held_ms</code>。</li>
-<li><strong>四槽未做</strong>：先解决物理按住时长上报，再考虑第四槽。</li>
+<li><strong>100 ms 启动已 5/5，但第 4、5 段是 pending 短会话</strong>：复用 pre-roll ring，启动不丢；逐段文本未验证，不能把 <code>start_session_count=5</code> 当成 5 段完整转写。</li>
+<li><strong>旧 tail 会被截</strong>：新会话接管时旧 ASR 立即 stop，优先保第二段开头；要同时保旧尾字和新开头，需要 capture 多 cursor fan-out。</li>
+<li><strong>更极端 &lt;60 ms 连按未覆盖</strong>：addon 60 ms release 去抖与 Controller 20 ms pending 阈值仍是两条独立门控。</li>
 <li><strong>真实物理 F8 / Fcitx5 addon 端到端未复测</strong>：本报告探针绕过 addon 60 ms 去抖。</li>
 <li><strong>三槽成本未量化</strong>：多一条 WS、一套会话缓冲和保活；需要单独测内存与空闲成本。</li>
 </ul>

@@ -43,18 +43,20 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>快速重按改造报告</h1>
-  <div class="sub">真实 ready + 三槽池：第一批/第二批对比测试</div>
+  <div class="sub">异步收尾 + 三槽池：三批改造与对比测试</div>
   <div class="tags"><span class="tag">5.0</span><span class="tag">快速重按</span><span class="tag">三槽</span></div>
 </header>
 <main class="wrap"><section class="card">
-<h1 id="ready">快速重按改造报告：真实 ready + 三槽池</h1>
+<h1 id="ready">快速重按改造报告：真实 ready + 三槽池 + 异步收尾</h1>
 <h2 id="_1">结论</h2>
 <ol>
 <li><strong>第一批（真实 ready + 代际过滤）修掉了“假 Idle → 1003”的结构性入口</strong>。<code>m_spareReadyAfter=250</code> 已从正常路径移除；备用槽能否使用改看 <code>qwen_asr_stats</code> 的 <code>prewarm_ready</code>。旧 <code>idle</code> 快照不会再结束刚启动的新会话。</li>
 <li><strong>第二批三槽池对 180 ms 级连按有稳定正收益</strong>：A/B 两槽在 180/150 的 3 次测试里都是 4/5、固定丢 1 段；A/B/C 三槽 3 次全部 5/5、0 丢段。</li>
-<li><strong>100 ms 级连按只改善了一半</strong>：两槽固定丢 2 段、偶发 Error；三槽丢 1 段、0 Error。三槽解决的是“槽位容量”，不是“物理按住时长被 UI 排队压缩”。</li>
-<li><strong>短按门控目前只是兜底</strong>：Controller 用 20 ms 的最短 pending 按住时长。不能再调高到 50–90 ms，否则 UI 主线程忙时会把物理 150 ms 的按住压成 20–30 ms，反而误丢。</li>
-<li><strong>四槽没有先上</strong>：三槽已经把 180 ms 档做到 5/5；100 ms 档的剩余 1 段靠第四槽只能再拖一小段，不能解决按住时长压缩。</li>
+<li><strong>第三批把 UI 主线程上的 256 ms <code>capture_end</code> 改成异步收尾</strong>。松键后 <code>capture_end_async</code> 立即返回，tail 在独立线程完成；下一次 <code>begin</code> 在 tail 窗口内接管同一条 PipeWire 流，不重新开麦。同时 broker/addon/Controller 全链路携带 <code>event_ms</code>，按住时长按物理事件时间计算，不再被主线程排队压成 0–20 ms。</li>
+<li><strong>第三批后 100/100 ms 5 连按从 4/5 提升到 5/5，0 Error，0 <code>press_without_start</code></strong>；180/150 ms 也从 4/5 提升到 5/5；8 连按 100/100 为 8/8。对照组（双槽 + 250 ms，5a1af5d）同轮复跑为 100/100 3/5、180/150 4/5。</li>
+<li><strong>收益的本质不是“多开一条 WS”</strong>：是把“松键后必须等 256 ms 才能处理下一次按下”的串行结构拆掉。第三批没有增加 WS 数量，延迟反而下降：100/100 的第 2、3 段 press→Recording 约 61/52 ms，UI 收到按键的排队延迟从基线的 161–243 ms 降到 1–5 ms。</li>
+<li><strong>剩余边界</strong>：第 4、5 段落在 pending 段路径，press→start 约 134–146 ms；这两段是 <code>start→stop</code> 的短会话，复用 pre-roll ring，启动计数为 5/5，但尚未做逐段转写文本比对。100 ms 档的 pending 段仍依赖 20 ms 最短按住阈值；更极端的 &lt;60 ms 连按没有单独覆盖。</li>
+<li><strong>四槽没有先上</strong>：三槽已覆盖 180/150 与 100/100 的 5/5；第四槽对“UI 阻塞”这条根因没有收益，只有槽位容量意义。</li>
 </ol>
 <h2 id="_2">一、改了哪些东西</h2>
 <h3 id="ready_1">第一批：真实 ready 与代际</h3>
@@ -74,6 +76,28 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><code>findReadySlot()</code> 遍历非 active、非任务态、非 draining 的槽，按 <code>prewarm_ready</code> 选槽。</li>
 <li><code>deferredFinal(text)</code> 改成 <code>deferredFinal(slot, text)</code>；Controller 用 <code>QHash&lt;int, TargetTicket&gt;</code> 按槽位保存旧 target，多个旧 final 进 FIFO 队列串行 commit。</li>
 <li><code>VoiceBackend</code> 增加 <code>activeSlot()</code>，Controller 在 overlap 前用它记录旧槽的 target。</li>
+</ul>
+<h3 id="tail">第三批：异步收尾、事件时间与 tail 接管</h3>
+<ul>
+<li><code>src/capture</code> 新增 <code>qwen_capture_end_async</code> / <code>qwen_capture_is_ending</code>：</li>
+<li><code>end_async</code> 只把 <code>recording</code> 置 0、<code>ending</code> 置 1，然后 spawn <code>qwen-capture-end</code> 线程；线程 sleep <code>tail_ms</code> 后再拿 <code>end_gate</code>，确认代际未变才停 drain、停流、flush、clear。</li>
+<li>UI 不再被 <code>sleep(256 ms)</code> 占住；<code>endAndStop</code>、<code>discardPrearm</code>、<code>cancel</code> 都改走异步接口，<code>shutdown</code> 仍同步。</li>
+<li><code>begin</code> 在 <code>ending=1</code> 时接管：</li>
+<li>拿 <code>end_gate</code>，确认 <code>backend</code> / <code>drain</code> 还在；</li>
+<li>代际 +1、<code>ending=0</code>、取走并 detach 收尾线程，不 join；</li>
+<li><code>feed_generation+1</code>、<code>recording=1</code>、<code>stop_drain=0</code>，从 ring 重新 <code>seek_preroll(256 ms)</code>，不重新开麦；</li>
+<li>收尾线程醒来看到代际变化后直接退出。</li>
+<li><code>drain_loop</code> 不再缓存 <code>bound</code>，每轮重读；监听 <code>feed_generation</code> 变化后重置首帧/启动时刻。<code>ending=1</code> 时 <code>feed_pcm</code> 返回 1003 只 backoff，不提前关麦。</li>
+<li><code>AsrCaptureBackend</code> 新增 10 ms <code>m_captureEndTimer</code> / <code>onCaptureEndPoll</code>：</li>
+<li>异步 end 后立即把 UI 侧 <code>m_captureRecording=false</code>、<code>m_active=false</code>，旧 <code>stop</code> 进入 <code>m_endStopPending</code>；</li>
+<li>tail 收完后才给旧槽 <code>dispatch("stop")</code>；如果新会话先接管，则在 <code>beginCaptureOn</code> / <code>beginSession</code> 里立即补旧 <code>stop</code>，优先保第二段开头；</li>
+<li><code>m_endStopPending</code> 不能只在 <code>ending</code> 时处理；接管后 <code>ending</code> 已变 0，轮询仍需补 stop，否则旧槽永远不 final。这是本轮实际踩到并修掉的 bug。</li>
+<li>UI 事件链路加物理时间：</li>
+<li>addon <code>press/release</code> 带 <code>event_ms</code>（<code>CLOCK_MONOTONIC</code>），release 定时器触发时仍发送原始事件时间；</li>
+<li>broker 信号改为 <code>pressReceived(ticket, quint64)</code> / <code>releaseReceived(quint64)</code>；</li>
+<li>Controller <code>onHotkeyPressedAt</code> / <code>onHotkeyReleasedAt</code> 用 <code>event_mono</code> 计算 <code>held</code>，旧无时间戳客户端回退到处理时刻；</li>
+<li>新增契约测试 <code>releaseDuringFinalizingUsesEventTimeNotProcessingTime</code>：<code>press@1000</code>、<code>release@1120</code> 即使在同一轮事件循环处理，也按 120 ms 判为有效 pending。</li>
+<li>关键取舍：新会话接管时旧 ASR 立即 stop，release→press 之间的旧 tail 可能被截；这是为了保第二段开头。旧尾字损失需要逐段转写验证，不能只看启动计数。</li>
 </ul>
 <h2 id="_3">二、测试方法</h2>
 <p>真实 ASR、虚拟麦克风、broker 直连 <code>voice-ui --broker --real</code>，5 次按压。</p>
@@ -119,7 +143,71 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 </tbody>
 </table>
-<h3 id="32-sanity">3.2 对齐探针 sanity</h3>
+<h3 id="33-2026-12-08working-tree">3.3 第三批：异步收尾 + 事件时间（2026-12-08，working tree）</h3>
+<p>对照仍是 <code>/tmp/vs300-base-build/voice-ui</code>（双槽 + 250 ms，5a1af5d）；实验二进制为当前 <code>build/ui/voice-ui</code>（三槽 + 异步 capture end + <code>event_ms</code>）。raw 节拍探针，虚拟麦克风，真实 ASR。</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">基线启动 / 丢段</th>
+<th style="text-align: right;">第三批启动 / 丢段</th>
+<th style="text-align: right;">第三批 Error</th>
+<th style="text-align: right;">第三批 <code>press_without_start</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100 / 100 ms，5 连按</td>
+<td style="text-align: right;">3/5，2 段</td>
+<td style="text-align: right;"><strong>5/5，0 段</strong></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>180 / 150 ms，5 连按</td>
+<td style="text-align: right;">4/5，1 段</td>
+<td style="text-align: right;"><strong>5/5，0 段</strong></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>100 / 100 ms，8 连按</td>
+<td style="text-align: right;">未跑</td>
+<td style="text-align: right;"><strong>8/8，0 段</strong></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p>同一轮日志的 UI 处理延迟（发送 press 时刻 → UI <code>evt press</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>基线</th>
+<th>第三批</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100/100 5 连按</td>
+<td>0 / 161 / 243 / 42 / 134 ms</td>
+<td>1 / 4 / 4 / 5 / 4 ms</td>
+</tr>
+<tr>
+<td>180/150 5 连按</td>
+<td>1 / 81 / 84 / 90 / 85 ms</td>
+<td>1 / 1 / 1 / 1 / 1 ms</td>
+</tr>
+</tbody>
+</table>
+<p>第三批的 press→Recording：</p>
+<ul>
+<li>100/100：第 1 段按下即进入；第 2 段 61 ms；第 3 段 52 ms；第 4、5 段走 pending 段，分别为 134 ms、146 ms。</li>
+<li>180/150：第 2、3 段 61 ms；第 4、5 段 140 ms、142 ms。</li>
+</ul>
+<p>这里的“第 4、5 段”是旧会话 final 后才补的 <code>start→stop</code> 短会话：它们复用 prearm 期间已经写入 ring 的音频，启动计数不再丢，但日志里 <code>recording_count=2</code>，因为 <code>Recording</code> 状态存在时间极短。<strong>启动 5/5 不等于逐段文本 5/5</strong>；本轮没有做逐段转写比对，这是剩余验收项。</p>
+<h3 id="34-sanity">3.4 对齐探针 sanity</h3>
 <table>
 <thead>
 <tr>
@@ -147,12 +235,13 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tbody>
 </table>
 <p>对齐探针会把实际 gap 拉大，所以两槽也能 5/5；它不能用来证明容量。容量证据看 raw 表。</p>
-<h3 id="33">3.3 现有回归</h3>
+<h3 id="35">3.5 现有回归</h3>
 <ul>
-<li><code>voice-ui-tests</code>：23 passed；</li>
+<li><code>voice-ui-tests</code>：24 passed；</li>
 <li><code>voice-ui-broker-tests</code>：7 passed；</li>
 <li><code>ctest --test-dir build/ui</code>：2/2；</li>
 <li><code>cargo test --manifest-path src/capture/Cargo.toml</code>：unit 12 + integration 7 全过；</li>
+<li>capture release 构建使用 Rust 1.92（项目 <code>rust-toolchain.toml</code> 要求 1.85；系统默认 1.81 不能编译）；</li>
 <li>ASR <code>cargo build --release --features abi-v4</code>：通过，SONAME <code>.4</code>。</li>
 </ul>
 <h2 id="bug">四、哪些 bug 被修掉</h2>
@@ -190,15 +279,35 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td>预连接 65 ms 已完成仍要等 250 ms</td>
 <td>改真实 <code>prewarm_ready</code></td>
 </tr>
+<tr>
+<td>UI 主线程被 256 ms <code>capture_end</code> 占住</td>
+<td><code>endAndStop</code> 同步 sleep tail；press/release 排队，物理 100–150 ms 被压成 0–20 ms</td>
+<td><code>end_async</code> + 10 ms 轮询；UI 立即返回</td>
+</tr>
+<tr>
+<td>快速重按被当作 &lt;20 ms 误触</td>
+<td>按住时长用 UI 处理时刻计算</td>
+<td>addon/broker/Controller 全链路 <code>event_ms</code></td>
+</tr>
+<tr>
+<td>异步 end 后旧槽永不 final</td>
+<td>新会话接管后 <code>ending=0</code>，轮询只处理 <code>ending=1</code> 分支</td>
+<td><code>onCaptureEndPoll</code> 在 <code>ending=0</code> 时仍补 <code>m_endStopPending</code>；<code>beginCaptureOn</code> 接管时也补 stop</td>
+</tr>
+<tr>
+<td>pending 段接管时清空 ring</td>
+<td>adopt 分支 <code>ring.clear()</code>，短会话变空</td>
+<td>改为 <code>seek_preroll(256 ms)</code>，保留按下前音频</td>
+</tr>
 </tbody>
 </table>
 <h2 id="_5">五、没解决/有风险</h2>
 <ol>
-<li><strong>100 ms 级 5 连按仍可能丢 1 段</strong>。根因不是槽位，是 UI 主线程忙时 press/release 在队列里被压缩；Controller 看到的按住时长可能只有 20 ms 级。</li>
-<li><strong>最短按住阈值不能再调高</strong>。20 ms 是当前兜底；更精确的做法是 addon 在 release 消息里带上物理 <code>held_ms</code>，Controller 不再用 UI 收包时间估算。</li>
+<li><strong>100/100 ms 已做到启动 5/5，但第 4、5 段是 pending 短会话</strong>。它们复用 pre-roll ring，启动计数不再丢；是否完整包含用户说出的字，需要逐段转写比对，不能只看 <code>start_session_count</code>。</li>
+<li><strong>新会话接管会截断旧 tail</strong>。release→press 之间的旧 ASR 被立即 <code>stop</code>，优先保第二段开头；旧尾字可能损失。产品上要明确“连续快按时优先保后一段”，或者后续做 capture 多 cursor fan-out。</li>
+<li><strong>更极端的 &lt;60 ms 连按没有覆盖</strong>。当前 addon 60 ms release 去抖、Controller 20 ms pending 阈值仍是两条独立门控；真实物理 F8 + Fcitx5 addon 端到端未复测。</li>
 <li><strong>三槽成本没有量化</strong>。多一条 WS、一套 <code>qwen-asr-snap</code> / <code>lease-watchdog</code> / 会话缓冲；内存和空闲保活成本需要单独测。</li>
-<li><strong>真实物理 F8 / Fcitx5 addon 端到端未复测</strong>。本报告的 broker 探针绕过 addon 的 60 ms 去抖；真实按键路径还需要物理键盘 + 焦点窗口。</li>
-<li><strong>四槽没有做</strong>。如果后续要把 100 ms 档也做到 5/5，先解决物理按住时长上报，再考虑第四槽；单加槽位收益有限。</li>
+<li><strong>四槽没有做</strong>。三槽已经把 180/150 与 100/100 的启动做到 5/5；第四槽对 UI 阻塞根因没有收益。</li>
 </ol>
 <h2 id="_6">六、复跑</h2>
 <pre><code class="language-bash"># 两槽对照（5a1af5d）

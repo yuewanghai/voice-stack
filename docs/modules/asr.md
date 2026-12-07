@@ -113,6 +113,9 @@ flowchart LR
 3. **streaming**：T1 把 `feed_pcm` 的任意偶数字节累积成 100/128/160/192 ms 帧，按队列水位上行；首帧之外，不足一帧的残尾留到下一次。
 4. **partial/final**：入站事件进入快照聚合；`composing` 只保留当前句，`committed_tail` 保留最近 1–4 句。
 5. **prewarm（可选）**：只建 WebSocket、保持 `Connected + Idle`，不发 `run-task`、不上抛事件；`start` 到达后在已有链路上发 `run-task`。库级实测 `prewarm → start → streaming` 约 65 ms（与冷启动 297 ms 对比）。
+   - 5.0 UI 的 A/B/C 三槽每槽一个独立 `qwen_asr` 句柄、一条 WebSocket；空闲槽 `prewarm`，`canStartOverlap()` 只认真实 `prewarm_ready`。
+   - capture 的 `end_async` 只影响采集侧；ASR 侧仍是“收到 `stop` 才 `finish-task`”。UI 在 tail 完成后补旧槽 `stop`；新会话接管时旧槽立即 `stop`，优先保第二段开头。
+   - 不要为了“保活”给 ASR 预发 `run-task` 后持续喂静音：这会占用任务态槽、增加流量，并让 `prewarm_ready` 语义失效。
 6. **stop**：先取残尾，发 `finish-task`，进入 `finishing`；1.5 s 内等 `task-finished`，超时 Reset 回 idle。
 7. **快照**：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。
 

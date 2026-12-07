@@ -324,7 +324,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
 
-回归：`voice-ui-tests` 23 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
+回归：`voice-ui-tests` 24 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
 
 ### 5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离
 
@@ -417,16 +417,35 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 - Controller 的 `startSession()` 失败现在走 `failSession()`：先 cancel 后端再进 Error，不再留下“UI 报错、ASR 还占着麦克风”的半开状态；`1003` 的错误动作从 `Dismiss` 改为 `Retry`，用户再按 F8 可以走 cancel→idle→restart。
 - `Finalizing` 里按下又松开：按住 ≥20 ms 的 pending 段不再被 `clearRestartPending()` 丢掉；旧 final 后用它补一次 `start→stop`，把预开采集 ring 里的音频交付。短于 20 ms 的只当键盘去抖级别误触。
 
-**真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风，A/B 两槽对照 vs A/B/C 三槽）**：
+#### 5.13.1 第三批：异步收尾与事件时间（已实现）
 
-| 间隔 / 按住 | 两槽启动 | 两槽丢段 | 三槽启动 | 三槽丢段 | 三槽 Error |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 180 / 150 ms，3 次 | 4/5 | 1 | **5/5** | **0** | 0 |
-| 100 / 100 ms，3 次 | 4/5 | 2 | 4/5 | 1 | 0 |
+第二批之后，100 ms 档仍会丢 1 段。根因不在槽位，而在 UI 主线程：`AsrCaptureBackend::endAndStop()` 在 `main.cpp` 的主线程里同步调用 `qwen_capture_end()`，后者先 `sleep(tail_ms=256 ms)`。这段时间里 press/release 排队，Controller 按“处理事件的时刻”算按住时长，物理 100–150 ms 会被压成 0–20 ms，低于 `kPendingReleaseMinMs=20` 就丢。
 
-180 ms 档从稳定丢 1 段变成 3 次全 5/5；100 ms 档减少 1 段丢失并消除 Error，但仍会在第 5 次、按住被 UI 主线程压到 <20 ms 时丢 1 段。这个结果说明三槽解决容量，不解决“物理按住时长被 UI 排队压缩”和 100 ms 级连按的极限。
+第三批改了三件事：
 
-`voice-ui-tests` 23 项、`voice-ui-broker-tests` 7 项、`ctest` 2/2 全部通过。`dualHandleOverlapsBeforeOldFinal` 用假三槽后端验证旧 final 前按下直接 `Recording`、旧 final 用 `old-editor` 单独交付、新会话结束才用 `new-editor`；`releaseDuringFinalizingAfterHoldStartsPendingSegment` 验证按住超过阈值的 pending 段不会丢。
+- **`end_async`**：`src/capture` 新增 `qwen_capture_end_async` / `qwen_capture_is_ending`。松键只把 `recording=0`、`ending=1`，tail 在 `qwen-capture-end` 线程完成；`endAndStop`、`discardPrearm`、`cancel` 都不再阻塞 UI，`shutdown` 仍同步。
+- **tail 接管**：`begin` 在 `ending=1` 且收尾线程还没关流时，拿 `end_gate`、代际 +1、detach 收尾线程、`feed_generation+1`，从 ring 重新 `seek_preroll(256 ms)`，不重新开麦。接管窗口默认就是 `tail_ms`；超过窗口走正常重开。
+- **事件时间**：addon 的 `press/release` 带 `event_ms`（`CLOCK_MONOTONIC`），broker 信号改为 `pressReceived(ticket, quint64)` / `releaseReceived(quint64)`，Controller 用 `onHotkeyPressedAt` / `onHotkeyReleasedAt` 按物理事件时间算 `held`。旧无时间戳客户端回退到处理时刻。
+
+`AsrCaptureBackend` 侧新增 10 ms `m_captureEndTimer`：
+
+- 异步 end 后立即 `m_captureRecording=false`、`m_active=false`，旧 `stop` 进 `m_endStopPending`；
+- `onCaptureEndPoll` 等 `is_ending=0` 后补旧槽 `stop`；
+- 如果新会话先接管，`beginCaptureOn` / `beginSession` 在 dispatch 新 `start` 前先补旧 `stop`，优先保第二段开头；
+- 一个实际踩到的 bug：接管后 `ending` 已变 0，轮询若只在 `ending=1` 时处理，旧槽永远不 final。修复为 `ending=0` 时仍检查 `m_endStopPending`。
+
+**代价与边界**：新会话接管时旧 ASR 立即 stop，release→press 之间的旧 tail 可能被截；这是“保第二段开头”的取舍。pending 段是 `start→stop` 短会话，复用 pre-roll ring，启动计数不丢，但逐段文本仍需验证。
+
+**真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风）**：
+
+| 间隔 / 按住 | 两槽启动 | 两槽丢段 | 第二批三槽启动 | 第二批丢段 | 第三批启动 | 第三批丢段 | 第三批 Error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 180 / 150 ms，3 次 | 4/5 | 1 | **5/5** | **0** | **5/5**（同轮 1 次） | **0** | 0 |
+| 100 / 100 ms，3 次 | 4/5 | 2 | 4/5 | 1 | **5/5**（同轮 1 次） | **0** | 0 |
+
+180 ms 档从稳定丢 1 段变成 5/5；100 ms 档在第二批仍丢 1 段，第三批把 UI 主线程的 256 ms 阻塞拆掉后做到 5/5。第三批同轮 8 连按 100/100 为 8/8。注意：第三批 5/5 里有 2 段是 pending `start→stop` 短会话，启动计数不丢，但逐段文本尚未比对；详见 `docs/reports/rapid-repress-2026-12-08.md`。
+
+`voice-ui-tests` 24 项、`voice-ui-broker-tests` 7 项、`ctest` 2/2 全部通过。`dualHandleOverlapsBeforeOldFinal` 用假三槽后端验证旧 final 前按下直接 `Recording`、旧 final 用 `old-editor` 单独交付、新会话结束才用 `new-editor`；`releaseDuringFinalizingAfterHoldStartsPendingSegment` 验证按住超过阈值的 pending 段不会丢；`releaseDuringFinalizingUsesEventTimeNotProcessingTime` 验证按住时长按物理事件时间计算。
 
 ## 6. HUD 实现
 
@@ -505,9 +524,10 @@ signals:
 
 - ASR ABI 必须等于 `QWEN_ASR_ABI_VERSION`，capture ABI 必须等于 `QWEN_CAPTURE_ABI_VERSION`。
 - 配置来自 `QWEN_ASR_CFG` / `QWEN_CAPTURE_CFG`；ASR 缺省回落到 `DASHSCOPE_API_KEY`。
-- 三槽：`initialize` 创建三个 ASR 句柄，非 active 槽全部 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径选 `prewarm_ready` 槽后 `dispatch(start)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
+- 三槽：`initialize` 创建三个 ASR 句柄，非 active 槽全部 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径选 `prewarm_ready` 槽后 `dispatch(start)`。
+- `endAndStop` 改走 `qwen_capture_end_async`：立即返回，旧 `stop` 进入 `m_endStopPending`，由 10 ms `onCaptureEndPoll` 在 tail 完成后补发；下一次 `begin` 在 tail 窗口内接管同一条流时，`beginCaptureOn` 先补旧 `stop`，再 dispatch 新 `start`。
 - 快照回调带 slot 号：当前槽的 JSON 直接 `emit snapshotJson`；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。
-- `qwen_capture_route` 在录音中切换 `bound`；调用方保证旧句柄不早于 `capture_end` 销毁。
+- `qwen_capture_route` 在录音中切换 `bound`；drain 每轮重读 `bound`。调用方保证旧句柄不早于 `capture_end` 销毁。
 
 `--broker` 与 `--real` 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 `BrokerTextDelivery`。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。
 
@@ -515,7 +535,7 @@ signals:
 
 `ctest` 输出 2/2 passed；QtTest 合计 24 passed：
 
-**UI 契约测试 22 passed**（含 `initTestCase/cleanupTestCase`）：
+**UI 契约测试 24 passed**（含 `initTestCase/cleanupTestCase`）：
 
 1. `begin` 先于 `start`、`end` 先于 `stop`。
 2. 短按在首帧 `idle` 后松键，仍然发 `stop`，不等到租约到期。

@@ -50,6 +50,8 @@
         "qwen_capture_route",
         "qwen_capture_begin",
         "qwen_capture_end",
+        "qwen_capture_end_async",
+        "qwen_capture_is_ending",
         "qwen_capture_set_active",
         "qwen_capture_stats"
       ]
@@ -178,12 +180,12 @@
       },
       "status": "verified",
       "summary": "真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。",
-      "contract": "qwen_capture ABI 2 / 9 symbols",
+      "contract": "qwen_capture ABI 2 / 11 symbols",
       "source": "src/capture/include/qwen_capture.h",
       "tests": [
-        "cargo test (capture) 7 passed"
+        "cargo test (capture) 19 passed"
       ],
-      "notes": "无 arm 接口；pre-roll 只能靠 begin 时 ring 已有历史。",
+      "notes": "无独立 arm；end_async 后 256 ms tail 窗口内 begin 可接管现有流，超过窗口重新开麦。",
       "x": 480,
       "y": 190,
       "w": 160,
@@ -327,7 +329,7 @@
       "tests": [
         "simtest 14/14",
         "ABI4 22 passed",
-        "capture 7 passed"
+        "capture 19 passed"
       ],
       "notes": "物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。",
       "x": 260,
@@ -1731,7 +1733,7 @@
       "status": "verified",
       "source": "src/capture/tests",
       "tests": [
-        "capture 7 passed"
+        "capture 19 passed"
       ],
       "filter": "evidence"
     },

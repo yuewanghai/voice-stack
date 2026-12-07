@@ -1,7 +1,7 @@
 ---
 status: current
 version: 5.0.0-alpha.1
-verified_commit: 31e29fb
+verified_commit: 8548749
 scope: src/capture
 ---
 
@@ -21,7 +21,7 @@ scope: src/capture
 
 ## 2. 公共 ABI
 
-头文件：`src/capture/include/qwen_capture.h`。ABI 2，SONAME `libqwen_capture.so.2`。导出 9 个符号：
+头文件：`src/capture/include/qwen_capture.h`。ABI 2，SONAME `libqwen_capture.so.2`。导出 11 个符号：
 
 | 符号 | 作用 |
 | --- | --- |
@@ -29,11 +29,15 @@ scope: src/capture
 | `qwen_capture_create` | 创建采集器，不打开麦克风 |
 | `qwen_capture_destroy` | 隐式 end、断流、释放 |
 | `qwen_capture_bind` | 绑定 ASR 句柄，只在未录音时允许 |
-| `qwen_capture_route` | 录音中原子切换目标 ASR 句柄（A/B/C 槽位池） |
-| `qwen_capture_begin` | 开麦、回捞 pre-roll、开始喂帧 |
-| `qwen_capture_end` | 关麦、停止喂帧、清 ring |
+| `qwen_capture_route` | 录音中切换目标 ASR 句柄（A/B/C 槽位池） |
+| `qwen_capture_begin` | 开麦、回捞 pre-roll、开始喂帧；`ending` 时接管现有流 |
+| `qwen_capture_end` | **同步**关麦、停止喂帧、清 ring；兼容旧调用点 |
+| `qwen_capture_end_async` | **异步**排队收尾，立即返回；tail 在独立线程完成 |
+| `qwen_capture_is_ending` | 查询异步收尾是否仍在进行 |
 | `qwen_capture_set_active` | 焦点变化：暂停/恢复写入 |
 | `qwen_capture_stats` | 读采集统计 JSON |
+
+> `end_async` / `is_ending` 是新增符号，未改 ABI 主版本；旧宿主只链 `end` 时行为不变。新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。
 
 ## 3. 默认配置
 
@@ -57,8 +61,9 @@ create（探测设备，不开麦）
   → begin(task)        开麦、回捞 pre-roll、开始喂
   → set_active(0/1)    焦点暂停/恢复，可多次
   → route(asr2)        录音中切到备用句柄；旧句柄仍可继续收尾
-  → end()              关麦、停止喂、清 ring
-  → destroy()          隐式 end + 释放
+  → end_async()        立即返回；tail 在独立线程完成
+  → begin(task)        若仍在 tail 窗口，接管现有流，不重新开麦
+  → end() / destroy()  同步收尾 + 释放
 ```
 
 ### 4.1 `bind`
@@ -70,9 +75,10 @@ create（探测设备，不开麦）
 ### 4.1.1 `route`
 
 - 与 `bind` 的差别：**允许在 `recording=1` 时调用**，不做 `end → bind → begin`。
-- 实现只改 `bound` 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 `end` 之前不被 destroy。
+- 实现只改 `bound` 原子槽并 `feed_generation+1`；drain 线程**每一轮都重读 `bound`**，不是启动时缓存。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 `end` 之前不被 destroy。
 - 新句柄尚未 `start` 时 `feed_pcm` 返回 1003，帧留在 ring 不推进读指针；`dispatch("start")` 成功后自然补喂。这是槽位池“第二段开头不丢”的基础。
 - 返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。
+- `route` 不负责旧句柄的 tail 归属：切走后旧句柄若还没 `stop`，它收不到新帧。宿主需要先决定“旧尾字”和“新开头”哪个优先；5.0 的选择是新会话接管时立即 `stop` 旧槽。
 
 ### 4.2 `begin`
 
@@ -80,22 +86,33 @@ create（探测设备，不开麦）
 - 内部用 `has_fed_successfully` 区分“任务还没起”（继续等）与“任务已结束”（关麦）。
 - 返回：0 已开始；1001 cap 为空；1003 已录音或未 bind；2001 设备打开失败；2002 权限被拒。
 
-### 4.3 `end` 与 `stop` 的顺序（硬契约）
+### 4.2.1 `begin` 在 tail 窗口内接管
 
-**必须先 `end()` 再 `dispatch("stop")`。** 旧文档“任意先后等价”已撤回。
+- 条件：`ending=1`，且收尾线程还没拿到 `end_gate` 完成关麦；`backend` / `drain` 仍存在。
+- 动作：代际 +1、`ending=0`、取走并 detach 收尾线程（不 join）、`feed_generation+1`、`recording=1`、`stop_drain=0`。
+- ring **不清空**，从当前写指针 `seek_preroll(preroll_ms)` 重新定位。这样第二次按下前的 pre-roll（包括 prearm 期间已经写入的音频）不会丢。
+- 返回 0，不重新开麦。典型接管窗口是 `tail_ms`（默认 256 ms）；超过窗口、收尾线程已经关流时，`begin` 发现 `backend/drain` 缺失，走正常重开路径。
+- `begin` 接管和 `end_async` 的收尾线程用 `end_gate` 互斥；谁先拿到 gate 谁决定“复用流”还是“真正关麦”。
 
-原因：`end` 会先等 `tail_ms`，让 drain 线程把松键后的尾音采进来再停喂；如果先 `stop`，ASR 已进入 `finishing`，后续尾音会被 `1003` 拒绝，最后一句的尾字可能丢失。
+### 4.3 `end`、`end_async` 与 `stop` 的顺序（硬契约）
 
-推荐顺序：
+**逻辑顺序仍是先收尾采集、再 `dispatch("stop")`。** 但 `end_async` 允许宿主立即返回：
 
 ```text
 按键松开
-  → capture_end()        先收尾音、关麦
-  → dispatch("stop")     再让 ASR flush + finish
-  → dispatch("lease")    停止；finishing 期不判租约
+  → capture_end_async()   立即返回；tail 在独立线程采
+  → 宿主轮询 is_ending() / 或等下一次 begin 接管
+  → tail 完成 / 被接管后
+  → dispatch("stop")      再让 ASR flush + finish
+  → dispatch("lease")     停止；finishing 期不判租约
 ```
 
-`end` 幂等：未录音时返回 0。`end` 不替宿主发 stop；stop 是 ASR 侧动作。
+原因：如果先 `stop`，ASR 已进入 `finishing`，后续尾音会被 `1003` 拒绝，最后一句的尾字可能丢失。`end_async` 只是把“等 tail”从 UI 线程挪走，不改变这个顺序。
+
+- `end()` 是同步兼容接口：内部调用 `end_async` 后 `join` 收尾线程。
+- `end_async()` 幂等：未录音时返回 0；已在 ending 时返回 0，不重复起线程。
+- `end_async()` 返回 0 **只表示收尾已排队**，不代表流已关；必须用 `is_ending()` 确认。
+- `end` 不替宿主发 stop；stop 是 ASR 侧动作。UI 的 `AsrCaptureBackend` 在 tail 完成后才补 `stop`；若新会话先接管，则在接管时立即补旧 `stop`。
 
 ### 4.4 `set_active`
 
@@ -112,7 +129,7 @@ create（探测设备，不开麦）
 | 0 | 推进 ring 读指针，计入 `fed_bytes` |
 | 1002 | 不应发生；计入 `rejected_bytes`，丢该段并告警 |
 | 1003 首次喂帧前 | 任务未 start，正常等待，不关麦 |
-| 1003 首次成功喂帧后 | 任务已结束（stop/超时/租约/cancel），立即关麦清 ring |
+| 1003 首次成功喂帧后 | 任务已结束（stop/超时/租约/cancel），立即关麦清 ring；**`ending=1` 的 tail 窗口例外：只 backoff，不提前关麦** |
 | 1004 | 队列满；退让后重试，不推进读指针 |
 | 1001 | ASR 已销毁；立即关麦并上报 1014/2001 类错误 |
 
@@ -150,7 +167,8 @@ create（探测设备，不开麦）
 
 ## 8. 已知限制
 
-- 没有 `arm` 接口：无法在按键前常开采集流。当前 pre-roll 依赖 begin 时 ring 里已有的历史，冷启动常为 0。
+- 没有独立 `arm` 接口：无法在按键前常开采集流。当前的“接管”只在 `end_async` 的 tail 窗口内复用同一条 PipeWire 流；超过 256 ms 后下一次 `begin` 仍要重新开麦（典型 `capture_begin` 约 28 ms）。冷启动 pre-roll 常为 0。
+- tail 窗口内接管会优先保第二段开头；旧句柄的 release→press 尾音可能被截，旧尾字损失需要在产品层明确取舍。
 - `resampler:"pw"` 未实现，传 `pw` 直接 1002。
 - 物理拔 DM30 无法稳定触发 1014；测试用销毁目标节点方式模拟。本机已验证销毁虚拟 `module-pipe-source` 节点后约 1.2 s 出现 UI 1014，且不提交；但重载该虚拟源后第二次采集仍 1014，虚拟源不能替代物理 DM30 热插拔。
 - Wayland 下悬浮窗定位与全局抓键不属于本模块，属于 UI。
@@ -162,12 +180,14 @@ cd src/capture
 cargo test
 ```
 
-覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。`cargo test` 当前 7 条 Rust 用例；`tests/abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不计入 7 条。
+覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。`cargo test` 当前 unit 12 + integration 7；`tests/abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不计入这 19 条。
 
 契约级测试必须覆盖：
 
 1. `begin` 早于 `start`：feed 1003，ring 不推进；start 后 pre-roll 能补上。
 2. `end` 先于 `stop`：尾音被采到，final 不被 1003 砍掉。
-3. `set_active(0)` 后恢复：ring 被清空，旧音频不混入新句。
-4. ASR 先 destroy：采集层下一次 feed 拿到 1001 并关麦。
-5. ring 溢出：`dropped_bytes` 增长，不阻塞 RT 线程。
+3. `end_async` 后立即 `begin`：同一条流被接管，不重新开麦，pre-roll 仍可用。
+4. `end_async` 的 tail 窗口内 `feed_pcm` 返回 1003 时不提前关麦。
+5. `set_active(0)` 后恢复：ring 被清空，旧音频不混入新句。
+6. ASR 先 destroy：采集层下一次 feed 拿到 1001 并关麦。
+7. ring 溢出：`dropped_bytes` 增长，不阻塞 RT 线程。

@@ -242,7 +242,10 @@ PW  PipeWire 线程（采集层内部）
 <li><strong>首帧</strong>：任务第一块音频不参与聚合，来多少上行多少，避免首字多等一个 <code>uplink_frame_ms</code>。</li>
 <li><strong>streaming</strong>：T1 把 <code>feed_pcm</code> 的任意偶数字节累积成 100/128/160/192 ms 帧，按队列水位上行；首帧之外，不足一帧的残尾留到下一次。</li>
 <li><strong>partial/final</strong>：入站事件进入快照聚合；<code>composing</code> 只保留当前句，<code>committed_tail</code> 保留最近 1–4 句。</li>
-<li><strong>prewarm（可选）</strong>：只建 WebSocket、保持 <code>Connected + Idle</code>，不发 <code>run-task</code>、不上抛事件；<code>start</code> 到达后在已有链路上发 <code>run-task</code>。库级实测 <code>prewarm → start → streaming</code> 约 65 ms（与冷启动 297 ms 对比）。</li>
+<li><strong>prewarm（可选）</strong>：只建 WebSocket、保持 <code>Connected + Idle</code>，不发 <code>run-task</code>、不上抛事件；<code>start</code> 到达后在已有链路上发 <code>run-task</code>。库级实测 <code>prewarm → start → streaming</code> 约 65 ms（与冷启动 297 ms 对比）。
+   - 5.0 UI 的 A/B/C 三槽每槽一个独立 <code>qwen_asr</code> 句柄、一条 WebSocket；空闲槽 <code>prewarm</code>，<code>canStartOverlap()</code> 只认真实 <code>prewarm_ready</code>。
+   - capture 的 <code>end_async</code> 只影响采集侧；ASR 侧仍是“收到 <code>stop</code> 才 <code>finish-task</code>”。UI 在 tail 完成后补旧槽 <code>stop</code>；新会话接管时旧槽立即 <code>stop</code>，优先保第二段开头。
+   - 不要为了“保活”给 ASR 预发 <code>run-task</code> 后持续喂静音：这会占用任务态槽、增加流量，并让 <code>prewarm_ready</code> 语义失效。</li>
 <li><strong>stop</strong>：先取残尾，发 <code>finish-task</code>，进入 <code>finishing</code>；1.5 s 内等 <code>task-finished</code>，超时 Reset 回 idle。</li>
 <li><strong>快照</strong>：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。</li>
 </ol>

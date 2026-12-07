@@ -534,7 +534,7 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>取消竞态收口</strong>：真实后端 <code>cancel()</code> 之后 ASR 不一定立刻推 <code>idle</code>；如果用户马上再按 F8，旧实现会直接 <code>begin</code>，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 <code>Cancelling</code> 瞬态：<code>onCancel/onFocusOut/dismissError/failSession</code> 先把状态置 <code>Cancelling</code>、停四个会话定时器，再发 <code>cancel()</code>；只有收到 ASR <code>idle</code> 才 <code>finishCancel()</code>。<code>onHotkeyPressed</code> 在 <code>Cancelling</code> 期间不 <code>begin</code>，而是记 <code>m_restartPending</code>；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 <code>Idle</code>，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 <code>begin</code> 仍可能撞上未收尾的真实任务。</p>
 <p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
 <p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
-<p>回归：<code>voice-ui-tests</code> 23 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
+<p>回归：<code>voice-ui-tests</code> 24 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
 <h3 id="511-finalizing">5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离</h3>
 <blockquote>
 <p>本节是 5.0 早期基线记录；“Finalizing 中松开就清 pending”已被 5.13 的 20 ms pending 规则覆盖。当前行为以 5.13 为准。</p>
@@ -730,16 +730,34 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <li>Controller 的 <code>startSession()</code> 失败现在走 <code>failSession()</code>：先 cancel 后端再进 Error，不再留下“UI 报错、ASR 还占着麦克风”的半开状态；<code>1003</code> 的错误动作从 <code>Dismiss</code> 改为 <code>Retry</code>，用户再按 F8 可以走 cancel→idle→restart。</li>
 <li><code>Finalizing</code> 里按下又松开：按住 ≥20 ms 的 pending 段不再被 <code>clearRestartPending()</code> 丢掉；旧 final 后用它补一次 <code>start→stop</code>，把预开采集 ring 里的音频交付。短于 20 ms 的只当键盘去抖级别误触。</li>
 </ul>
-<p><strong>真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风，A/B 两槽对照 vs A/B/C 三槽）</strong>：</p>
+<h4 id="5131">5.13.1 第三批：异步收尾与事件时间（已实现）</h4>
+<p>第二批之后，100 ms 档仍会丢 1 段。根因不在槽位，而在 UI 主线程：<code>AsrCaptureBackend::endAndStop()</code> 在 <code>main.cpp</code> 的主线程里同步调用 <code>qwen_capture_end()</code>，后者先 <code>sleep(tail_ms=256 ms)</code>。这段时间里 press/release 排队，Controller 按“处理事件的时刻”算按住时长，物理 100–150 ms 会被压成 0–20 ms，低于 <code>kPendingReleaseMinMs=20</code> 就丢。</p>
+<p>第三批改了三件事：</p>
+<ul>
+<li><strong><code>end_async</code></strong>：<code>src/capture</code> 新增 <code>qwen_capture_end_async</code> / <code>qwen_capture_is_ending</code>。松键只把 <code>recording=0</code>、<code>ending=1</code>，tail 在 <code>qwen-capture-end</code> 线程完成；<code>endAndStop</code>、<code>discardPrearm</code>、<code>cancel</code> 都不再阻塞 UI，<code>shutdown</code> 仍同步。</li>
+<li><strong>tail 接管</strong>：<code>begin</code> 在 <code>ending=1</code> 且收尾线程还没关流时，拿 <code>end_gate</code>、代际 +1、detach 收尾线程、<code>feed_generation+1</code>，从 ring 重新 <code>seek_preroll(256 ms)</code>，不重新开麦。接管窗口默认就是 <code>tail_ms</code>；超过窗口走正常重开。</li>
+<li><strong>事件时间</strong>：addon 的 <code>press/release</code> 带 <code>event_ms</code>（<code>CLOCK_MONOTONIC</code>），broker 信号改为 <code>pressReceived(ticket, quint64)</code> / <code>releaseReceived(quint64)</code>，Controller 用 <code>onHotkeyPressedAt</code> / <code>onHotkeyReleasedAt</code> 按物理事件时间算 <code>held</code>。旧无时间戳客户端回退到处理时刻。</li>
+</ul>
+<p><code>AsrCaptureBackend</code> 侧新增 10 ms <code>m_captureEndTimer</code>：</p>
+<ul>
+<li>异步 end 后立即 <code>m_captureRecording=false</code>、<code>m_active=false</code>，旧 <code>stop</code> 进 <code>m_endStopPending</code>；</li>
+<li><code>onCaptureEndPoll</code> 等 <code>is_ending=0</code> 后补旧槽 <code>stop</code>；</li>
+<li>如果新会话先接管，<code>beginCaptureOn</code> / <code>beginSession</code> 在 dispatch 新 <code>start</code> 前先补旧 <code>stop</code>，优先保第二段开头；</li>
+<li>一个实际踩到的 bug：接管后 <code>ending</code> 已变 0，轮询若只在 <code>ending=1</code> 时处理，旧槽永远不 final。修复为 <code>ending=0</code> 时仍检查 <code>m_endStopPending</code>。</li>
+</ul>
+<p><strong>代价与边界</strong>：新会话接管时旧 ASR 立即 stop，release→press 之间的旧 tail 可能被截；这是“保第二段开头”的取舍。pending 段是 <code>start→stop</code> 短会话，复用 pre-roll ring，启动计数不丢，但逐段文本仍需验证。</p>
+<p><strong>真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风）</strong>：</p>
 <table>
 <thead>
 <tr>
 <th>间隔 / 按住</th>
 <th style="text-align: right;">两槽启动</th>
 <th style="text-align: right;">两槽丢段</th>
-<th style="text-align: right;">三槽启动</th>
-<th style="text-align: right;">三槽丢段</th>
-<th style="text-align: right;">三槽 Error</th>
+<th style="text-align: right;">第二批三槽启动</th>
+<th style="text-align: right;">第二批丢段</th>
+<th style="text-align: right;">第三批启动</th>
+<th style="text-align: right;">第三批丢段</th>
+<th style="text-align: right;">第三批 Error</th>
 </tr>
 </thead>
 <tbody>
@@ -749,6 +767,8 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <td style="text-align: right;">1</td>
 <td style="text-align: right;"><strong>5/5</strong></td>
 <td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>5/5</strong>（同轮 1 次）</td>
+<td style="text-align: right;"><strong>0</strong></td>
 <td style="text-align: right;">0</td>
 </tr>
 <tr>
@@ -757,12 +777,14 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <td style="text-align: right;">2</td>
 <td style="text-align: right;">4/5</td>
 <td style="text-align: right;">1</td>
+<td style="text-align: right;"><strong>5/5</strong>（同轮 1 次）</td>
+<td style="text-align: right;"><strong>0</strong></td>
 <td style="text-align: right;">0</td>
 </tr>
 </tbody>
 </table>
-<p>180 ms 档从稳定丢 1 段变成 3 次全 5/5；100 ms 档减少 1 段丢失并消除 Error，但仍会在第 5 次、按住被 UI 主线程压到 &lt;20 ms 时丢 1 段。这个结果说明三槽解决容量，不解决“物理按住时长被 UI 排队压缩”和 100 ms 级连按的极限。</p>
-<p><code>voice-ui-tests</code> 23 项、<code>voice-ui-broker-tests</code> 7 项、<code>ctest</code> 2/2 全部通过。<code>dualHandleOverlapsBeforeOldFinal</code> 用假三槽后端验证旧 final 前按下直接 <code>Recording</code>、旧 final 用 <code>old-editor</code> 单独交付、新会话结束才用 <code>new-editor</code>；<code>releaseDuringFinalizingAfterHoldStartsPendingSegment</code> 验证按住超过阈值的 pending 段不会丢。</p>
+<p>180 ms 档从稳定丢 1 段变成 5/5；100 ms 档在第二批仍丢 1 段，第三批把 UI 主线程的 256 ms 阻塞拆掉后做到 5/5。第三批同轮 8 连按 100/100 为 8/8。注意：第三批 5/5 里有 2 段是 pending <code>start→stop</code> 短会话，启动计数不丢，但逐段文本尚未比对；详见 <code>docs/reports/rapid-repress-2026-12-08.md</code>。</p>
+<p><code>voice-ui-tests</code> 24 项、<code>voice-ui-broker-tests</code> 7 项、<code>ctest</code> 2/2 全部通过。<code>dualHandleOverlapsBeforeOldFinal</code> 用假三槽后端验证旧 final 前按下直接 <code>Recording</code>、旧 final 用 <code>old-editor</code> 单独交付、新会话结束才用 <code>new-editor</code>；<code>releaseDuringFinalizingAfterHoldStartsPendingSegment</code> 验证按住超过阈值的 pending 段不会丢；<code>releaseDuringFinalizingUsesEventTimeNotProcessingTime</code> 验证按住时长按物理事件时间计算。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 <code>setMask()</code>，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。</p>
 <table>
@@ -851,14 +873,15 @@ signals:
 <ul>
 <li>ASR ABI 必须等于 <code>QWEN_ASR_ABI_VERSION</code>，capture ABI 必须等于 <code>QWEN_CAPTURE_ABI_VERSION</code>。</li>
 <li>配置来自 <code>QWEN_ASR_CFG</code> / <code>QWEN_CAPTURE_CFG</code>；ASR 缺省回落到 <code>DASHSCOPE_API_KEY</code>。</li>
-<li>三槽：<code>initialize</code> 创建三个 ASR 句柄，非 active 槽全部 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径选 <code>prewarm_ready</code> 槽后 <code>dispatch(start)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
+<li>三槽：<code>initialize</code> 创建三个 ASR 句柄，非 active 槽全部 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径选 <code>prewarm_ready</code> 槽后 <code>dispatch(start)</code>。</li>
+<li><code>endAndStop</code> 改走 <code>qwen_capture_end_async</code>：立即返回，旧 <code>stop</code> 进入 <code>m_endStopPending</code>，由 10 ms <code>onCaptureEndPoll</code> 在 tail 完成后补发；下一次 <code>begin</code> 在 tail 窗口内接管同一条流时，<code>beginCaptureOn</code> 先补旧 <code>stop</code>，再 dispatch 新 <code>start</code>。</li>
 <li>快照回调带 slot 号：当前槽的 JSON 直接 <code>emit snapshotJson</code>；draining 槽的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal(slot, text)</code>；Controller 按槽位映射旧 target。</li>
-<li><code>qwen_capture_route</code> 在录音中切换 <code>bound</code>；调用方保证旧句柄不早于 <code>capture_end</code> 销毁。</li>
+<li><code>qwen_capture_route</code> 在录音中切换 <code>bound</code>；drain 每轮重读 <code>bound</code>。调用方保证旧句柄不早于 <code>capture_end</code> 销毁。</li>
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
 <p><code>ctest</code> 输出 2/2 passed；QtTest 合计 24 passed：</p>
-<p><strong>UI 契约测试 22 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
+<p><strong>UI 契约测试 24 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
 <li>短按在首帧 <code>idle</code> 后松键，仍然发 <code>stop</code>，不等到租约到期。</li>
