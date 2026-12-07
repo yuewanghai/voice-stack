@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-12-07
 deciders: yuewanghai
+implementation: 29c957a
 ---
 
 # ADR-0005：文本交付采用 target lease + 能力阶梯，输入法 commit 为主路径
@@ -73,6 +74,7 @@ ASR 只负责把音频变成文本，不负责把文本送进目标应用。5.0 
 - `ui_contract.h` 需要暴露 `TargetTicket`、`DeliveryOutcome`、`DeliveryRouter` 所需的最小类型。
 - 测试必须覆盖：focus-out 取消、sensitive 拒绝、`OutcomeUnknown` 不自动重试、`end` 先于 `stop`、addon/UI 崩溃收口。
 - 5.0 仍以 Fcitx5 为主；IBus、AT-SPI、libei 按能力逐步接入，不改变主路径语义。
+- 2026-12-07 实施记录：ProtocolSink 已由 `src/ui/fcitx5/voice_broker_addon.cpp` + `src/ui/broker/*` 落地；本机 X11/GTK 目标验证通过。`SO_PEERCRED` uid 校验已做，nonce 和 AT-SPI/libei sink 仍待补。
 
 ## 被否决
 

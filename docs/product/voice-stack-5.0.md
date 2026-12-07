@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 1b8c3a5
+verified_commit: 29c957a
 scope: product
 ---
 
@@ -9,7 +9,7 @@ scope: product
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
 
-**当前状态**：UI 骨架（Controller + Mock 后端 + QML HUD + 契约测试）已提交 `1b8c3a5`；Fcitx5 target broker、真实 target ticket 和 AT-SPI/libei/剪贴板交付通道尚未实现。因此本文仍是产品设计，不是“已交付”声明。
+**当前状态**：UI 主路径已提交 `29c957a`；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + `zenity` 目标框的完整提交链路。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -19,7 +19,7 @@ scope: product
 
 - ASR 会话核心可用，含租约与收尾兜底。
 - PipeWire 采集层可用，能把真实麦克风音频稳定送到 ASR。
-- UI 骨架可用：controller/HUD 边界、Mock 后端、契约测试；Fcitx5 target broker 与真实交付通道待接。
+- UI 主路径可用：controller/HUD 边界、Mock 后端、契约测试；Fcitx5 addon + target broker + 真实 commit 已接。
 - 三份主文档与契约、ADR、术语、构建诊断页齐全。
 - 测试基线可复跑；产品级指标有目标、有历史实测、有复测计划。
 
@@ -29,9 +29,9 @@ scope: product
 - 多说话人分离、会议转写、长文听写。
 - Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证，Wayland 作为后续立项。
 - 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
-- 现在就能替代 Fcitx5 的完整文本交付；当前只有 MockTextDelivery，真实 commit 未接。
+- 现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。
 
-## 1.1 当前实现状态（1b8c3a5）
+## 1.1 当前实现状态（29c957a）
 
 | 部件 | 状态 | 说明 |
 | --- | --- | --- |
@@ -41,7 +41,8 @@ scope: product
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Error |
 | Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
 | 真实 ASR/capture 适配 | 已编译 | `--real` 可创建句柄；未做真机端到端验收 |
-| Fcitx5 addon / target ticket | 未实现 | 当前用 mock target |
+| Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket |
+| 文本交付 | 已实现主路径 | `commitString`；800 ms 超时显式 `OutcomeUnknown` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |
 | Workbench | 未实现 | 诊断面板留到 V1 |
 
@@ -73,18 +74,20 @@ sequenceDiagram
   C->>A: dispatch stop
   D-->>A: task-finished
   A-->>C: snapshot state=idle
-  C-->>U: 提交文本（真实 addon 接入后；当前是 MockTextDelivery）
+  C->>D: BrokerTextDelivery.commit
+  D->>A: commitString（Fcitx5 addon）
 ```
 
-装配顺序（当前 UI 测试壳）：
+装配顺序：
 
-1. `VoiceSessionController::initialize()` 调 `backend->initialize()`；失败进入 `Disabled`。
-2. Mock 模式不创建真实句柄；`--real` 模式创建 ASR/capture 并 `qwen_capture_bind(asr)`。
-3. `setMockTarget("mock-editor")` 模拟 addon 捕获的 ticket；真实 addon 接入后换成 `setTargetTicket()`。
-4. QML 加载 `Main.qml`，通过 context property `voiceController` 读状态。
-5. 按下热键后启动 UI tick（100 ms）与 lease（1 s）；松开后启动 finalize（6 s）。
-
-真实 addon 接入后，第 3 步必须换成 addon 发来的 `TargetTicket`；在它之前，UI 没有权限向真实应用提交文本。
+1. UI 进程启动 `TargetBrokerServer`，监听 Unix socket（`VOICE_STACK_UI_SOCKET` 可覆盖）。
+2. Fcitx5 addon 连接 socket，发 `hello`，收到 `hello_ack` 后进入 connected。
+3. addon 在 `InputContextFocusIn` 时 `watch()` 目标并递增 `focus_epoch`；F8 按下时生成 `TargetTicket` 并发 `press`。
+4. UI `VoiceSessionController::initialize()` 调 `backend->initialize()`；失败进入 `Disabled`。
+5. Mock 模式不创建真实句柄；`--real` 模式创建 ASR/capture 并 `qwen_capture_bind(asr)`。
+6. `press` 触发 `onHotkeyPressed`，启动 UI tick（100 ms）与 lease（1 s）；`release` 触发 finalize（6 s）。
+7. 最终文本由 `BrokerTextDelivery` 发 `commit`；addon 校验 ticket/epoch/focus/sensitive 后调 `commitString`，回 `commit_result`。
+8. QML 只读 `voiceController` 的状态；HUD non-activating。
 
 拆卸顺序：
 
@@ -182,7 +185,9 @@ sequenceDiagram
 
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
-| UI 骨架已落地，但 Fcitx5 交付未接 | 产品指标仍无法端到端复测 | 先做 target broker，再接 HUD |
+| 真实 Fcitx5 commit 只在 X11/GTK 目标验证 | Wayland、Qt/XIM、密码框的真实行为仍未知 | 补 GTK/Qt/XIM 三类目标；Wayland 单独立项 |
+| addon 的 `app_id` 是占位值 | HUD 的“目标应用”不可信 | 从 `InputContext` frontend 信息补；否则不展示 |
+| ticket 无 nonce | 同 uid 进程理论上可伪造消息 | uid 校验已做；后续加每会话随机 nonce |
 | Wayland 限制 | 悬浮窗/抓键不可用 | 5.0 先 X11；Wayland 单独立项 |
 | pre-roll 缺口 | 首字前音频丢失 | 评估 capture `arm`，或明确不承诺 |
 | 真云样本少 | 指标波动大 | 固定语料 + 多次重复 + 记录网络 |
@@ -194,6 +199,7 @@ sequenceDiagram
 
 - `v5.0.0-alpha.1`：目录、文档、测试收口；不含 UI 代码。
 - `1b8c3a5`：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。
-- `v5.0.0`：Fcitx5 交付通道接入且产品级验收通过后才打。
+- `29c957a`：Fcitx5 target broker + addon + 真实 `commitString` 主路径；本机 X11/GTK 验证通过，未打新 tag。
+- `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
 发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。

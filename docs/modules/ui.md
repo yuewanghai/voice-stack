@@ -1,13 +1,13 @@
 ---
 status: current
 version: 5.0.0-alpha.1
-verified_commit: 1b8c3a5
+verified_commit: 29c957a
 scope: src/ui
 ---
 
 # UI 工程与交互（src/ui）
 
-5.0 的 UI 第一版已经落地：`VoiceSessionController` + Mock 后端 + Qt Quick HUD 可以构建、运行和测试。Fcitx5 addon、真实 target ticket 捕获和 AT-SPI/libei/剪贴板交付通道尚未实现，因此这份文档描述的是**骨架契约**，不是产品完成态。
+5.0 的 UI 已经接上真实主路径：`VoiceSessionController` + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 `InputContext` 和 `TargetTicket`，最终走 `InputContext::commitString()`。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此这份文档描述的是**已实现的主路径 + 明确的下一步**。
 
 ## 1. 实施状态
 
@@ -19,21 +19,25 @@ scope: src/ui
 | Mock 文本交付 | 已实现 | `src/ui/controller/mock_text_delivery.*` |
 | HUD（QML） | 已实现，可 `--demo` 跑状态链 | `src/ui/qml/Main.qml`、`Capsule.qml` |
 | Workbench | 未实现 | — |
-| Fcitx5 target broker | 未实现 | — |
+| Fcitx5 target broker（UI 侧 server） | 已实现 | `src/ui/broker/target_broker_server.*` |
+| Fcitx5 addon（Client） | 已实现，已在本机 Fcitx5 5.1.12 加载 | `src/ui/fcitx5/voice_broker_addon.cpp` |
+| Broker 文本交付 | 已实现，真实 commit 已验证 | `src/ui/broker/broker_text_delivery.*` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | — |
-| 契约测试 | QtTest 9 passed（7 个用例 + init/cleanup） | `src/ui/tests/ui_contract_test.cpp` |
+| 契约测试 | QtTest 16 passed（UI 9 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
 
 已做的验证：
 
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4` 通过。
-- `./build/ui/voice-ui-tests`：9 passed。
+- `ctest --test-dir build/ui --output-on-failure`：2/2 passed（UI 9 + broker 7）。
 - `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo` 可加载 QML，无 QML 绑定错误。
+- `voicebroker` addon 在 Fcitx5 5.1.12 中加载，`voicebroker: connected to voice-stack UI`。
+- 真实链路验证：`voice-ui --broker` + Fcitx5 addon + `zenity --entry`，按 F8 后目标输入框收到 `你好，这是语音输入的测试文本。`，addon 日志记录 `commitString` 已发送。
 
-未做的验证：真实麦克风 + 真实云端 + 真实 Fcitx5 目标窗口的端到端提交；多显示器/缩放；Wayland；崩溃注入。
+未做的验证：真实麦克风 + 真实云端 + 真实 Fcitx5 目标窗口的端到端提交；多显示器/缩放；Wayland；崩溃注入；AT-SPI/libei 降级。
 
 ## 2. 进程与持有关系
 
-当前可执行文件是独立 UI 测试壳，不是 Fcitx5 插件。目标形态仍然是「Fcitx5 addon 做薄 target broker + 独立 UI 进程持有 ASR/capture」：
+当前可执行文件是独立 UI 进程，不是 Fcitx5 插件；Fcitx5 addon 只做薄 target broker。进程模型已经是「Fcitx5 addon 做薄 target broker + 独立 UI 进程持有 ASR/capture」：
 
 ```mermaid
 flowchart LR
@@ -54,7 +58,7 @@ flowchart LR
 - UI 崩溃：socket 断开，addon 立即作废 ticket、释放按住的键；ASR lease 在 4.5 s 内硬收尾。
 - addon 崩溃：UI 收到断开，取消会话，不继续上传。
 
-当前代码还没有 socket 层，也没有 addon；这些是下一阶段，不是已实现能力。
+socket 层和 addon 已实现。UI 侧是 `TargetBrokerServer`，addon 侧是 `VoiceBrokerAddon`；两者用一行一个 compact JSON 的 Unix socket 协议通信，权限 0600，并对端 uid 做 `SO_PEERCRED` 校验。
 
 ## 3. UI 状态机
 
@@ -127,7 +131,97 @@ flowchart TD
 - partial 只进 HUD，不写 client preedit；final 一次性提交，避免目标中途失效留下半句话。
 - 胶囊必须 non-activating；否则胶囊一抢焦点，ticket 立即被 focus-out 作废。
 
-## 5. HUD 实现
+## 5. Fcitx5 target broker 与真实 commit
+
+### 5.1 进程与 socket
+
+- UI 进程启动 `TargetBrokerServer`，`QLocalServer` 监听 Unix domain socket。
+- Fcitx5 addon 启动时尝试连接；失败则每 1 s 重连，成功后发 `hello`，收到 `hello_ack` 才认为 `connected`。
+- 默认路径：`$VOICE_STACK_UI_SOCKET`；否则 `$XDG_RUNTIME_DIR/voice-stack-ui-<uid>.sock`；再否则 `/tmp/voice-stack-ui-<uid>.sock`。
+- socket 创建后 `chmod 0600`；server 用 `SO_PEERCRED` 校验客户端 uid，不是同一用户直接断开。
+- 一个 UI 实例只接受一个 broker 连接；第二个连接立即拒绝。
+
+```mermaid
+sequenceDiagram
+  participant A as Fcitx5 addon
+  participant S as TargetBrokerServer(UI)
+  participant C as Controller
+  participant D as BrokerTextDelivery
+  participant I as InputContext
+
+  A->>S: connect + hello
+  S-->>A: hello_ack
+  Note over A: FocusIn => watch(InputContext), ++focus_epoch
+  A->>A: F8 press => new ticket
+  A->>S: press(ticket)
+  S->>C: setTargetTicket + onHotkeyPressed
+  C-->>C: Arming -> Recording
+  A->>S: release
+  S->>C: onHotkeyReleased
+  C->>D: deliver(finalText, ticket)
+  D->>S: sendCommit(request_id, ticket_id, focus_epoch, text)
+  S->>A: commit
+  A->>I: commitString(text)
+  A->>S: commit_result(outcome)
+  S->>D: finish(request_id, outcome)
+  D->>C: handleDelivery
+```
+
+### 5.2 协议
+
+一行一个 compact JSON，`type` 区分消息：
+
+| 方向 | type | 关键字段 | 说明 |
+| --- | --- | --- | --- |
+| addon → UI | `hello` | `protocol=1`、`pid` | 建立连接 |
+| UI → addon | `hello_ack` | `protocol` | 版本匹配才继续 |
+| addon → UI | `press` | `ticket` | F8 按下，携带 ticket |
+| addon → UI | `release` | — | F8 松开 |
+| addon → UI | `focus_out` | `ticket_id` | 焦点离开/敏感切换/断开 |
+| UI → addon | `commit` | `request_id/ticket_id/focus_epoch/text` | 请求提交 |
+| addon → UI | `commit_result` | `request_id/outcome/detail` | 提交结果 |
+| 任一方 | `error` / `hello_error` | `detail` | 协议或状态错误 |
+
+`outcome` 字符串与 `DeliveryOutcome` 一致：`Inserted / CopiedFallback / TargetUnavailable / SensitiveBlocked / Unsupported / OutcomeUnknown`。
+
+### 5.3 addon 的 ticket 与校验
+
+- `EventType::InputContextFocusIn` 时 `context->watch()`，`focus_epoch++`，清空旧 ticket。
+- F8 按下时生成 `ticket_id = UUID`，`created_at` 为 UTC，`expires_at = created_at + 300 s`；`sensitive` 取 `CapabilityFlag::PasswordOrSensitive`。
+- F8 在 `EventWatcherPhase::PreInputMethod` 截获；只有 `connected`、context 有效、`hasFocus()` 时才 `filterAndAccept()`。UI 不在线时 F8 原样放行，避免变成死键。
+- 提交前校验：context 仍有效、`hasFocus()`、`ticket_id` 匹配、`focus_epoch` 匹配、不是敏感字段、文本非空。任一失败返回显式 `TargetUnavailable` / `SensitiveBlocked` / `Unsupported`。
+- `commitString()` 返回值无法证明客户端已写入，所以 addon 返回 `Inserted` 的语义是“已发给前端”，不是“客户端确认落字”。
+- 录音过程中切到密码框：addon 发 `focus_out`，UI 取消本次会话，不提交。
+- UI 断开：addon 立即作废 ticket、清空 `m_pressed`，并开始重连；UI 侧 `brokerDisconnected` 触发 `onFocusOut`，取消会话。
+
+### 5.4 交付侧
+
+`BrokerTextDelivery` 实现 `TextDelivery` 的 `ProtocolSink`：
+
+- `deliver` 检查敏感、ticket 有效性、server 连接；不满足直接回调显式错误。
+- 写 `commit` 后启动 800 ms 超时；addon 未回 `commit_result` 则返回 `OutcomeUnknown`，不自动重试。
+- `copy` 只在用户显式调用时走系统剪贴板，返回 `CopiedFallback`。
+- `TextDelivery` 已改为异步回调；Controller 用 `QPointer` 保护回调，避免 delivery 晚到访问已销毁对象。
+
+### 5.5 已验证的真实链路
+
+```bash
+# 终端 1：UI broker + mock ASR
+QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker
+
+# 让 Fcitx5 找到本地 addon（仅测试环境）
+FCITX_ADDON_DIRS="$HOME/.local/lib/fcitx5:/usr/lib/x86_64-linux-gnu/fcitx5" \
+FCITX_DATA_DIRS="$HOME/.local/share/fcitx5:/usr/share/fcitx5" \
+DISPLAY=:0 fcitx5 -r -D
+
+# 终端 2：目标输入框
+DISPLAY=:0 zenity --entry --title="voice-test"
+# 聚焦后按 F8，松开；目标框收到 Mock 最终文本
+```
+
+本机验证结果：`zenity` 返回 `你好，这是语音输入的测试文本。`；Fcitx5 日志出现 `voicebroker: committed`。这证明 addon 的 F8 捕获、ticket 传递、UI commit 请求、`InputContext::commitString` 和 `commit_result` 回传全链路可用。
+
+## 6. HUD 实现
 
 窗口是 760×150 透明 `QQuickView`，`Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus`，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。
 
@@ -149,7 +243,7 @@ flowchart TD
 
 视觉 token 与旧设计一致：`#FFFFFF` 卡片、`#E5E7EB` 边框、`#1F2329` 主文字、`#646A73` 次要文字、`#4D6BFE` 强调、`#F54A45` 录音红、`#FF8800` 错误橙；12 px 圆角、13–14 px 主字号。浅色、紧凑，不使用深色底和大面积渐变。
 
-## 6. Controller 接口
+## 7. Controller 接口
 
 `VoiceSessionController` 是 QML 的唯一入口：
 
@@ -182,9 +276,9 @@ signals:
 
 非 QML 的 C++ 接口：`setTargetTicket(TargetTicket)`、`sessionState()`、`targetTicket()`、`lastDelivery()`。它们给 addon/测试用，不暴露给 QML。
 
-## 7. 后端与测试
+## 8. 后端与测试
 
-### 7.1 MockBackend
+### 8.1 MockBackend
 
 `MockBackend` 产生与真实快照同形的 JSON，并记录调用顺序：
 
@@ -193,11 +287,11 @@ signals:
 - `cancel()`：记录 `capture_end` → `dispatch_cancel`，立即 `idle`。
 - `lease()`、`snapshotJson`、`backendError` 都走同一套接口。
 
-### 7.2 MockTextDelivery
+### 8.2 MockTextDelivery
 
 `MockTextDelivery` 可强制回放 `TargetUnavailable / SensitiveBlocked / Unsupported / OutcomeUnknown`，并统计 `deliverCalls/copyCalls`。它验证的是“UI 对结果的反应”，不是真实输入法提交。
 
-### 7.3 真实后端
+### 8.3 真实后端
 
 `AsrCaptureBackend` 在 CMake 找到 `libqwen_asr` / `libqwen_capture` 时编译：
 
@@ -206,11 +300,13 @@ signals:
 - `beginSession` 先 `capture_begin` 再 `dispatch(start, lease_ms=3000)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
 - 快照回调只做 UTF-8 拷贝，`QMetaObject::invokeMethod` 投递到 UI 线程。
 
-`--real` 仍未做真实 Fcitx5 交付，因此即使 ASR 链路通了，最后一步仍是 `MockTextDelivery`。这不能算产品验收通过。
+`--broker` 与 `--real` 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 `BrokerTextDelivery`。当前本机只验证了 Mock ASR + 真实 Fcitx5 commit；真实麦克风 + 真实云端 + 真实目标窗口的组合仍未验收。
 
-### 7.4 契约测试
+### 8.4 测试
 
-QtTest 输出 9 passed = 7 个用例 + `initTestCase/cleanupTestCase`。7 个用例覆盖：
+`ctest` 输出 2/2 passed；QtTest 合计 16 passed：
+
+**UI 契约测试 9 passed**（7 个用例 + `initTestCase/cleanupTestCase`）：
 
 1. `begin` 先于 `start`、`end` 先于 `stop`。
 2. 正常会话只交付一次。
@@ -220,30 +316,41 @@ QtTest 输出 9 passed = 7 个用例 + `initTestCase/cleanupTestCase`。7 个用
 6. `OutcomeUnknown` 不自动重试、不自动复制。
 7. 显式重试被计数。
 
-## 8. 已知缺口
+**Broker 集成测试 7 passed**（5 个用例 + `initTestCase/cleanupTestCase`）：
+
+1. `press` → `Recording` → `release` → `commit` → `commit_result=Inserted` → `Idle`。
+2. `focus_out` 取消会话，`deliveryOutcome=TargetUnavailable`。
+3. addon 断开取消会话。
+4. 敏感 ticket 不发 `commit`，UI 进入 `SensitiveBlocked`。
+5. addon 不回 `commit_result` 时，800 ms 后 `OutcomeUnknown`，不自动重试。
+
+## 9. 已知缺口
 
 | 缺口 | 影响 | 下一步 |
 | --- | --- | --- |
-| 没有 Fcitx5 addon | 无法捕获真实 `InputContext`，无法验证 commit | 先做 target broker + Unix socket，再接 HUD |
-| 没有真实 TargetTicket | focus epoch、TTL、敏感判断只在 mock 里验证 | addon 捕获 ticket，UI 只校验 |
-| 没有 AT-SPI/libei/剪贴板 sink | `Unsupported` 之后的降级路径不存在 | 按 ADR-0005 顺序逐个接，保留显式失败 |
+| 只有 X11 真实 commit 验证 | F8/XIM/GTK 路径已通；Wayland 与其他 toolkit 未验证 | 在 KDE/GNOME Wayland 上用 layer-shell + 输入法协议单独立项 |
+| AT-SPI/libei/剪贴板 sink 未实现 | `Unsupported` 之后的降级路径不存在 | 按 ADR-0005 顺序逐个接，保留显式失败 |
+| 真实 TargetTicket 的 `app_id` 仍是占位值 | 当前 addon 用 `fcitx5-input-context`，没有真实应用名 | 通过 `InputContext` 的 frontend 信息补 app_id，或改为不展示 |
+| ticket 只校验 TTL 和值，不校验 nonce | 同 uid 的恶意进程理论上可伪造 socket 消息 | server 已有 uid 校验；后续加每会话随机 nonce |
+| 没有崩溃注入 | UI/addon 崩溃后的真实收口未跑 | 杀进程、断 socket、拔麦克风三类注入 |
 | 没有 Workbench | 无转写时间线和诊断面板 | V1 可先做只读 QML 面板 |
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实后端未端到端跑 | 只证明能编译和链接 | 固定语料 + 真麦克风 + 真云端复测 |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
 
-这些缺口不影响当前骨架的契约价值，但意味着 **5.0.0 正式 tag 不能现在打**。产品级验收仍需真实目标窗口、真实麦克风、故障注入和指标复测。
+这些缺口不否定当前主路径的价值，但意味着 **5.0.0 正式 tag 不能现在打**。产品级验收仍需真实麦克风 + 真实云端 + 真实目标窗口、故障注入和指标复测。
 
-## 9. 验收口径
+## 10. 验收口径
 
-UI 骨架层已经可复跑：
+UI 与 broker 层已经可复跑：
 
 ```bash
 cmake -S src/ui -B build/ui -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/ui -j4
-./build/ui/voice-ui-tests
+ctest --test-dir build/ui --output-on-failure
 QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo
 QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png
+QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker   # 等待 Fcitx5 addon
 ```
 
 `--snapshot` 用 `QQuickView::grabWindow()` 渲染 760×150 的一帧后退出，适合无桌面 CI 和文档截图。
@@ -258,3 +365,6 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hu
 6. 连续 20 次短句：无句重复、无 `sid` 乱序、无内存增长。
 7. 300 s 长录音：1013 前正常，到点提示分段。
 8. 目标应用不支持 commit：`Unsupported` 可见，用户可显式复制。
+9. 真实 F8：在 GTK/Qt/XIM 三类目标上各按 10 次，commit 不重复、不串窗。
+10. addon 重启：UI socket 断开后 1 s 内重连，旧 ticket 不复用。
+11. 密码框：真实 `PasswordOrSensitive` 下 addon 返回 `SensitiveBlocked`，不写字符。
