@@ -64,7 +64,7 @@ python3 tools/repress_probe.py --gap-ms 250 --runs 3
 python3 tools/repress_probe.py --gap-ms 250 --runs 3 --no-prearm
 ```
 
-探针会打印 `release_to_finalizing_ms`、`press2_to_recording_ms`、`press2_to_idle_ms`、`lost`、`prearm`。Mock 下 250 ms gap 的 press2 → Recording 中位约 124 ms；真实 ASR 下预开约 167 ms、不预开约 189 ms，两次都 `lost=false`。当前没有双 WebSocket/双并发 ASR 实现，探针不伪造双 WS 数字。
+探针会打印 `press1_to_recording_ms`、`release_to_finalizing_ms`、`finalizing_to_press2_ms`、`press2_to_recording_ms`、`release_to_recording2_ms`、`lost`、`prearm`。Mock 下 250 ms gap 的 press2 → Recording 中位约 124 ms；真实 ASR 下预开约 160 ms、不预开约 225 ms，冷启动约 365 ms，从松键到第二段 Recording 约 441 ms，`lost=false`。当前没有双 WebSocket/双并发 ASR 实现，探针不伪造双 WS 数字。
 
 ## 真实后端与真实 commit
 

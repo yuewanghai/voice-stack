@@ -11,7 +11,7 @@ scope: product
 
 **当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；`56732b4` 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 `setMask`，Idle 缩到 1×1）、加了 UI 单实例锁、统一 `failSession` 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`，避免 `cancel → 立刻 begin` 撞 1003；commit 已发出时不接受取消。
 
-**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。Controller 把按键排到 `m_restartPending`，按下即预开 PipeWire 采集，旧 final 交付完成后才 `begin` ASR；旧 final 只投 `m_sessionTarget`，不会串到新窗口，也不会把新 ticket 作废。broker 探针 `tools/repress_probe.py` 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、`lost=0`；真实 ASR 预开 167 ms、不预开 189 ms，`lost=0`。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。Controller 把按键排到 `m_restartPending`，按下即预开 PipeWire 采集，旧 final 交付完成后才 `begin` ASR；旧 final 只投 `m_sessionTarget`，不会串到新窗口，也不会把新 ticket 作废。broker 探针 `tools/repress_probe.py` 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、`lost=0`；真实 ASR 预开 160 ms、不预开 225 ms，`lost=0`；冷启动一次新会话 365 ms，从松键到第二段 Recording 441 ms。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -123,7 +123,7 @@ sequenceDiagram
 | 首字延迟 P50 | ≤ 450 ms | 405 ms | 待真实 Fcitx5 交付后复测 |
 | 首字延迟 P95 | ≤ 700 ms | 645 ms | 待复测；样本偏少 |
 | 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待真实交付后复测 |
-| Finalizing 中重按 → 新会话 Recording | ≤ 250 ms，且第二段不丢 | Mock 124 ms / 真实 167 ms（gap 250 ms，预开） | 探针可复跑；样本 2–3 次，待扩样本 |
+| Finalizing 中重按 → 新会话 Recording | ≤ 250 ms，且第二段不丢 | Mock 124 ms / 真实 160 ms（gap 250 ms，预开，5 次） | 探针可复跑；真实样本 5 次，待扩样本 |
 | 本地 RTF | ≤ 2.0% | ≤ 1.7% | 待复测 |
 | 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | ASR 侧已验证；UI 侧待注入 |
 | 单次录音上限 | 300 s | 300 s | 代码默认值；ticket TTL 330 s，留 30 s 余量 |

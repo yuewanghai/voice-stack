@@ -352,14 +352,16 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 本机结果（2026-12-08，release/5.0 工作树）：
 
-| 场景 | press2 → Recording（中位） | 第二次按键丢失 | 第二段收尾 |
-| --- | --- | --- | --- |
-| Mock，gap 250 ms，预开 | 124 ms（115–133，3 次） | 0 | 正常回 Idle |
-| Mock，gap 250 ms，不预开 | 123 ms（117–128，3 次） | 0 | 正常回 Idle |
-| 真实 ASR，gap 250 ms，预开 | 167 ms（159–167，2 次） | 0 | 正常回 Idle |
-| 真实 ASR，gap 250 ms，不预开 | 189 ms（176–189，2 次） | 0 | 正常回 Idle |
+| 场景 | 冷启动 press1 → Recording | press2 → Recording | release → 第二段 Recording | 第二次按键丢失 | 第二段收尾 |
+| --- | --- | --- | --- | --- | --- |
+| Mock，gap 250 ms，预开 | 129 ms（120–132，3 次） | 124 ms（122–125，3 次） | 403 ms | 0 | 正常回 Idle |
+| Mock，gap 250 ms，不预开 | 123 ms（116–129，3 次） | 131 ms（123–132，3 次） | 404 ms | 0 | 正常回 Idle |
+| 真实 ASR，gap 250 ms，预开 | 365 ms（321–411，5 次） | 160 ms（133–183，5 次） | 441 ms（413–463，5 次） | 0 | 正常回 Idle |
+| 真实 ASR，gap 250 ms，不预开 | 339 ms（320–359，5 次） | 225 ms（205–424，5 次，含 1 次 424 异常） | 491 ms（476–704，5 次，含 1 次 704 异常） | 0 | 正常回 Idle |
 
-真实日志里预开发生在旧 `Finalizing` 尚未回到 `Idle` 之前（`voice-ui: prearm` 早于旧会话 `state Idle`），说明第二段音频从按下就开始进 ring；不预开时采集要等旧 final 交付后才开始，状态只差约 20 ms，但被旧收尾吞掉的音频是几十毫秒级。`gap=60 ms` 的 Mock 路径也测过：仍然 `lost=0`，press2 → Recording 约 214 ms，因为第二段必须等旧 final 完成；这是“延迟换不丢字”的取舍，不是按键被忽略。
+真实日志里预开发生在旧 `Finalizing` 尚未回到 `Idle` 之前（`voice-ui: prearm` 早于旧会话 `state Idle`），说明第二段音频从按下就开始进 ring；不预开时采集要等旧 final 交付后才开始，状态只差约 65 ms（预开 160 ms vs 不预开 225 ms），但被旧收尾吞掉的音频是整个旧 finalize 窗口（约 280 ms）。`gap=60 ms` 的 Mock 路径也测过：仍然 `lost=0`，press2 → Recording 约 214 ms，因为第二段必须等旧 final 完成；这是“延迟换不丢字”的取舍，不是按键被忽略。
+
+**和“原先”比到底差多少**：冷启动一次新会话的 press → Recording 是 365 ms；快速重按的 press2 → Recording 是 160 ms，反而短 205 ms，因为采集在按下时已经预开，旧 final 交付与采集建立重叠。但从松键算起，第二段 441 ms 才进入 Recording，比冷启动 365 ms 多 76 ms；这 76 ms 里包含用户自己留的 250 ms 间隔和旧会话约 280 ms 收尾。若走旧行为——等旧会话回 Idle 再重新按一次——按本机数据约为 `389 ms（release→Idle）+ 365 ms（cold press）= 754 ms`；新路径 441 ms，少约 313 ms。结论：不是快速重按“多花”了延迟，而是把原本会丢掉第二段的路，改成了 441 ms 内接上、且从按下就开始收音频。
 
 `voice-ui-tests` 新增 `pressDuringFinalizingRestartsAfterFinal`、`releaseDuringFinalizingDoesNotStart`、`pressDuringFinalizingWaitsForDelivery`、`pressDuringFinalizingKeepsOldTarget`；当前 21 passed。`pressDuringFinalizingKeepsOldTarget` 用延迟交付验证旧 final 只投旧 `mock-editor`、新会话才投 `new-editor`。
 

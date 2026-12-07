@@ -50,7 +50,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <h1 id="voice-stack-50">voice-stack 5.0 输入法产品文档</h1>
 <p>本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 <code>docs/modules/asr.md</code>，采集契约在 <code>docs/contracts/capture.md</code>，UI 在 <code>docs/modules/ui.md</code>。</p>
 <p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；<code>56732b4</code> 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 <code>setMask</code>，Idle 缩到 1×1）、加了 UI 单实例锁、统一 <code>failSession</code> 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 <code>Cancelling</code>，等 ASR <code>idle</code> 或 2 s 兜底再回 <code>Idle</code>，避免 <code>cancel → 立刻 begin</code> 撞 1003；commit 已发出时不接受取消。</p>
-<p><strong>快速重按（2026-12-08）</strong>：松开 F8 后进入 <code>Finalizing</code> 的窗口期内再按，不再丢第二段。Controller 把按键排到 <code>m_restartPending</code>，按下即预开 PipeWire 采集，旧 final 交付完成后才 <code>begin</code> ASR；旧 final 只投 <code>m_sessionTarget</code>，不会串到新窗口，也不会把新 ticket 作废。broker 探针 <code>tools/repress_probe.py</code> 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、<code>lost=0</code>；真实 ASR 预开 167 ms、不预开 189 ms，<code>lost=0</code>。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<p><strong>快速重按（2026-12-08）</strong>：松开 F8 后进入 <code>Finalizing</code> 的窗口期内再按，不再丢第二段。Controller 把按键排到 <code>m_restartPending</code>，按下即预开 PipeWire 采集，旧 final 交付完成后才 <code>begin</code> ASR；旧 final 只投 <code>m_sessionTarget</code>，不会串到新窗口，也不会把新 ticket 作废。broker 探针 <code>tools/repress_probe.py</code> 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、<code>lost=0</code>；真实 ASR 预开 160 ms、不预开 225 ms，<code>lost=0</code>；冷启动一次新会话 365 ms，从松键到第二段 Recording 441 ms。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
 <h2 id="1">1. 产品定义</h2>
 <p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
 <p>5.0 的“完整”指：</p>
@@ -302,8 +302,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td>Finalizing 中重按 → 新会话 Recording</td>
 <td>≤ 250 ms，且第二段不丢</td>
-<td>Mock 124 ms / 真实 167 ms（gap 250 ms，预开）</td>
-<td>探针可复跑；样本 2–3 次，待扩样本</td>
+<td>Mock 124 ms / 真实 160 ms（gap 250 ms，预开，5 次）</td>
+<td>探针可复跑；真实样本 5 次，待扩样本</td>
 </tr>
 <tr>
 <td>本地 RTF</td>

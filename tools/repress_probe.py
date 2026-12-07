@@ -157,7 +157,7 @@ def run_once(ui_cmd: list[str], env: dict[str, str], gap_ms: int, hold_ms: int, 
 
         t_press1 = int(time.time() * 1000)
         probe.send({"type": "press", "ticket": ticket})
-        probe.wait_state("Recording", t_press1)
+        t_recording1 = probe.wait_state("Recording", t_press1)
         time.sleep(hold_ms / 1000.0)
 
         t_release = int(time.time() * 1000)
@@ -190,8 +190,11 @@ def run_once(ui_cmd: list[str], env: dict[str, str], gap_ms: int, hold_ms: int, 
             log_path.read_text(encoding="utf-8", errors="replace"))]
         return {
             "gap_ms": gap_ms,
+            "press1_to_recording_ms": t_recording1 - t_press1,
             "release_to_finalizing_ms": t_finalizing - t_release,
+            "finalizing_to_press2_ms": t_press2 - t_finalizing,
             "press2_to_recording_ms": (t_recording2 - t_press2) if not lost else None,
+            "release_to_recording2_ms": (t_recording2 - t_release) if not lost else None,
             "lost": lost,
             "prearm": any(ts >= t_press2 for ts in prearms),
             "press2_to_idle_ms": (t_idle - t_press2) if t_idle else None,
@@ -230,14 +233,23 @@ def main() -> int:
 
     if len(rows) > 1:
         vals = [r["press2_to_recording_ms"] for r in rows if r["press2_to_recording_ms"] is not None]
+        cold = [r["press1_to_recording_ms"] for r in rows]
         if vals:
             vals_sorted = sorted(vals)
+            cold_sorted = sorted(cold)
             print(json.dumps({
                 "runs": len(rows),
                 "lost": sum(1 for r in rows if r["lost"]),
+                "press1_to_recording_ms_min": cold_sorted[0],
+                "press1_to_recording_ms_median": cold_sorted[len(cold_sorted) // 2],
+                "press1_to_recording_ms_max": cold_sorted[-1],
                 "press2_to_recording_ms_min": vals_sorted[0],
                 "press2_to_recording_ms_median": vals_sorted[len(vals_sorted) // 2],
                 "press2_to_recording_ms_max": vals_sorted[-1],
+                "press2_minus_press1_median_ms": (
+                    vals_sorted[len(vals_sorted) // 2]
+                    - cold_sorted[len(cold_sorted) // 2]
+                ),
             }, ensure_ascii=False))
     return 0
 
