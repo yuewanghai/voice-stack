@@ -1,7 +1,7 @@
 ---
 status: current
 version: 5.0.0-alpha.1
-verified_commit: 29c957a
+verified_commit: d30711e
 scope: src/ui
 ---
 
@@ -69,6 +69,7 @@ stateDiagram-v2
   Idle --> Arming: onHotkeyPressed
   Arming --> Recording: ASR snapshot state=streaming
   Arming --> Error: begin 返回非 0
+  Arming --> Error: 8 s 内未进入 streaming（1012）
   Recording --> Finalizing: onHotkeyReleased
   Finalizing --> Idle: final 交付成功 / 无文本
   Finalizing --> Error: 交付失败 / 6 s 收尾超时
@@ -81,10 +82,10 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | `Disabled` | 初始化失败、退出 | 隐藏 | 全部停止 |
 | `Idle` | 初始化成功、交付完成、取消 | 隐藏 | 全部停止 |
-| `Arming` | 按下热键，`beginSession()` 已接受 | 蓝点 + “正在连接…” | UI tick 100 ms、lease 1 s |
+| `Arming` | 按下热键，`beginSession()` 已接受 | 蓝点 + “正在连接…” | UI tick 100 ms、lease 1 s、arming 8 s |
 | `Recording` | 快照 `state=streaming` | 红点 + 计时 + 12 格电平 + partial | 同上 |
 | `Finalizing` | 松开热键，`endAndStop()` 已接受 | 蓝点 + “正在收尾…” + 最后 partial | finalize 6 s |
-| `Error` | ASR `failed`、begin/end 失败、交付失败、6 s 超时 | 错误标题 + 详情 + 动作 | 全部停止 |
+| `Error` | ASR `failed`、begin/end 失败、交付失败、6 s 超时、Arming 8 s 超时 | 错误标题 + 详情 + 动作 | 全部停止 |
 
 实现要点：
 
@@ -95,6 +96,7 @@ stateDiagram-v2
 - 快照按 `seq` 去重；`committed_tail` 按 `sid` 去重；`ended_seq > 0` 是收尾信号之一。
 - 300 s 墙钟在 UI tick 里兜底：到点 `cancel()` + 1013。
 - 6 s finalize 超时：`cancel()` + `UI_ERR_FINALIZE_TIMEOUT`，不无限等。
+- Arming 看门狗 8 s：`begin` 已接受但迟迟没有 `streaming`，到点 `cancel()` + 1012，避免挂到 300 s 墙钟；进入 `streaming/finishing/failed` 或 release/cancel/focus-out 时停止。
 
 ## 4. 文本交付：target lease + 能力阶梯
 
@@ -192,6 +194,7 @@ sequenceDiagram
 - `onKeyEvent` 以 `keyEvent.inputContext()` 为权威，不依赖 FocusIn 事件先到。context 变化时更新 `m_context`、`focus_epoch++`、清 ticket；如果 `m_keyHeld` 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 `focus_out` 取消。
 - X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。
 - `m_keyHeld` 与 `m_pressed` 分离：`m_keyHeld` 从首次 press 持续到真正 release；`m_pressed` 只表示当前 session 已开始。`onFocusOut` / `onCapabilityChanged` 只清 `m_pressed`，保留 `m_keyHeld`，所以失焦后按住不放，后续自动重复 press 全部被过滤，松键也不会提交到新窗口。
+- 焦点宽限只在 addon 侧：`onFocusOut` 先启动 400 ms `m_focusOutTimer`，不立刻发 `focus_out`；同一 `InputContext` 在宽限内 `FocusIn` 则撤销 timer、保留 ticket 和 session。新 context、密码字段、`focus_out` 到期、或松键时仍在宽限内，都立即 `focus_out` 并取消本次会话。`focus_out` 一旦到达 Controller，仍是原来的立即取消路径。
 - 提交前校验：context 仍有效、`hasFocus()`、`ticket_id` 匹配、`focus_epoch` 匹配、不是敏感字段、文本非空。任一失败返回显式 `TargetUnavailable` / `SensitiveBlocked` / `Unsupported`。
 - `commitString()` 返回值无法证明客户端已写入，所以 addon 返回 `Inserted` 的语义是“已发给前端”，不是“客户端确认落字”。
 - 录音过程中切到密码框：addon 发 `focus_out`，UI 取消本次会话，不提交。
@@ -234,6 +237,8 @@ addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets `QLineEdi
 | 录音中把焦点切到 Firefox 再松键 | 原目标无文本，新窗口不提交 |
 | 密码框（`--password`） | 无文本、无 commit |
 | 短按 0.2 s | `start rc=0` → `stop rc=0`；无提交；不再等到租约到期 |
+| 录音中短暂失焦 150 ms 再回原目标 | 400 ms 宽限内继续；目标收到 1 次 commit，无 `focus grace expired` |
+| 录音中失焦 700 ms 再回原目标 | 宽限到期发 `focus_out`；目标无文本、无 commit |
 | 无语音 6 s | 无提交；累计 `fed_bytes` 从 185948 增到 370916，本次静音新增约 185 KB（约 5.8 s），说明静音也会上传 |
 | 录音中杀 UI | 无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交 |
 
@@ -262,6 +267,19 @@ addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets `QLineEdi
 - 新增 UI 契约用例 `shortPressStopsWithoutWaitingLease`，让 Mock 也模拟“首帧 idle”。
 
 真实短按 0.2 s 复测：`asr start dispatch rc=0` → `asr stop dispatch rc=0`，目标无文本、无 commit，没有租约到期日志。
+
+### 5.8 启动看门狗与焦点宽限（d30711e）
+
+`VoiceSessionController` 增加 8 s `m_armingTimer`：`beginSession()` 成功后启动；收到 `streaming/finishing/failed`、release、cancel、focus-out、shutdown 时停止；超时且仍 `sessionActive && Arming` 时 `cancel()` + 1012。新增契约用例 `armingTimeoutCancelsHungStart`，用 80 ms 超时 + `setNeverStreaming(true)` 断言进入 `Error`、出现 `dispatch_cancel`、backend 不再 active。
+
+addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一 context 回来则继续。X11 + Fcitx5 5.1.12 + Qt `QLineEdit` 的真实组合测试：
+
+- 失焦 150 ms 后回到原目标：目标收到 1 次 `语音输入测试。`（7 字），无 `focus grace expired`；同一 PCM 的无失焦基线也是 7 字，说明宽限没有改变这次样本的提交结果。
+- 失焦 700 ms 后回到原目标：Fcitx 日志出现 `voicebroker: focus grace expired`，目标无文本、无 commit。
+- 密码字段仍走立即 `focus_out`，不进入宽限。
+- 宽限期间松键：addon 直接发 `focus_out`，不向旧 target 发 `release`，避免旧窗口收到半段提交。
+
+`ctest --test-dir build/ui --output-on-failure` 仍为 2/2；`voice-ui-tests` 含 9 个契约用例。
 
 ## 6. HUD 实现
 
@@ -380,7 +398,7 @@ signals:
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
 | 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | capture 前加能量/VAD 门控，保留 256 ms pre-roll |
-| 焦点丢失立即取消 | 桌面短暂抢焦点会误取消整段录音 | 加 300–500 ms grace；同一 context 回来则继续，否则显式取消 |
+| 焦点宽限只覆盖单一 X11 目标 | 多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证 | 保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参 |
 | 断网/拔麦恢复未做故障注入 | 1006/1007 重连、1014 热插拔的恢复行为未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入 |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
 
@@ -389,11 +407,12 @@ signals:
 ### 9.1 后续加固优先级
 
 1. **P0 端侧 VAD + 硬会话上限**：静音不上传；超过单次上限强制 `stop`，不依赖租约。
-2. **P0 焦点丢失宽限**：300–500 ms grace，避免弹窗/浏览器短暂抢焦点直接取消。
-3. **P0 断网/拔麦恢复**：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。
-4. **P1 热键可配置 + 冲突检测**：F8 与 OpenLess 等 addon 冲突时能改键。
-5. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
-6. **P1 单实例与打包**：UI 单实例锁、addon 安装/卸载、用户级服务守护。
+2. **P0 断网/拔麦恢复**：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。
+3. **P1 热键可配置 + 冲突检测**：F8 与 OpenLess 等 addon 冲突时能改键。
+4. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
+5. **P1 单实例与打包**：UI 单实例锁、addon 安装/卸载、用户级服务守护。
+
+启动看门狗和 400 ms 焦点宽限已在 `d30711e` 落地；剩余 P0 是 VAD 与断网/拔麦恢复。
 
 ## 10. 验收口径
 
@@ -415,7 +434,7 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker   # 等待 Fcitx5 addon
 1. 按住 3 s 说话，松开 1 s 内出 final；partial 不闪空。
 2. 说话中拔麦克风：HUD 显示 1014，不崩溃，不继续上传。
 3. 录音中杀 UI：4.5 s 内 ASR 硬到期，采集层关麦，云端任务收尾。
-4. 录音中切焦点：ticket 作废，本次取消，不把文字送错窗口。
+4. 录音中短暂切焦点（<400 ms）回原窗口：本次继续并只提交一次；超过 400 ms：ticket 作废，本次取消，不把文字送错窗口。
 5. 密码框：`SensitiveBlocked`，不复制、不重试。
 6. 连续 20 次短句：无句重复、无 `sid` 乱序、无内存增长。
 7. 300 s 长录音：1013 前正常，到点提示分段。

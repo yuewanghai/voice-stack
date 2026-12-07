@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 0655d2a
+verified_commit: d30711e
 scope: product
 ---
 
@@ -9,7 +9,7 @@ scope: product
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
 
-**当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷也已在 `0655d2a` 修复。测试仍依赖焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+**当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -31,17 +31,17 @@ scope: product
 - 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
 - 现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。
 
-## 1.1 当前实现状态（29c957a）
+## 1.1 当前实现状态（d30711e）
 
 | 部件 | 状态 | 说明 |
 | --- | --- | --- |
 | ASR | 可用 | ABI 4，9 符号；租约/收尾/错误码已有 |
 | capture | 可用 | ABI 1，8 符号；`begin/end`、`feed_pcm`、stats |
-| UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重 |
+| UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗 |
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Error |
 | Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
 | 真实 ASR/capture 适配 | 已通过一次组合验证 | `--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
-| Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket |
+| Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket；400 ms 焦点宽限 |
 | 文本交付 | 已实现主路径 | `commitString`；800 ms 超时显式 `OutcomeUnknown` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |
 | Workbench | 未实现 | 诊断面板留到 V1 |
@@ -158,7 +158,7 @@ sequenceDiagram
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
-- `./build/ui/voice-ui-tests`：9 passed（7 个契约用例）。
+- `./build/ui/voice-ui-tests`：9 个契约用例，全部通过。
 - `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png`：QML 加载无绑定错误，并渲染 760×150 HUD 帧。
 
 ### 6.2 产品级
@@ -167,10 +167,10 @@ sequenceDiagram
 2. 连续 20 次短句：无重复、无乱序、无内存增长。
 3. 录音中杀 UI：6 s 内云端任务收尾、采集关麦。
 4. 录音中拔麦克风：1014 可见，不继续上传。
-5. 切焦点/锁屏：恢复后旧音频不混入新句。
+5. 切焦点/锁屏：<400 ms 短暂失焦回原窗口继续且只提交一次；更长时间失焦显式取消；恢复后旧音频不混入新句。
 6. 300 s 长录音：到点 1013，提示分段。
 7. 弱网/断网：1007 可重试；不出现“永远收尾中”。
-8. focus-out：ticket 作废，本次取消，不把文字送错窗口。
+8. focus-out：超过 400 ms 的失焦使 ticket 作废、本次取消，不把文字送错窗口。
 9. 密码框：`SensitiveBlocked`，不复制、不重试。
 10. 目标不支持 commit：`Unsupported` 可见，用户可显式复制。
 
@@ -193,6 +193,7 @@ sequenceDiagram
 | 真云样本少 | 指标波动大 | 固定语料 + 多次重复 + 记录网络 |
 | UI 线程同步 destroy | 退出可能卡 1.5 s | 正式接入时把 destroy 移到后台线程 |
 | 密钥泄露 | 账号风险 | `config/local.env` 隔离；轮换历史密钥 |
+| 焦点宽限只在单一 X11 目标验证 | 多桌面/Wayland 的 FocusIn/Out 时序未知 | 保留 400 ms；多桌面矩阵复测 |
 | 旧文档误用 | 接口对不上 | `status` 头 + `archive/` 只读 |
 
 ## 8. 版本与发布
@@ -200,6 +201,7 @@ sequenceDiagram
 - `v5.0.0-alpha.1`：目录、文档、测试收口；不含 UI 代码。
 - `1b8c3a5`：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。
 - `29c957a`：Fcitx5 target broker + addon + 真实 `commitString` 主路径；本机 X11/GTK 验证通过，未打新 tag。
+- `d30711e`：Arming 8 s 看门狗 + 400 ms 焦点宽限；真实组合下 150 ms 失焦继续、700 ms 失焦取消，未打新 tag。
 - `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
 发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。

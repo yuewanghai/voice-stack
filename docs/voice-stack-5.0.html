@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>voice-stack 5.0 产品文档</title>
+<title>voice-stack 5.0 输入法产品文档</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,14 +42,14 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>voice-stack 5.0 产品文档</h1>
-  <div class="sub">模块串联、指标、验收与风险</div>
-  <div class="tags"><span class="tag">产品/5.0/验收</span></div>
+  <h1>voice-stack 5.0 输入法产品文档</h1>
+  <div class="sub">从采集到 commit：模块、契约、验收与风险</div>
+  <div class="tags"><span class="tag">产品/5.0</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="voice-stack-50">voice-stack 5.0 输入法产品文档</h1>
 <p>本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 <code>docs/modules/asr.md</code>，采集契约在 <code>docs/contracts/capture.md</code>，UI 在 <code>docs/modules/ui.md</code>。</p>
-<p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷也已在 <code>0655d2a</code> 修复。测试仍依赖焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
 <h2 id="1">1. 产品定义</h2>
 <p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
 <p>5.0 的“完整”指：</p>
@@ -68,7 +68,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>按键前 256 ms 的真正 pre-roll；capture 还没有 <code>arm</code> 接口。</li>
 <li>现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。</li>
 </ul>
-<h2 id="11-29c957a">1.1 当前实现状态（29c957a）</h2>
+<h2 id="11-d30711e">1.1 当前实现状态（d30711e）</h2>
 <table>
 <thead>
 <tr>
@@ -91,7 +91,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td>UI Controller</td>
 <td>已实现</td>
-<td>五态、lease 1 s、finalize 6 s、快照去重</td>
+<td>五态、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗</td>
 </tr>
 <tr>
 <td>HUD</td>
@@ -111,7 +111,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td>Fcitx5 addon / target ticket</td>
 <td>已实现并本机加载</td>
-<td>F8 + <code>InputContext</code> + <code>TargetTicket</code>；Unix socket</td>
+<td>F8 + <code>InputContext</code> + <code>TargetTicket</code>；Unix socket；400 ms 焦点宽限</td>
 </tr>
 <tr>
 <td>文本交付</td>
@@ -387,7 +387,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><code>bash tools/simtest/run_matrix.sh</code>：14/14。</li>
 <li><code>bash tools/dev_probe/run_real.sh 10 mock</code>：真麦克风链路通，快照有 partial。</li>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code>：UI 骨架构建通过。</li>
-<li><code>./build/ui/voice-ui-tests</code>：9 passed（7 个契约用例）。</li>
+<li><code>./build/ui/voice-ui-tests</code>：9 个契约用例，全部通过。</li>
 <li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png</code>：QML 加载无绑定错误，并渲染 760×150 HUD 帧。</li>
 </ul>
 <h3 id="62">6.2 产品级</h3>
@@ -396,10 +396,10 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>连续 20 次短句：无重复、无乱序、无内存增长。</li>
 <li>录音中杀 UI：6 s 内云端任务收尾、采集关麦。</li>
 <li>录音中拔麦克风：1014 可见，不继续上传。</li>
-<li>切焦点/锁屏：恢复后旧音频不混入新句。</li>
+<li>切焦点/锁屏：&lt;400 ms 短暂失焦回原窗口继续且只提交一次；更长时间失焦显式取消；恢复后旧音频不混入新句。</li>
 <li>300 s 长录音：到点 1013，提示分段。</li>
 <li>弱网/断网：1007 可重试；不出现“永远收尾中”。</li>
-<li>focus-out：ticket 作废，本次取消，不把文字送错窗口。</li>
+<li>focus-out：超过 400 ms 的失焦使 ticket 作废、本次取消，不把文字送错窗口。</li>
 <li>密码框：<code>SensitiveBlocked</code>，不复制、不重试。</li>
 <li>目标不支持 commit：<code>Unsupported</code> 可见，用户可显式复制。</li>
 </ol>
@@ -461,6 +461,11 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td><code>config/local.env</code> 隔离；轮换历史密钥</td>
 </tr>
 <tr>
+<td>焦点宽限只在单一 X11 目标验证</td>
+<td>多桌面/Wayland 的 FocusIn/Out 时序未知</td>
+<td>保留 400 ms；多桌面矩阵复测</td>
+</tr>
+<tr>
 <td>旧文档误用</td>
 <td>接口对不上</td>
 <td><code>status</code> 头 + <code>archive/</code> 只读</td>
@@ -472,6 +477,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><code>v5.0.0-alpha.1</code>：目录、文档、测试收口；不含 UI 代码。</li>
 <li><code>1b8c3a5</code>：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。</li>
 <li><code>29c957a</code>：Fcitx5 target broker + addon + 真实 <code>commitString</code> 主路径；本机 X11/GTK 验证通过，未打新 tag。</li>
+<li><code>d30711e</code>：Arming 8 s 看门狗 + 400 ms 焦点宽限；真实组合下 150 ms 失焦继续、700 ms 失焦取消，未打新 tag。</li>
 <li><code>v5.0.0</code>：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。</li>
 </ul>
 <p>发布产物建议放 <code>dist/</code> 或 release 附件，不把 <code>.so</code>、<code>.a</code>、<code>target/</code> 提交进活跃树。ABI 不变时 SONAME 不变：ASR <code>libqwen_asr.so.4</code>，采集 <code>libqwen_capture.so.1</code>。</p>

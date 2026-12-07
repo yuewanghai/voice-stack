@@ -152,6 +152,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   Idle --&gt; Arming: onHotkeyPressed
   Arming --&gt; Recording: ASR snapshot state=streaming
   Arming --&gt; Error: begin 返回非 0
+  Arming --&gt; Error: 8 s 内未进入 streaming（1012）
   Recording --&gt; Finalizing: onHotkeyReleased
   Finalizing --&gt; Idle: final 交付成功 / 无文本
   Finalizing --&gt; Error: 交付失败 / 6 s 收尾超时
@@ -185,7 +186,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td><code>Arming</code></td>
 <td>按下热键，<code>beginSession()</code> 已接受</td>
 <td>蓝点 + “正在连接…”</td>
-<td>UI tick 100 ms、lease 1 s</td>
+<td>UI tick 100 ms、lease 1 s、arming 8 s</td>
 </tr>
 <tr>
 <td><code>Recording</code></td>
@@ -201,7 +202,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td><code>Error</code></td>
-<td>ASR <code>failed</code>、begin/end 失败、交付失败、6 s 超时</td>
+<td>ASR <code>failed</code>、begin/end 失败、交付失败、6 s 超时、Arming 8 s 超时</td>
 <td>错误标题 + 详情 + 动作</td>
 <td>全部停止</td>
 </tr>
@@ -216,6 +217,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>快照按 <code>seq</code> 去重；<code>committed_tail</code> 按 <code>sid</code> 去重；<code>ended_seq &gt; 0</code> 是收尾信号之一。</li>
 <li>300 s 墙钟在 UI tick 里兜底：到点 <code>cancel()</code> + 1013。</li>
 <li>6 s finalize 超时：<code>cancel()</code> + <code>UI_ERR_FINALIZE_TIMEOUT</code>，不无限等。</li>
+<li>Arming 看门狗 8 s：<code>begin</code> 已接受但迟迟没有 <code>streaming</code>，到点 <code>cancel()</code> + 1012，避免挂到 300 s 墙钟；进入 <code>streaming/finishing/failed</code> 或 release/cancel/focus-out 时停止。</li>
 </ul>
 <h2 id="4-target-lease">4. 文本交付：target lease + 能力阶梯</h2>
 <p>ADR-0005 是权威决策，这里只列 UI 消费的契约。核心是<strong>会话开始时绑定目标，结束时只向这个目标交付</strong>；失败就显式失败，不自动改投新焦点。</p>
@@ -384,6 +386,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><code>onKeyEvent</code> 以 <code>keyEvent.inputContext()</code> 为权威，不依赖 FocusIn 事件先到。context 变化时更新 <code>m_context</code>、<code>focus_epoch++</code>、清 ticket；如果 <code>m_keyHeld</code> 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 <code>focus_out</code> 取消。</li>
 <li>X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。</li>
 <li><code>m_keyHeld</code> 与 <code>m_pressed</code> 分离：<code>m_keyHeld</code> 从首次 press 持续到真正 release；<code>m_pressed</code> 只表示当前 session 已开始。<code>onFocusOut</code> / <code>onCapabilityChanged</code> 只清 <code>m_pressed</code>，保留 <code>m_keyHeld</code>，所以失焦后按住不放，后续自动重复 press 全部被过滤，松键也不会提交到新窗口。</li>
+<li>焦点宽限只在 addon 侧：<code>onFocusOut</code> 先启动 400 ms <code>m_focusOutTimer</code>，不立刻发 <code>focus_out</code>；同一 <code>InputContext</code> 在宽限内 <code>FocusIn</code> 则撤销 timer、保留 ticket 和 session。新 context、密码字段、<code>focus_out</code> 到期、或松键时仍在宽限内，都立即 <code>focus_out</code> 并取消本次会话。<code>focus_out</code> 一旦到达 Controller，仍是原来的立即取消路径。</li>
 <li>提交前校验：context 仍有效、<code>hasFocus()</code>、<code>ticket_id</code> 匹配、<code>focus_epoch</code> 匹配、不是敏感字段、文本非空。任一失败返回显式 <code>TargetUnavailable</code> / <code>SensitiveBlocked</code> / <code>Unsupported</code>。</li>
 <li><code>commitString()</code> 返回值无法证明客户端已写入，所以 addon 返回 <code>Inserted</code> 的语义是“已发给前端”，不是“客户端确认落字”。</li>
 <li>录音过程中切到密码框：addon 发 <code>focus_out</code>，UI 取消本次会话，不提交。</li>
@@ -445,6 +448,14 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <td><code>start rc=0</code> → <code>stop rc=0</code>；无提交；不再等到租约到期</td>
 </tr>
 <tr>
+<td>录音中短暂失焦 150 ms 再回原目标</td>
+<td>400 ms 宽限内继续；目标收到 1 次 commit，无 <code>focus grace expired</code></td>
+</tr>
+<tr>
+<td>录音中失焦 700 ms 再回原目标</td>
+<td>宽限到期发 <code>focus_out</code>；目标无文本、无 commit</td>
+</tr>
+<tr>
 <td>无语音 6 s</td>
 <td>无提交；累计 <code>fed_bytes</code> 从 185948 增到 370916，本次静音新增约 185 KB（约 5.8 s），说明静音也会上传</td>
 </tr>
@@ -474,6 +485,16 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <li>新增 UI 契约用例 <code>shortPressStopsWithoutWaitingLease</code>，让 Mock 也模拟“首帧 idle”。</li>
 </ul>
 <p>真实短按 0.2 s 复测：<code>asr start dispatch rc=0</code> → <code>asr stop dispatch rc=0</code>，目标无文本、无 commit，没有租约到期日志。</p>
+<h3 id="58-d30711e">5.8 启动看门狗与焦点宽限（d30711e）</h3>
+<p><code>VoiceSessionController</code> 增加 8 s <code>m_armingTimer</code>：<code>beginSession()</code> 成功后启动；收到 <code>streaming/finishing/failed</code>、release、cancel、focus-out、shutdown 时停止；超时且仍 <code>sessionActive &amp;&amp; Arming</code> 时 <code>cancel()</code> + 1012。新增契约用例 <code>armingTimeoutCancelsHungStart</code>，用 80 ms 超时 + <code>setNeverStreaming(true)</code> 断言进入 <code>Error</code>、出现 <code>dispatch_cancel</code>、backend 不再 active。</p>
+<p>addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一 context 回来则继续。X11 + Fcitx5 5.1.12 + Qt <code>QLineEdit</code> 的真实组合测试：</p>
+<ul>
+<li>失焦 150 ms 后回到原目标：目标收到 1 次 <code>语音输入测试。</code>（7 字），无 <code>focus grace expired</code>；同一 PCM 的无失焦基线也是 7 字，说明宽限没有改变这次样本的提交结果。</li>
+<li>失焦 700 ms 后回到原目标：Fcitx 日志出现 <code>voicebroker: focus grace expired</code>，目标无文本、无 commit。</li>
+<li>密码字段仍走立即 <code>focus_out</code>，不进入宽限。</li>
+<li>宽限期间松键：addon 直接发 <code>focus_out</code>，不向旧 target 发 <code>release</code>，避免旧窗口收到半段提交。</li>
+</ul>
+<p><code>ctest --test-dir build/ui --output-on-failure</code> 仍为 2/2；<code>voice-ui-tests</code> 含 9 个契约用例。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。</p>
 <table>
@@ -642,9 +663,9 @@ signals:
 <td>capture 前加能量/VAD 门控，保留 256 ms pre-roll</td>
 </tr>
 <tr>
-<td>焦点丢失立即取消</td>
-<td>桌面短暂抢焦点会误取消整段录音</td>
-<td>加 300–500 ms grace；同一 context 回来则继续，否则显式取消</td>
+<td>焦点宽限只覆盖单一 X11 目标</td>
+<td>多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证</td>
+<td>保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参</td>
 </tr>
 <tr>
 <td>断网/拔麦恢复未做故障注入</td>
@@ -662,12 +683,12 @@ signals:
 <h3 id="91">9.1 后续加固优先级</h3>
 <ol>
 <li><strong>P0 端侧 VAD + 硬会话上限</strong>：静音不上传；超过单次上限强制 <code>stop</code>，不依赖租约。</li>
-<li><strong>P0 焦点丢失宽限</strong>：300–500 ms grace，避免弹窗/浏览器短暂抢焦点直接取消。</li>
 <li><strong>P0 断网/拔麦恢复</strong>：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。</li>
 <li><strong>P1 热键可配置 + 冲突检测</strong>：F8 与 OpenLess 等 addon 冲突时能改键。</li>
 <li><strong>P1 指标闭环</strong>：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。</li>
 <li><strong>P1 单实例与打包</strong>：UI 单实例锁、addon 安装/卸载、用户级服务守护。</li>
 </ol>
+<p>启动看门狗和 400 ms 焦点宽限已在 <code>d30711e</code> 落地；剩余 P0 是 VAD 与断网/拔麦恢复。</p>
 <h2 id="10">10. 验收口径</h2>
 <p>UI 与 broker 层已经可复跑：</p>
 <pre><code class="language-bash">cmake -S src/ui -B build/ui -DCMAKE_BUILD_TYPE=Debug
@@ -683,7 +704,7 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker   # 等待 Fcitx5 addon
 <li>按住 3 s 说话，松开 1 s 内出 final；partial 不闪空。</li>
 <li>说话中拔麦克风：HUD 显示 1014，不崩溃，不继续上传。</li>
 <li>录音中杀 UI：4.5 s 内 ASR 硬到期，采集层关麦，云端任务收尾。</li>
-<li>录音中切焦点：ticket 作废，本次取消，不把文字送错窗口。</li>
+<li>录音中短暂切焦点（&lt;400 ms）回原窗口：本次继续并只提交一次；超过 400 ms：ticket 作废，本次取消，不把文字送错窗口。</li>
 <li>密码框：<code>SensitiveBlocked</code>，不复制、不重试。</li>
 <li>连续 20 次短句：无句重复、无 <code>sid</code> 乱序、无内存增长。</li>
 <li>300 s 长录音：1013 前正常，到点提示分段。</li>
