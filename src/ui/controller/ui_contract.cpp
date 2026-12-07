@@ -15,6 +15,8 @@ QString stateName(SessionState state)
         return QStringLiteral("Recording");
     case SessionState::Finalizing:
         return QStringLiteral("Finalizing");
+    case SessionState::Cancelling:
+        return QStringLiteral("Cancelling");
     case SessionState::Error:
         return QStringLiteral("Error");
     }

@@ -33,6 +33,10 @@ public:
     // 模拟真实 ASR 在 start 被接受后先推一帧 idle 快照的行为。
     void setStartWithIdleSnapshot(bool enabled) { m_startWithIdleSnapshot = enabled; }
     void setNeverStreaming(bool enabled) { m_neverStreaming = enabled; }
+    // 模拟真实异步 cancel：先不推 idle，由测试调 completeCancel() 放行。
+    void setDeferCancel(bool enabled) { m_deferCancel = enabled; }
+    void completeCancel();
+    int cancelPending() const { return m_cancelPending; }
     // 回放一次 ASR failed 快照；用于验证 1014 等错误后的重试路径。
     void publishFailure(int code, const QString &detail = QString());
 
@@ -61,6 +65,8 @@ private:
     QString m_task;
     bool m_startWithIdleSnapshot = false;
     bool m_neverStreaming = false;
+    bool m_deferCancel = false;
+    bool m_cancelPending = false;
 };
 
 } // namespace voice::ui

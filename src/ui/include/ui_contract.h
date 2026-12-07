@@ -19,6 +19,8 @@ enum class SessionState {
     Arming,
     Recording,
     Finalizing,
+    // 已向后端发 cancel、还没收到 idle：这期间不允许 begin，避免旧任务未收尾就撞 1003。
+    Cancelling,
     Error,
 };
 

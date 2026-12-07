@@ -68,6 +68,7 @@ Item {
             text: root.state === "Arming" ? "正在连接…"
                 : root.state === "Recording" ? "正在听"
                 : root.state === "Finalizing" ? "正在收尾…"
+                : root.state === "Cancelling" ? "正在取消…"
                 : root.state === "Error" ? root.errorText
                 : "语音输入"
             color: root.state === "Error" ? "#1F2329" : "#1F2329"

@@ -111,7 +111,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>契约测试</td>
-<td>QtTest 16 passed（UI 9 + broker 7）</td>
+<td>QtTest 24 passed（UI 17 + broker 7）</td>
 <td><code>src/ui/tests/ui_contract_test.cpp</code>、<code>broker_test.cpp</code></td>
 </tr>
 </tbody>
@@ -119,7 +119,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <p>已做的验证：</p>
 <ul>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code> 通过。</li>
-<li><code>ctest --test-dir build/ui --output-on-failure</code>：2/2 passed（UI 9 + broker 7）。</li>
+<li><code>ctest --test-dir build/ui --output-on-failure</code>：2/2 passed（UI 17 + broker 7）。</li>
 <li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo</code> 可加载 QML，无 QML 绑定错误。</li>
 <li><code>voicebroker</code> addon 在 Fcitx5 5.1.12 中加载，<code>voicebroker: connected to voice-stack UI</code>。</li>
 <li>真实链路验证：<code>voice-ui --broker</code> + Fcitx5 addon + <code>zenity --entry</code>，按 F8 后目标输入框收到 <code>你好，这是语音输入的测试文本。</code>，addon 日志记录 <code>commitString</code> 已发送。</li>
@@ -156,9 +156,13 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   Recording --&gt; Finalizing: onHotkeyReleased
   Finalizing --&gt; Idle: final 交付成功 / 无文本
   Finalizing --&gt; Error: 交付失败 / 6 s 收尾超时
-  Recording --&gt; Idle: onFocusOut / onCancel
-  Finalizing --&gt; Idle: onFocusOut / onCancel
-  Error --&gt; Idle: dismissError / 交付成功
+  Arming --&gt; Cancelling: onCancel / onFocusOut
+  Recording --&gt; Cancelling: onCancel / onFocusOut
+  Finalizing --&gt; Cancelling: onCancel / onFocusOut（无交付在途）
+  Error --&gt; Cancelling: dismissError / 1014 后按 F8
+  Cancelling --&gt; Idle: 收到 ASR idle / 2 s 兜底
+  Cancelling --&gt; Arming: idle 后仍有按住的热键
+  Error --&gt; Idle: 交付成功
 </code></pre>
 <table>
 <thead>
@@ -201,6 +205,12 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td>finalize 6 s</td>
 </tr>
 <tr>
+<td><code>Cancelling</code></td>
+<td>已发 <code>cancel()</code>，等 ASR idle 或 2 s 兜底</td>
+<td>蓝点 + “正在取消…”</td>
+<td>cancel 2 s</td>
+</tr>
+<tr>
 <td><code>Error</code></td>
 <td>ASR <code>failed</code>、begin/end 失败、交付失败、6 s 超时、Arming 8 s 超时</td>
 <td>错误标题 + 详情 + 动作</td>
@@ -210,9 +220,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </table>
 <p>实现要点：</p>
 <ul>
-<li><code>onHotkeyPressed</code> 只在 <code>Idle</code> 接受；先 <code>capture_begin</code>，再 <code>dispatch(start)</code>；任一步失败进入 <code>Error</code>，不进入 <code>Recording</code>。</li>
+<li><code>onHotkeyPressed</code> 只在 <code>Idle</code>，或在 <code>Error + Retry + 无待交付文本</code> 时接受；<code>Cancelling</code> 期间按下的 F8 会记成 <code>m_restartPending</code>，等 idle 后再开新会话，不会在旧任务未收尾时直接 <code>begin</code> 撞 1003。若按键在 <code>Cancelling</code> 里已经松开，则不会凭空开一个没人按住的会话。</li>
 <li><code>onHotkeyReleased</code> 以 <code>m_sessionActive</code> 为准，<code>Arming/Recording</code> 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 <code>capture_end</code>，再 <code>dispatch(stop)</code>；成功后启动 6 s finalize timer。</li>
-<li><code>onCancel</code> 与 <code>onFocusOut</code> 都走 <code>backend-&gt;cancel()</code>，清空文本、作废 ticket、回到 <code>Idle</code>；<code>onFocusOut</code> 额外把 <code>deliveryOutcome</code> 标成 <code>TargetUnavailable</code>，并通过 toast 告知“目标窗口已切换，本次已取消”。</li>
+<li><code>onCancel</code> 与 <code>onFocusOut</code> 先进入 <code>Cancelling</code>，清空文本、作废 ticket，等 <code>backend-&gt;cancel()</code> 的 idle 快照或 2 s 兜底后回 <code>Idle</code>；<code>onFocusOut</code> 额外把 <code>deliveryOutcome</code> 标成 <code>TargetUnavailable</code>。<code>m_deliveryInFlight</code> 为 true 时两者都不生效——commit 已经发出，取消不能撤回目标框里已经写入的文字，结果由交付回调定性。</li>
 <li>lease 定时器在 UI 线程，1 s 一次；只覆盖 <code>Arming/Recording</code>。它证明 UI 事件循环还活着，不能放后台线程。</li>
 <li>快照按 <code>seq</code> 去重；<code>committed_tail</code> 按 <code>sid</code> 去重；<code>ended_seq &gt; 0</code> 是收尾信号之一。</li>
 <li>300 s 墙钟在 UI tick 里兜底：到点 <code>cancel()</code> + 1013。</li>
@@ -519,8 +529,10 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>错误统一收口</strong>：Controller 新增 <code>failSession(code, text, detail, action)</code>。所有会话中途失败——<code>onBackendError</code>、快照 <code>failed</code>、Arming 8 s 超时、6 s 收尾超时、300 s 硬上限——都先停 <code>m_uiTimer/m_leaseTimer/m_finalizeTimer/m_armingTimer</code>、把 <code>m_sessionActive=false</code>、进入 <code>Error</code>，再 <code>backend-&gt;cancel()</code>。先置 Error 是为了让 <code>cancel()</code> 同步回推的失败快照直接返回，不递归。这样不会留下“UI 已报错、ASR 还在跑”的半开状态。<code>dismissError()</code> 之后旧任务的 <code>failed</code> 快照如果晚到，<code>Idle + 无活跃会话</code> 会被忽略，不会把已复位错误再弹回来。</p>
 <p><strong>交付防重入</strong>：<code>retryDelivery()</code> 和 <code>deliverFinal()</code> 共用 <code>m_deliveryInFlight</code>。结果未返回前再次点“重试”不会发第二次 commit；<code>handleDelivery()</code> 和 <code>dismissError()</code> 清位。测试用 <code>MockTextDelivery::setDefer(true)</code> 挂起回调，验证双击重试只产生 1 次交付。</p>
 <p><strong>取消入口</strong>：胶囊右侧在 <code>Arming/Recording</code> 显示“取消”，点击走 <code>controller.onCancel()</code>；<code>timer</code> 右移 60 px 给它让位。X11 实测点击后 shape 从 <code>460x68+150+68</code> 变为 toast 的 <code>68x34+346+10</code>。Esc 取消和 addon 侧 Esc 仍未实现。</p>
+<p><strong>取消竞态收口</strong>：真实后端 <code>cancel()</code> 之后 ASR 不一定立刻推 <code>idle</code>；如果用户马上再按 F8，旧实现会直接 <code>begin</code>，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 <code>Cancelling</code> 瞬态：<code>onCancel/onFocusOut/dismissError/failSession</code> 先把状态置 <code>Cancelling</code>、停四个会话定时器，再发 <code>cancel()</code>；只有收到 ASR <code>idle</code> 才 <code>finishCancel()</code>。<code>onHotkeyPressed</code> 在 <code>Cancelling</code> 期间不 <code>begin</code>，而是记 <code>m_restartPending</code>；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 <code>Idle</code>，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 <code>begin</code> 仍可能撞上未收尾的真实任务。</p>
+<p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
 <p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
-<p>回归：<code>voice-ui-tests</code> 从 10 个用例增至 14 个（新增 <code>doubleRetryWaitsForResult</code>、<code>dismissIgnoresStaleFailure</code>），全部通过；<code>voice-ui-broker-tests</code> 7 个通过；HUD mask 与单实例已在本机 X11 上验证。</p>
+<p>回归：<code>voice-ui-tests</code> 17 passed（新增 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 <code>setMask()</code>，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。</p>
 <table>
@@ -614,17 +626,24 @@ signals:
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
-<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 17 passed：</p>
-<p><strong>UI 契约测试 10 passed</strong>（8 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
+<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 24 passed：</p>
+<p><strong>UI 契约测试 17 passed</strong>（15 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
 <li>短按在首帧 <code>idle</code> 后松键，仍然发 <code>stop</code>，不等到租约到期。</li>
+<li>Arming 8 s 无 <code>streaming</code> 进 1012。</li>
+<li>capture lost 后按 F8 重试。</li>
 <li>正常会话只交付一次。</li>
 <li>取消不交付。</li>
 <li>focus-out 取消、不交付、ticket 作废。</li>
 <li>敏感 ticket 拒绝且不复制。</li>
 <li><code>OutcomeUnknown</code> 不自动重试、不自动复制。</li>
 <li>显式重试被计数。</li>
+<li>交付结果未返回前双击重试只发 1 次。</li>
+<li>复位错误后旧 <code>failed</code> 快照不弹回。</li>
+<li>Cancelling 期间按 F8，idle 后重开。</li>
+<li>Cancelling 期间松手，idle 后不凭空开会话。</li>
+<li>commit 在途时取消被忽略。</li>
 </ol>
 <p><strong>Broker 集成测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>

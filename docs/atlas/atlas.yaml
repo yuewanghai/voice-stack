@@ -597,7 +597,7 @@ nodes:
     status: design
     thread: ui.main
     source: docs/modules/ui.md
-    notes: 五态；录音红点 + 品牌蓝电平 + 单行 partial。
+    notes: 六态（含 Cancelling）；录音红点 + 品牌蓝电平 + 单行 partial。
   - id: ui.workbench
     level: L1
     kind: component

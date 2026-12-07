@@ -26,6 +26,9 @@ private slots:
     void explicitRetryIsCounted();
     void doubleRetryWaitsForResult();
     void dismissIgnoresStaleFailure();
+    void pressDuringCancellingRestartsAfterIdle();
+    void releaseDuringCancellingDoesNotStart();
+    void cancelDuringDeliveryIsIgnored();
 
 private:
     void startRecording();
@@ -223,6 +226,56 @@ void UiContractTest::dismissIgnoresStaleFailure()
     m_backend->publishFailure(1014, QStringLiteral("stale capture lost"));
     QTest::qWait(80);
     QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+
+void UiContractTest::pressDuringCancellingRestartsAfterIdle()
+{
+    m_backend->setDeferCancel(true);
+    startRecording();
+    m_controller->onCancel();
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+
+    // Cancelling 期间再按 F8 不能直接 begin，先记住，等旧任务 idle。
+    m_controller->onHotkeyPressed();
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+
+    m_backend->completeCancel();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+}
+
+void UiContractTest::releaseDuringCancellingDoesNotStart()
+{
+    m_backend->setDeferCancel(true);
+    startRecording();
+    m_controller->onCancel();
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+
+    // 按键在 Cancelling 里已经松开：idle 后不能凭空开一个没人按住的会话。
+    m_controller->onHotkeyPressed();
+    m_controller->onHotkeyReleased();
+    m_backend->completeCancel();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+}
+
+void UiContractTest::cancelDuringDeliveryIsIgnored()
+{
+    m_delivery->setDefer(true);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    QTRY_COMPARE(m_delivery->deliverCalls(), 1);
+
+    // commit 已经发出，取消不能假装撤回目标框里的文字。
+    m_controller->onCancel();
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
 }
 
 

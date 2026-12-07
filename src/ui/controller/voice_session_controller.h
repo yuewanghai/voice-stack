@@ -92,6 +92,7 @@ private slots:
     void onLeaseTick();
     void onFinalizeTimeout();
     void onArmingTimeout();
+    void onCancelTimeout();
 
 private:
     void setState(SessionState state);
@@ -100,6 +101,10 @@ private:
     void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
     // 统一失败收口：停表、取消后端、清 sessionActive，再进入 Error。
     void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
+    // 进入 Cancelling，等后端 idle 或 2 s 兜底后再允许下一次 begin。
+    void beginCancelTransition();
+    void finishCancel();
+    void startSession();
     void applySnapshot(const QJsonObject &root);
     void finishSession();
     void deliverFinal();
@@ -127,6 +132,8 @@ private:
     QTimer m_finalizeTimer;
     // start 已接受但迟迟没有 streaming 时，避免 Arming 挂到 300 s 墙钟上限。
     QTimer m_armingTimer;
+    // Cancelling 的兜底：后端没回 idle 时也要放行下一次 begin。
+    QTimer m_cancelTimer;
 
     qint64 m_lastSeq = -1;
     QHash<int, QString> m_committedById;
@@ -134,6 +141,10 @@ private:
     bool m_finished = false;
     // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
     bool m_sessionActive = false;
+    // Cancelling 期间用户又按了 F8：等 idle 后直接开新会话，而不是把这次按键丢掉。
+    bool m_restartPending = false;
+    // 物理热键当前是否按住；Cancelling 里如果已经松开，就不能在 idle 后凭空开会话。
+    bool m_keyDown = false;
     // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
     bool m_deliveryInFlight = false;
 };

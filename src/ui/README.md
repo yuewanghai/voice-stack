@@ -88,6 +88,8 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - 胶囊 `Qt::WindowDoesNotAcceptFocus`，避免抢焦点导致 ticket 作废；窗口按胶囊/toast 动态 `setMask`，Idle 为 1×1，透明区域输入穿透。
 - UI 用 `QLockFile` 单实例；第二个进程直接退出，不抢 broker socket。
 - 会话中途失败统一走 `failSession()`：停表、`sessionActive=false`、进 Error、再 `cancel()`。
+- 取消/焦点切换/错误复位先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`；期间按 F8 记为 `m_restartPending`，松手则不重开。
+- `m_deliveryInFlight` 时不接受取消：commit 已发出，不能撤回目标框里已写入的文字。
 - `Arming/Recording` 胶囊右侧有“取消”；`OpenSettings` 因设置页未实现，暂显示“知道了”。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
 

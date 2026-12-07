@@ -304,10 +304,11 @@ CI 必须检查：每个合法转换至少有一个测试；每个测试至少�
 | `idle` | `Idle` | 隐藏 |
 | `starting` | `Arming` | “正在连接…” |
 | `streaming` | `Recording` | 红点、电平、partial |
-| `finishing` | `Finalizing` | “正在收尾…” |
+| `finishing`（正常收尾） | `Finalizing` | “正在收尾…” |
+| `finishing`（已发 cancel） | `Cancelling` | “正在取消…” |
 | `failed` | `Error` | 错误文案 + 主动作 |
 
-UI 另有 `Disabled`，以及本地 capture 错误 2001/2002/1014，这些不是 ASR 五态。Atlas 用“映射边”连接两套状态，不合并。
+UI 另有 `Disabled`、`Cancelling`，以及本地 capture 错误 2001/2002/1014，这些不是 ASR 五态。`Cancelling` 表示 UI 已发 `cancel()`、尚未收到 ASR `idle`，用于阻止 `cancel → 立刻 begin` 的 1003 竞态。Atlas 用“映射边”连接两套状态，不合并。
 
 ## 6. 其他模块页
 

@@ -24,11 +24,16 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     m_finalizeTimer.setInterval(6000);
     m_armingTimer.setSingleShot(true);
     m_armingTimer.setInterval(8000);
+    // ASR cancel 会进 finishing：等 task-finished，或 1.5 s 宽限后 Reset 回 idle。
+    // 2 s 覆盖 1.5 s + 一次 capture_end 尾部；比 300 ms 更不容易在旧任务未收尾时撞 1003。
+    m_cancelTimer.setSingleShot(true);
+    m_cancelTimer.setInterval(2000);
 
     connect(&m_uiTimer, &QTimer::timeout, this, &VoiceSessionController::onUiTick);
     connect(&m_leaseTimer, &QTimer::timeout, this, &VoiceSessionController::onLeaseTick);
     connect(&m_finalizeTimer, &QTimer::timeout, this, &VoiceSessionController::onFinalizeTimeout);
     connect(&m_armingTimer, &QTimer::timeout, this, &VoiceSessionController::onArmingTimeout);
+    connect(&m_cancelTimer, &QTimer::timeout, this, &VoiceSessionController::onCancelTimeout);
 
     if (m_backend) {
         connect(m_backend, &VoiceBackend::snapshotJson,
@@ -70,7 +75,10 @@ void VoiceSessionController::shutdown()
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
     m_armingTimer.stop();
+    m_cancelTimer.stop();
     m_sessionActive = false;
+    m_restartPending = false;
+    m_keyDown = false;
     if (m_backend) {
         m_backend->shutdown();
     }
@@ -99,18 +107,36 @@ void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive,
 
 void VoiceSessionController::onHotkeyPressed()
 {
+    m_keyDown = true;
+    // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
+    if (m_state == SessionState::Cancelling) {
+        m_restartPending = true;
+        return;
+    }
     // 1014/1012/1007 这类“可重试、且没有待交付文本”的错误，允许用户直接
     // 再按一次 F8 重新开始，不必去点 HUD。已有 final 文本的交付失败不在此列，
     // 否则一次误按会丢掉刚识别出来的句子。
     if (m_state == SessionState::Error
         && m_error.action == ErrorAction::Retry
         && m_finalText.trimmed().isEmpty()) {
+        m_restartPending = true;
         dismissError();
+        // Mock 的 cancel 是同步的，dismissError 里可能已经完成了重启；
+        // 真实后端异步时由 idle/超时回调完成。
+        return;
     }
     if (m_state != SessionState::Idle || m_sessionActive) {
         return;
     }
+    startSession();
+}
 
+void VoiceSessionController::startSession()
+{
+    if (m_state != SessionState::Idle || m_sessionActive) {
+        return;
+    }
+    m_restartPending = false;
     m_sessionActive = true;
     clearSessionText();
     clearError();
@@ -133,6 +159,7 @@ void VoiceSessionController::onHotkeyPressed()
 
 void VoiceSessionController::onHotkeyReleased()
 {
+    m_keyDown = false;
     // 以“会话是否活跃”为准，而不是只看 UI 状态：真实后端启动时可能先推一帧
     // idle 快照，把 Arming 暂时压回 Idle；短按若按状态判断会被丢掉，留下
     // 一个直到租约到期才收尾的会话。
@@ -157,24 +184,25 @@ void VoiceSessionController::onHotkeyReleased()
 
 void VoiceSessionController::onCancel()
 {
-    if (m_state == SessionState::Disabled || m_state == SessionState::Idle) {
+    if (m_state == SessionState::Disabled || m_state == SessionState::Idle
+        || m_state == SessionState::Cancelling) {
+        return;
+    }
+    // commit 已经发出，取消无法撤回目标框里已经写入的文字；交给交付回调定性，
+    // 不能在这里假装“已取消”。
+    if (m_deliveryInFlight) {
         return;
     }
 
-    m_uiTimer.stop();
-    m_leaseTimer.stop();
-    m_finalizeTimer.stop();
-    m_armingTimer.stop();
-    m_backend->cancel();
-    m_sessionActive = false;
+    m_deliveryInFlight = false;
     clearSessionText();
     clearError();
     invalidateTarget();
     m_deliveryOutcome = QStringLiteral("None");
     m_deliveryDetail = QStringLiteral("已取消");
     emit deliveryUpdated();
-    setState(SessionState::Idle);
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+    beginCancelTransition();
 }
 
 void VoiceSessionController::onFocusOut()
@@ -184,21 +212,18 @@ void VoiceSessionController::onFocusOut()
         && m_state != SessionState::Finalizing) {
         return;
     }
+    if (m_deliveryInFlight) {
+        return;
+    }
 
-    m_uiTimer.stop();
-    m_leaseTimer.stop();
-    m_finalizeTimer.stop();
-    m_armingTimer.stop();
-    m_backend->cancel();
-    m_sessionActive = false;
     clearSessionText();
     clearError();
     invalidateTarget();
     m_deliveryOutcome = QStringLiteral("TargetUnavailable");
     m_deliveryDetail = QStringLiteral("目标窗口已切换，本次已取消");
     emit deliveryUpdated();
-    setState(SessionState::Idle);
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+    beginCancelTransition();
 }
 
 void VoiceSessionController::retryDelivery()
@@ -247,17 +272,53 @@ void VoiceSessionController::copyCurrentText()
 
 void VoiceSessionController::dismissError()
 {
+    if (m_state != SessionState::Error) {
+        return;
+    }
     // 失败/超时后 ASR 可能还停在上一任务里，直接 begin 会拿 1003。
-    // 复位错误时先显式 cancel，确保下一次 F8 从干净状态开始。
+    // 先进入 Cancelling，由 idle 快照或 2 s 兜底确认旧任务收尾。
+    clearError();
+    invalidateTarget();
+    m_deliveryInFlight = false;
+    beginCancelTransition();
+}
+
+void VoiceSessionController::beginCancelTransition()
+{
+    if (m_state == SessionState::Cancelling) {
+        return;
+    }
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    m_armingTimer.stop();
+    m_sessionActive = false;
+    setState(SessionState::Cancelling);
+    m_cancelTimer.start();
     if (m_backend) {
         m_backend->cancel();
     }
-    clearError();
-    invalidateTarget();
-    m_sessionActive = false;
-    m_deliveryInFlight = false;
-    m_armingTimer.stop();
+}
+
+void VoiceSessionController::finishCancel()
+{
+    if (m_state != SessionState::Cancelling) {
+        return;
+    }
+    m_cancelTimer.stop();
     setState(SessionState::Idle);
+    if (m_restartPending && m_keyDown) {
+        m_restartPending = false;
+        startSession();
+    } else {
+        m_restartPending = false;
+    }
+}
+
+void VoiceSessionController::onCancelTimeout()
+{
+    // 后端没回 idle 也不能永远卡在 Cancelling；2 s 后放行。
+    finishCancel();
 }
 
 void VoiceSessionController::onSnapshotJson(const QString &json)
@@ -274,6 +335,9 @@ void VoiceSessionController::onSnapshotJson(const QString &json)
 void VoiceSessionController::onBackendError(int code, const QString &detail)
 {
     if (code == 0) {
+        return;
+    }
+    if (m_state == SessionState::Cancelling) {
         return;
     }
     failSession(code, errorUserText(code), detail, actionForErrorCode(code));
@@ -380,7 +444,7 @@ void VoiceSessionController::failSession(int code,
                                          const QString &detail,
                                          ErrorAction action)
 {
-    if (m_state == SessionState::Error) {
+    if (m_state == SessionState::Error || m_state == SessionState::Cancelling) {
         return;
     }
     // 所有“会话中途失败”走这里：先停本端计时、清 sessionActive、进入 Error，
@@ -469,6 +533,11 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         return;
     }
     if (asrState == QStringLiteral("failed")) {
+        // 正在取消时收到的 failed 属于旧任务，不应再弹错误；以 idle/超时为准回 Idle。
+        if (m_state == SessionState::Cancelling) {
+            finishCancel();
+            return;
+        }
         // dismissError 会 cancel 旧任务；如果旧任务的 failed 快照在复位后才到，
         // 此时 Idle 且没有活跃会话，不能把已经复位掉的错误再弹回来。
         if (!m_sessionActive && m_state == SessionState::Idle) {
@@ -481,6 +550,10 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         return;
     }
     if (asrState == QStringLiteral("idle")) {
+        if (m_state == SessionState::Cancelling) {
+            finishCancel();
+            return;
+        }
         if (m_state == SessionState::Finalizing || m_endedSeq > 0) {
             finishSession();
         } else if (m_state == SessionState::Arming && !m_sessionActive) {

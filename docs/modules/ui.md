@@ -23,12 +23,12 @@ scope: src/ui
 | Fcitx5 addon（Client） | 已实现，已在本机 Fcitx5 5.1.12 加载 | `src/ui/fcitx5/voice_broker_addon.cpp` |
 | Broker 文本交付 | 已实现，真实 commit 已验证 | `src/ui/broker/broker_text_delivery.*` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | — |
-| 契约测试 | QtTest 16 passed（UI 9 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
+| 契约测试 | QtTest 24 passed（UI 17 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
 
 已做的验证：
 
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4` 通过。
-- `ctest --test-dir build/ui --output-on-failure`：2/2 passed（UI 9 + broker 7）。
+- `ctest --test-dir build/ui --output-on-failure`：2/2 passed（UI 17 + broker 7）。
 - `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo` 可加载 QML，无 QML 绑定错误。
 - `voicebroker` addon 在 Fcitx5 5.1.12 中加载，`voicebroker: connected to voice-stack UI`。
 - 真实链路验证：`voice-ui --broker` + Fcitx5 addon + `zenity --entry`，按 F8 后目标输入框收到 `你好，这是语音输入的测试文本。`，addon 日志记录 `commitString` 已发送。
@@ -73,9 +73,13 @@ stateDiagram-v2
   Recording --> Finalizing: onHotkeyReleased
   Finalizing --> Idle: final 交付成功 / 无文本
   Finalizing --> Error: 交付失败 / 6 s 收尾超时
-  Recording --> Idle: onFocusOut / onCancel
-  Finalizing --> Idle: onFocusOut / onCancel
-  Error --> Idle: dismissError / 交付成功
+  Arming --> Cancelling: onCancel / onFocusOut
+  Recording --> Cancelling: onCancel / onFocusOut
+  Finalizing --> Cancelling: onCancel / onFocusOut（无交付在途）
+  Error --> Cancelling: dismissError / 1014 后按 F8
+  Cancelling --> Idle: 收到 ASR idle / 2 s 兜底
+  Cancelling --> Arming: idle 后仍有按住的热键
+  Error --> Idle: 交付成功
 ```
 
 | UI 态 | 触发 | HUD | 定时器 |
@@ -85,13 +89,14 @@ stateDiagram-v2
 | `Arming` | 按下热键，`beginSession()` 已接受 | 蓝点 + “正在连接…” | UI tick 100 ms、lease 1 s、arming 8 s |
 | `Recording` | 快照 `state=streaming` | 红点 + 计时 + 12 格电平 + partial | 同上 |
 | `Finalizing` | 松开热键，`endAndStop()` 已接受 | 蓝点 + “正在收尾…” + 最后 partial | finalize 6 s |
+| `Cancelling` | 已发 `cancel()`，等 ASR idle 或 2 s 兜底 | 蓝点 + “正在取消…” | cancel 2 s |
 | `Error` | ASR `failed`、begin/end 失败、交付失败、6 s 超时、Arming 8 s 超时 | 错误标题 + 详情 + 动作 | 全部停止 |
 
 实现要点：
 
-- `onHotkeyPressed` 只在 `Idle` 接受；先 `capture_begin`，再 `dispatch(start)`；任一步失败进入 `Error`，不进入 `Recording`。
+- `onHotkeyPressed` 只在 `Idle`，或在 `Error + Retry + 无待交付文本` 时接受；`Cancelling` 期间按下的 F8 会记成 `m_restartPending`，等 idle 后再开新会话，不会在旧任务未收尾时直接 `begin` 撞 1003。若按键在 `Cancelling` 里已经松开，则不会凭空开一个没人按住的会话。
 - `onHotkeyReleased` 以 `m_sessionActive` 为准，`Arming/Recording` 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 `capture_end`，再 `dispatch(stop)`；成功后启动 6 s finalize timer。
-- `onCancel` 与 `onFocusOut` 都走 `backend->cancel()`，清空文本、作废 ticket、回到 `Idle`；`onFocusOut` 额外把 `deliveryOutcome` 标成 `TargetUnavailable`，并通过 toast 告知“目标窗口已切换，本次已取消”。
+- `onCancel` 与 `onFocusOut` 先进入 `Cancelling`，清空文本、作废 ticket，等 `backend->cancel()` 的 idle 快照或 2 s 兜底后回 `Idle`；`onFocusOut` 额外把 `deliveryOutcome` 标成 `TargetUnavailable`。`m_deliveryInFlight` 为 true 时两者都不生效——commit 已经发出，取消不能撤回目标框里已经写入的文字，结果由交付回调定性。
 - lease 定时器在 UI 线程，1 s 一次；只覆盖 `Arming/Recording`。它证明 UI 事件循环还活着，不能放后台线程。
 - 快照按 `seq` 去重；`committed_tail` 按 `sid` 去重；`ended_seq > 0` 是收尾信号之一。
 - 300 s 墙钟在 UI tick 里兜底：到点 `cancel()` + 1013。
@@ -311,9 +316,13 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **取消入口**：胶囊右侧在 `Arming/Recording` 显示“取消”，点击走 `controller.onCancel()`；`timer` 右移 60 px 给它让位。X11 实测点击后 shape 从 `460x68+150+68` 变为 toast 的 `68x34+346+10`。Esc 取消和 addon 侧 Esc 仍未实现。
 
+**取消竞态收口**：真实后端 `cancel()` 之后 ASR 不一定立刻推 `idle`；如果用户马上再按 F8，旧实现会直接 `begin`，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 `Cancelling` 瞬态：`onCancel/onFocusOut/dismissError/failSession` 先把状态置 `Cancelling`、停四个会话定时器，再发 `cancel()`；只有收到 ASR `idle` 才 `finishCancel()`。`onHotkeyPressed` 在 `Cancelling` 期间不 `begin`，而是记 `m_restartPending`；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 `Idle`，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 `begin` 仍可能撞上未收尾的真实任务。
+
+**commit 已发出后的取消**：`m_deliveryInFlight=true` 时 `onCancel/onFocusOut` 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 `Inserted/OutcomeUnknown`。
+
 **设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
 
-回归：`voice-ui-tests` 从 10 个用例增至 14 个（新增 `doubleRetryWaitsForResult`、`dismissIgnoresStaleFailure`），全部通过；`voice-ui-broker-tests` 7 个通过；HUD mask 与单实例已在本机 X11 上验证。
+回归：`voice-ui-tests` 17 passed（新增 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
 
 ## 6. HUD 实现
 
@@ -399,18 +408,25 @@ signals:
 
 ### 8.4 测试
 
-`ctest` 输出 2/2 passed；QtTest 合计 17 passed：
+`ctest` 输出 2/2 passed；QtTest 合计 24 passed：
 
-**UI 契约测试 10 passed**（8 个用例 + `initTestCase/cleanupTestCase`）：
+**UI 契约测试 17 passed**（15 个用例 + `initTestCase/cleanupTestCase`）：
 
 1. `begin` 先于 `start`、`end` 先于 `stop`。
 2. 短按在首帧 `idle` 后松键，仍然发 `stop`，不等到租约到期。
-3. 正常会话只交付一次。
-4. 取消不交付。
-5. focus-out 取消、不交付、ticket 作废。
-6. 敏感 ticket 拒绝且不复制。
-7. `OutcomeUnknown` 不自动重试、不自动复制。
-8. 显式重试被计数。
+3. Arming 8 s 无 `streaming` 进 1012。
+4. capture lost 后按 F8 重试。
+5. 正常会话只交付一次。
+6. 取消不交付。
+7. focus-out 取消、不交付、ticket 作废。
+8. 敏感 ticket 拒绝且不复制。
+9. `OutcomeUnknown` 不自动重试、不自动复制。
+10. 显式重试被计数。
+11. 交付结果未返回前双击重试只发 1 次。
+12. 复位错误后旧 `failed` 快照不弹回。
+13. Cancelling 期间按 F8，idle 后重开。
+14. Cancelling 期间松手，idle 后不凭空开会话。
+15. commit 在途时取消被忽略。
 
 **Broker 集成测试 7 passed**（5 个用例 + `initTestCase/cleanupTestCase`）：
 

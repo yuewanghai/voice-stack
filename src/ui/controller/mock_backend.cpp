@@ -52,6 +52,7 @@ int MockBackend::beginSession()
     logCall(QStringLiteral("capture_begin"));
     logCall(QStringLiteral("dispatch_start"));
     m_active = true;
+    m_cancelPending = false;
     ++m_taskSerial;
     m_task = QStringLiteral("mock-%1").arg(m_taskSerial);
     m_seq = 0;
@@ -87,8 +88,21 @@ int MockBackend::cancel()
     m_partialTimer.stop();
     m_finishTimer.stop();
     m_active = false;
+    if (m_deferCancel) {
+        m_cancelPending = true;
+        return 0;
+    }
     publish(QStringLiteral("idle"), QString(), QString(), 0, 0);
     return 0;
+}
+
+void MockBackend::completeCancel()
+{
+    if (!m_cancelPending) {
+        return;
+    }
+    m_cancelPending = false;
+    publish(QStringLiteral("idle"), QString(), QString(), 0, 0);
 }
 
 int MockBackend::lease()
