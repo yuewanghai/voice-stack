@@ -7,7 +7,7 @@ scope: src/ui
 
 # UI 工程与交互（src/ui）
 
-5.0 的 UI 已经接上真实主路径：`VoiceSessionController` + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 `InputContext` 和 `TargetTicket`，最终走 `InputContext::commitString()`。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此这份文档描述的是**已实现的主路径 + 明确的下一步**。
+5.0 的 UI 已经接上真实主路径：`VoiceSessionController` + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 `InputContext` 和 `TargetTicket`，最终走 `InputContext::commitString()`。真实 ASR 单链路（真实 `libqwen_asr` + 云端 + 虚拟麦克风）已经识别出正确文本；真实 ASR + 真实 Fcitx5 commit 的同进程组合仍受本机桌面焦点抢占影响，未完成验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成。
 
 ## 1. 实施状态
 
@@ -188,7 +188,10 @@ sequenceDiagram
 
 - `EventType::InputContextFocusIn` 时 `context->watch()`，`focus_epoch++`，清空旧 ticket。
 - F8 按下时生成 `ticket_id = UUID`，`created_at` 为 UTC，`expires_at = created_at + 300 s`；`sensitive` 取 `CapabilityFlag::PasswordOrSensitive`。
-- F8 在 `EventWatcherPhase::PreInputMethod` 截获；只有 `connected`、context 有效、`hasFocus()` 时才 `filterAndAccept()`。UI 不在线时 F8 原样放行，避免变成死键。
+- F8 在 `EventWatcherPhase::PreInputMethod` 截获；只有 `connected`、`keyEvent.inputContext()` 有效且 `hasFocus()` 时才 `filterAndAccept()`。UI 不在线时 F8 原样放行，避免变成死键。
+- `onKeyEvent` 以 `keyEvent.inputContext()` 为权威，不依赖 FocusIn 事件先到。context 变化时更新 `m_context`、`focus_epoch++`、清 ticket；如果 `m_keyHeld` 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 `focus_out` 取消。
+- X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。
+- `m_keyHeld` 与 `m_pressed` 分离：`m_keyHeld` 从首次 press 持续到真正 release；`m_pressed` 只表示当前 session 已开始。`onFocusOut` / `onCapabilityChanged` 只清 `m_pressed`，保留 `m_keyHeld`，所以失焦后按住不放，后续自动重复 press 全部被过滤，松键也不会提交到新窗口。
 - 提交前校验：context 仍有效、`hasFocus()`、`ticket_id` 匹配、`focus_epoch` 匹配、不是敏感字段、文本非空。任一失败返回显式 `TargetUnavailable` / `SensitiveBlocked` / `Unsupported`。
 - `commitString()` 返回值无法证明客户端已写入，所以 addon 返回 `Inserted` 的语义是“已发给前端”，不是“客户端确认落字”。
 - 录音过程中切到密码框：addon 发 `focus_out`，UI 取消本次会话，不提交。
@@ -220,6 +223,23 @@ DISPLAY=:0 zenity --entry --title="voice-test"
 ```
 
 本机验证结果：`zenity` 返回 `你好，这是语音输入的测试文本。`；Fcitx5 日志出现 `voicebroker: committed`。这证明 addon 的 F8 捕获、ticket 传递、UI commit 请求、`InputContext::commitString` 和 `commit_result` 回传全链路可用。
+
+addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets `QLineEdit`）：
+
+| 用例 | 结果 |
+| --- | --- |
+| 快按 F8 | 目标收到 1 次固定文本 |
+| 长按 F8 3 s | 只提交 1 次，无自动重复导致的重复句 |
+| 连续两次 F8 | 目标出现 2 次文本，无叠加 |
+| 录音中把焦点切到 Firefox 再松键 | 原目标无文本，新窗口不提交 |
+| 密码框（`--password`） | 无文本、无 commit |
+| 录音中杀 UI | 无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交 |
+
+### 5.6 真实 ASR 单链路验证
+
+`--real --demo` 配合 PipeWire `module-pipe-source` 虚拟麦克风，把 16 kHz/mono/S16 的 TTS 语料按实时速率写入 FIFO；`capture` 从默认源取流，真实 `libqwen_asr` 连云端。`preroll_ms=0` 时最终文本为 `这是一次真实语音输入测试。`，`capture-stats` 显示 `fed_bytes≈125 KB`、`rejected_bytes=0`、`dropped_bytes=0`、`xruns=0`。
+
+`preroll_ms=256` 时首句会包含按下热键前的 256 ms 历史音频；如果历史里已有同一句话，识别结果可能出现前缀重复。这是 pre-roll 的语义，不是重复上传；默认值保留 `256 ms`，对“按下前已经开口”的场景有价值。
 
 ## 6. HUD 实现
 
@@ -335,7 +355,7 @@ signals:
 | 没有崩溃注入 | UI/addon 崩溃后的真实收口未跑 | 杀进程、断 socket、拔麦克风三类注入 |
 | 没有 Workbench | 无转写时间线和诊断面板 | V1 可先做只读 QML 面板 |
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
-| 真实后端未端到端跑 | 只证明能编译和链接 | 固定语料 + 真麦克风 + 真云端复测 |
+| 真实 ASR + 真实 commit 组合未验收 | 真实 ASR 单链路已用虚拟麦克风跑通；真实 Fcitx5 目标窗口与云端同进程组合仍受桌面焦点抢占影响 | 固定语料 + 真麦克风 + 真云端 + 真目标窗口，在独立 X session 中复测 |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
 
 这些缺口不否定当前主路径的价值，但意味着 **5.0.0 正式 tag 不能现在打**。产品级验收仍需真实麦克风 + 真实云端 + 真实目标窗口、故障注入和指标复测。

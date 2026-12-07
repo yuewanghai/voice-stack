@@ -49,7 +49,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <main class="wrap"><section class="card">
 <h1 id="voice-stack-50">voice-stack 5.0 输入法产品文档</h1>
 <p>本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 <code>docs/modules/asr.md</code>，采集契约在 <code>docs/contracts/capture.md</code>，UI 在 <code>docs/modules/ui.md</code>。</p>
-<p><strong>当前状态</strong>：UI 主路径已提交 <code>29c957a</code>；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + <code>zenity</code> 目标框的完整提交链路。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<p><strong>当前状态</strong>：UI 主路径已提交 <code>29c957a</code>；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + <code>zenity</code> 目标框的完整提交链路；真实 ASR 单链路也已用虚拟麦克风识别出正确文本。真实 ASR + 真实 Fcitx5 commit 的同进程组合仍未验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
 <h2 id="1">1. 产品定义</h2>
 <p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
 <p>5.0 的“完整”指：</p>

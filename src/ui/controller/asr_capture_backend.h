@@ -30,6 +30,7 @@ public:
 
 private:
     static void snapshotCallback(void *ud, const char *snapshot, size_t len);
+    static void logCallback(void *ud, int level, const char *msg, size_t len);
 
     qwen_asr *m_asr = nullptr;
     qwen_capture *m_capture = nullptr;

@@ -6,6 +6,7 @@
 #include <QJsonParseError>
 #include <QMetaObject>
 #include <QString>
+#include <QDebug>
 
 namespace voice::ui {
 
@@ -97,7 +98,7 @@ bool AsrCaptureBackend::initialize(QString *error)
     const QByteArray captureBytes = compact(captureConfig);
 
     int rc = qwen_asr_create(asrBytes.constData(), &AsrCaptureBackend::snapshotCallback,
-                             nullptr, this, &m_asr);
+                             &AsrCaptureBackend::logCallback, this, &m_asr);
     if (rc != 0 || !m_asr) {
         if (error) {
             *error = QStringLiteral("qwen_asr_create failed rc=%1").arg(rc);
@@ -157,11 +158,13 @@ int AsrCaptureBackend::beginSession()
 
     int rc = qwen_capture_begin(m_capture, "ui-session");
     if (rc != 0) {
+        qWarning("voice-ui: capture_begin failed rc=%d", rc);
         return rc;
     }
 
     const QByteArray start = startCommand();
     rc = qwen_asr_dispatch(m_asr, start.constData(), static_cast<size_t>(start.size()));
+    qInfo("voice-ui: asr start dispatch rc=%d", rc);
     if (rc != 0) {
         qwen_capture_end(m_capture);
         return rc;
@@ -178,8 +181,14 @@ int AsrCaptureBackend::endAndStop()
     }
 
     qwen_capture_end(m_capture);
+    char cbuf[2048];
+    size_t clen = sizeof(cbuf);
+    if (qwen_capture_stats(m_capture, cbuf, &clen) == 0) {
+        qInfo().noquote() << "voice-ui: capture-stats" << QByteArray(cbuf, static_cast<int>(clen));
+    }
     const QByteArray stop = simpleCommand("stop");
     const int rc = qwen_asr_dispatch(m_asr, stop.constData(), static_cast<size_t>(stop.size()));
+    qInfo("voice-ui: asr stop dispatch rc=%d", rc);
     m_active = false;
     return rc;
 }
@@ -203,7 +212,11 @@ int AsrCaptureBackend::lease()
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     const QByteArray lease = simpleCommand("lease");
-    return qwen_asr_dispatch(m_asr, lease.constData(), static_cast<size_t>(lease.size()));
+    const int rc = qwen_asr_dispatch(m_asr, lease.constData(), static_cast<size_t>(lease.size()));
+    if (rc != 0) {
+        qWarning("voice-ui: asr lease rc=%d", rc);
+    }
+    return rc;
 }
 
 QString AsrCaptureBackend::statsJson() const
@@ -217,6 +230,16 @@ QString AsrCaptureBackend::statsJson() const
         return QStringLiteral("{}");
     }
     return QString::fromUtf8(buffer, static_cast<int>(len));
+}
+
+void AsrCaptureBackend::logCallback(void *, int level, const char *msg, size_t len)
+{
+    // 只上报警告/错误，避免把识别内容或调试细节写进宿主日志。
+    if (level < QWEN_ASR_LOG_WARN) {
+        return;
+    }
+    const QByteArray text(msg, static_cast<int>(len));
+    qWarning().noquote() << "asr-log[" << level << "] " << text;
 }
 
 void AsrCaptureBackend::snapshotCallback(void *ud, const char *snapshot, size_t len)

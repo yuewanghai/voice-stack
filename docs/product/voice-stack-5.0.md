@@ -9,7 +9,7 @@ scope: product
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
 
-**当前状态**：UI 主路径已提交 `29c957a`；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + `zenity` 目标框的完整提交链路。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此本文仍是产品设计，不是“已交付”声明。
+**当前状态**：UI 主路径已提交 `29c957a`；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + `zenity` 目标框的完整提交链路；真实 ASR 单链路也已用虚拟麦克风识别出正确文本。真实 ASR + 真实 Fcitx5 commit 的同进程组合仍未验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 

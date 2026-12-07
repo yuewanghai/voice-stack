@@ -48,7 +48,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </header>
 <main class="wrap"><section class="card">
 <h1 id="ui-srcui">UI 工程与交互（src/ui）</h1>
-<p>5.0 的 UI 已经接上真实主路径：<code>VoiceSessionController</code> + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 <code>InputContext</code> 和 <code>TargetTicket</code>，最终走 <code>InputContext::commitString()</code>。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 和真实云端端到端验收仍未完成，因此这份文档描述的是<strong>已实现的主路径 + 明确的下一步</strong>。</p>
+<p>5.0 的 UI 已经接上真实主路径：<code>VoiceSessionController</code> + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 <code>InputContext</code> 和 <code>TargetTicket</code>，最终走 <code>InputContext::commitString()</code>。真实 ASR 单链路（真实 <code>libqwen_asr</code> + 云端 + 虚拟麦克风）已经识别出正确文本；真实 ASR + 真实 Fcitx5 commit 的同进程组合仍受本机桌面焦点抢占影响，未完成验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成。</p>
 <h2 id="1">1. 实施状态</h2>
 <table>
 <thead>
@@ -380,7 +380,10 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <ul>
 <li><code>EventType::InputContextFocusIn</code> 时 <code>context-&gt;watch()</code>，<code>focus_epoch++</code>，清空旧 ticket。</li>
 <li>F8 按下时生成 <code>ticket_id = UUID</code>，<code>created_at</code> 为 UTC，<code>expires_at = created_at + 300 s</code>；<code>sensitive</code> 取 <code>CapabilityFlag::PasswordOrSensitive</code>。</li>
-<li>F8 在 <code>EventWatcherPhase::PreInputMethod</code> 截获；只有 <code>connected</code>、context 有效、<code>hasFocus()</code> 时才 <code>filterAndAccept()</code>。UI 不在线时 F8 原样放行，避免变成死键。</li>
+<li>F8 在 <code>EventWatcherPhase::PreInputMethod</code> 截获；只有 <code>connected</code>、<code>keyEvent.inputContext()</code> 有效且 <code>hasFocus()</code> 时才 <code>filterAndAccept()</code>。UI 不在线时 F8 原样放行，避免变成死键。</li>
+<li><code>onKeyEvent</code> 以 <code>keyEvent.inputContext()</code> 为权威，不依赖 FocusIn 事件先到。context 变化时更新 <code>m_context</code>、<code>focus_epoch++</code>、清 ticket；如果 <code>m_keyHeld</code> 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 <code>focus_out</code> 取消。</li>
+<li>X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。</li>
+<li><code>m_keyHeld</code> 与 <code>m_pressed</code> 分离：<code>m_keyHeld</code> 从首次 press 持续到真正 release；<code>m_pressed</code> 只表示当前 session 已开始。<code>onFocusOut</code> / <code>onCapabilityChanged</code> 只清 <code>m_pressed</code>，保留 <code>m_keyHeld</code>，所以失焦后按住不放，后续自动重复 press 全部被过滤，松键也不会提交到新窗口。</li>
 <li>提交前校验：context 仍有效、<code>hasFocus()</code>、<code>ticket_id</code> 匹配、<code>focus_epoch</code> 匹配、不是敏感字段、文本非空。任一失败返回显式 <code>TargetUnavailable</code> / <code>SensitiveBlocked</code> / <code>Unsupported</code>。</li>
 <li><code>commitString()</code> 返回值无法证明客户端已写入，所以 addon 返回 <code>Inserted</code> 的语义是“已发给前端”，不是“客户端确认落字”。</li>
 <li>录音过程中切到密码框：addon 发 <code>focus_out</code>，UI 取消本次会话，不提交。</li>
@@ -408,6 +411,44 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 # 聚焦后按 F8，松开；目标框收到 Mock 最终文本
 </code></pre>
 <p>本机验证结果：<code>zenity</code> 返回 <code>你好，这是语音输入的测试文本。</code>；Fcitx5 日志出现 <code>voicebroker: committed</code>。这证明 addon 的 F8 捕获、ticket 传递、UI commit 请求、<code>InputContext::commitString</code> 和 <code>commit_result</code> 回传全链路可用。</p>
+<p>addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets <code>QLineEdit</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>快按 F8</td>
+<td>目标收到 1 次固定文本</td>
+</tr>
+<tr>
+<td>长按 F8 3 s</td>
+<td>只提交 1 次，无自动重复导致的重复句</td>
+</tr>
+<tr>
+<td>连续两次 F8</td>
+<td>目标出现 2 次文本，无叠加</td>
+</tr>
+<tr>
+<td>录音中把焦点切到 Firefox 再松键</td>
+<td>原目标无文本，新窗口不提交</td>
+</tr>
+<tr>
+<td>密码框（<code>--password</code>）</td>
+<td>无文本、无 commit</td>
+</tr>
+<tr>
+<td>录音中杀 UI</td>
+<td>无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交</td>
+</tr>
+</tbody>
+</table>
+<h3 id="56-asr">5.6 真实 ASR 单链路验证</h3>
+<p><code>--real --demo</code> 配合 PipeWire <code>module-pipe-source</code> 虚拟麦克风，把 16 kHz/mono/S16 的 TTS 语料按实时速率写入 FIFO；<code>capture</code> 从默认源取流，真实 <code>libqwen_asr</code> 连云端。<code>preroll_ms=0</code> 时最终文本为 <code>这是一次真实语音输入测试。</code>，<code>capture-stats</code> 显示 <code>fed_bytes≈125 KB</code>、<code>rejected_bytes=0</code>、<code>dropped_bytes=0</code>、<code>xruns=0</code>。</p>
+<p><code>preroll_ms=256</code> 时首句会包含按下热键前的 256 ms 历史音频；如果历史里已有同一句话，识别结果可能出现前缀重复。这是 pre-roll 的语义，不是重复上传；默认值保留 <code>256 ms</code>，对“按下前已经开口”的场景有价值。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。</p>
 <table>
@@ -565,9 +606,9 @@ signals:
 <td>X11 先验收；Wayland 单独立项</td>
 </tr>
 <tr>
-<td>真实后端未端到端跑</td>
-<td>只证明能编译和链接</td>
-<td>固定语料 + 真麦克风 + 真云端复测</td>
+<td>真实 ASR + 真实 commit 组合未验收</td>
+<td>真实 ASR 单链路已用虚拟麦克风跑通；真实 Fcitx5 目标窗口与云端同进程组合仍受桌面焦点抢占影响</td>
+<td>固定语料 + 真麦克风 + 真云端 + 真目标窗口，在独立 X session 中复测</td>
 </tr>
 <tr>
 <td>打包未定</td>

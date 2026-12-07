@@ -53,6 +53,9 @@ using fcitx::TrackableObjectReference;
 
 constexpr int kReconnectDelayUs = 1000 * 1000;
 constexpr int kTicketTtlSeconds = 300;
+// X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
+// 若期间收到 press，则判定为自动重复并取消这次 release。
+constexpr int kReleaseDelayMs = 60;
 
 class VoiceBrokerAddon : public AddonInstance {
 public:
@@ -164,6 +167,7 @@ private:
 
     void disconnectFromUi()
     {
+        m_releaseTimer.reset();
         m_io.reset();
         if (m_fd >= 0) {
             ::close(m_fd);
@@ -173,6 +177,7 @@ private:
         m_connected = false;
         m_helloAck = false;
         m_pressed = false;
+        m_keyHeld = false;
     }
 
     void readFromUi()
@@ -318,32 +323,64 @@ private:
         if (keyEvent.key().sym() != FcitxKey_F8) {
             return;
         }
-        if (!m_connected || !m_context.isValid()) {
+        if (!m_connected) {
             return;
         }
-        InputContext *context = m_context.get();
+        // 以本次按键事件携带的 InputContext 为准。焦点切换事件的到达顺序
+        // 并不保证先于按键；只信 watch() 缓存会让 F8 漏给其它 addon。
+        InputContext *context = keyEvent.inputContext();
         if (!context || !context->hasFocus()) {
             return;
         }
-
-        if (keyEvent.isRelease()) {
-            if (!m_pressed) {
+        if (context != m_context.get()) {
+            // 焦点切换事件可能晚于按键事件。若旧会话还在按住，先显式取消，
+            // 避免旧 session 继续录音、最后拿旧 ticket 去提交新窗口。
+            const bool wasHeld = m_keyHeld;
+            if (m_connected && m_pressed && !m_ticketId.isEmpty()) {
+                QJsonObject message;
+                message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
+                message.insert(QStringLiteral("ticket_id"), m_ticketId);
+                writeJson(message);
+            }
+            m_context = context->watch();
+            ++m_focusEpoch;
+            m_ticketId.clear();
+            m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
+            m_pressed = false;
+            m_releaseTimer.reset();
+            if (wasHeld) {
+                // 键仍被按住；这次按键只是焦点切换后的自动重复，不能开新会话。
+                m_keyHeld = true;
+                keyEvent.filterAndAccept();
                 return;
             }
-            m_pressed = false;
-            QJsonObject release;
-            release.insert(QStringLiteral("type"), QStringLiteral("release"));
-            writeJson(release);
+        }
+
+        if (keyEvent.isRelease()) {
+            if (!m_keyHeld || m_releaseTimer) {
+                return;
+            }
             keyEvent.filterAndAccept();
+            scheduleRelease();
             return;
         }
 
-        if (m_pressed) {
+        if (m_releaseTimer) {
+            // 自动重复：release 后紧跟着 press。取消待发送的 release，不新开会话。
+            m_releaseTimer.reset();
+            m_keyHeld = true;
             keyEvent.filterAndAccept();
             return;
         }
+        if (m_keyHeld) {
+            // 已经按着 F8；重复 press 只过滤，不重复开 session。
+            keyEvent.filterAndAccept();
+            return;
+        }
+        m_keyHeld = true;
         m_pressed = true;
         ensureTicket();
+        FCITX_INFO() << "voicebroker: F8 press";
 
         QJsonObject press;
         press.insert(QStringLiteral("type"), QStringLiteral("press"));
@@ -380,6 +417,7 @@ private:
         m_context.unwatch();
         m_ticketId.clear();
         m_pressed = false;
+        // 不清 m_keyHeld：用户可能还按着 F8，自动重复不能再开 session。
     }
 
     void onCapabilityChanged(Event &event)
@@ -398,7 +436,35 @@ private:
                 writeJson(message);
             }
             m_pressed = false;
+            // 不清 m_keyHeld；松开后才允许下一次按键开 session。
         }
+    }
+
+    void scheduleRelease()
+    {
+        if (!m_instance) {
+            return;
+        }
+        m_releaseTimer = m_instance->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kReleaseDelayMs) * 1000,
+            0,
+            [this](EventSourceTime *, uint64_t) {
+                m_releaseTimer.reset();
+                m_keyHeld = false;
+                if (!m_pressed) {
+                    return false;
+                }
+                m_pressed = false;
+                if (!m_connected) {
+                    return false;
+                }
+                FCITX_INFO() << "voicebroker: F8 release";
+                QJsonObject release;
+                release.insert(QStringLiteral("type"), QStringLiteral("release"));
+                writeJson(release);
+                return false;
+            });
     }
 
     void ensureTicket()
@@ -439,8 +505,10 @@ private:
     bool m_connected = false;
     bool m_helloAck = false;
     bool m_pressed = false;
+    bool m_keyHeld = false;
     QByteArray m_buffer;
 
+    std::unique_ptr<EventSourceTime> m_releaseTimer;
     std::unique_ptr<EventSourceIO> m_io;
     std::unique_ptr<EventSourceTime> m_reconnectTimer;
     std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_keyWatcher;
