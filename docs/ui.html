@@ -424,7 +424,9 @@ signals:
 cmake --build build/ui -j4
 ./build/ui/voice-ui-tests
 QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo
+QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png
 </code></pre>
+<p><code>--snapshot</code> 用 <code>QQuickView::grabWindow()</code> 渲染 760×150 的一帧后退出，适合无桌面 CI 和文档截图。</p>
 <p>产品级验收还要补：</p>
 <ol>
 <li>按住 3 s 说话，松开 1 s 内出 final；partial 不闪空。</li>

@@ -156,7 +156,7 @@ sequenceDiagram
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
 - `./build/ui/voice-ui-tests`：9 passed（7 个契约用例）。
-- `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo`：QML 加载无绑定错误。
+- `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png`：QML 加载无绑定错误，并渲染 760×150 HUD 帧。
 
 ### 6.2 产品级
 

@@ -243,7 +243,10 @@ cmake -S src/ui -B build/ui -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/ui -j4
 ./build/ui/voice-ui-tests
 QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo
+QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png
 ```
+
+`--snapshot` 用 `QQuickView::grabWindow()` 渲染 760×150 的一帧后退出，适合无桌面 CI 和文档截图。
 
 产品级验收还要补：
 

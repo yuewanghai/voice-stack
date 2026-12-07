@@ -380,7 +380,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li><code>bash tools/dev_probe/run_real.sh 10 mock</code>：真麦克风链路通，快照有 partial。</li>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code>：UI 骨架构建通过。</li>
 <li><code>./build/ui/voice-ui-tests</code>：9 passed（7 个契约用例）。</li>
-<li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo</code>：QML 加载无绑定错误。</li>
+<li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png</code>：QML 加载无绑定错误，并渲染 760×150 HUD 帧。</li>
 </ul>
 <h3 id="62">6.2 产品级</h3>
 <ol>
