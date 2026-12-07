@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UI 工程与交互设计（5.0）</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>UI 工程与交互设计（5.0）</h1>
+  <div class="sub">Controller / HUD / Workbench 的边界、状态与错误文案</div>
+  <div class="tags"><span class="tag">UI</span><span class="tag">设计</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<hr>
+<p>status: design
+version: 5.0.0-alpha.1
+verified_commit: v5.0.0-alpha.1
+scope: src/ui</p>
+<hr>
+<h1 id="ui-srcui">UI 工程与交互设计（src/ui）</h1>
+<p>5.0 的 UI 尚未写代码。本文锁定第一版实现边界，避免“边写边改接口”把 ASR/capture 的契约拖坏。</p>
+<h2 id="1">1. 形态</h2>
+<p>三个部件，职责分离：</p>
+<table>
+<thead>
+<tr>
+<th>部件</th>
+<th>技术</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VoiceSessionController</code></td>
+<td>C++/Qt，无界面</td>
+<td>唯一持有 ASR/capture 句柄；管 lease、writer epoch、状态机</td>
+</tr>
+<tr>
+<td><code>VoiceHud</code></td>
+<td>Qt Quick 悬浮条</td>
+<td>按键时出现；显示电平、partial、计时、错误</td>
+</tr>
+<tr>
+<td><code>Workbench</code></td>
+<td>Qt Widgets/Quick 调试窗</td>
+<td>转写时间线、诊断指标、错误详情；非日常路径</td>
+</tr>
+</tbody>
+</table>
+<p>视图<strong>不直接调用</strong> <code>qwen_asr_*</code> 或 <code>qwen_capture_*</code>。所有调用经 controller，保证“一个句柄一个 writer”。</p>
+<pre><code class="language-mermaid">flowchart LR
+  Key[Fcitx5 按键/焦点] --&gt; C[VoiceSessionController]
+  C --&gt;|create/bind/begin/end/set_active| CAP[capture]
+  C --&gt;|dispatch/feed?/subscribe| ASR[asr]
+  ASR --&gt;|snapshot_cb| C
+  C --&gt;|state/text/level/error| HUD[VoiceHud]
+  C --&gt;|timeline/diagnostics| WB[Workbench]
+</code></pre>
+<blockquote>
+<p>controller 不直接 feed：真实音频路径是 capture → asr。controller 只在测试壳里用 mock 音源时直接 feed。</p>
+</blockquote>
+<h2 id="2-ui">2. UI 状态机</h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+  [*] --&gt; Disabled
+  Disabled --&gt; Idle: 设备/密钥就绪
+  Idle --&gt; Arming: 按下热键
+  Arming --&gt; Recording: capture begin + start 已接受
+  Recording --&gt; Finalizing: 松开热键 / Esc
+  Finalizing --&gt; Idle: final 或收尾超时
+  Recording --&gt; Error: 1012/1014/2001/2002
+  Finalizing --&gt; Error: 1006/1007/1008/1009
+  Error --&gt; Idle: 用户确认 / 自动复位
+  Idle --&gt; Disabled: 设备移除 / 密钥失效
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>UI 态</th>
+<th>对应 ASR 快照</th>
+<th>HUD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Disabled</code></td>
+<td>无</td>
+<td>不显示，或托盘提示</td>
+</tr>
+<tr>
+<td><code>Idle</code></td>
+<td><code>idle</code></td>
+<td>隐藏</td>
+</tr>
+<tr>
+<td><code>Arming</code></td>
+<td><code>starting</code></td>
+<td>小条“正在连接…”</td>
+</tr>
+<tr>
+<td><code>Recording</code></td>
+<td><code>streaming</code></td>
+<td>红点、计时、电平、partial</td>
+</tr>
+<tr>
+<td><code>Finalizing</code></td>
+<td><code>finishing</code></td>
+<td>“正在收尾…”</td>
+</tr>
+<tr>
+<td><code>Error</code></td>
+<td><code>failed</code> 或本地错误</td>
+<td>文案 + 主动作 + 详情</td>
+</tr>
+</tbody>
+</table>
+<p>硬约束：</p>
+<ul>
+<li>一个 ASR 句柄一个 writer；controller 用 epoch 丢弃旧回调。</li>
+<li><code>start</code> 只在 <code>Idle</code> 发；<code>stop</code> 幂等；<code>end</code> 必须在 <code>stop</code> 之前。</li>
+<li>lease 定时器必须在 UI 线程；每 1 s 一次，不能依赖网络线程。</li>
+<li>快照按 <code>seq</code> 去重；文本按 <code>sid</code> 去重；<code>ended_seq</code> 只认领一次。</li>
+<li>UI 线程不做重活：重采样、网络、文件 IO 全在库或后台线程。</li>
+</ul>
+<h2 id="3-hud">3. HUD</h2>
+<h3 id="31">3.1 四态尺寸</h3>
+<table>
+<thead>
+<tr>
+<th>态</th>
+<th>尺寸</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>待命</td>
+<td>约 360×56</td>
+<td>话筒图标 + “按住说话”</td>
+</tr>
+<tr>
+<td>录音中</td>
+<td>约 420×72</td>
+<td>红点、计时、12 格电平、单行 partial、“松开发送 · Esc 取消”</td>
+</tr>
+<tr>
+<td>收尾中</td>
+<td>约 420×72</td>
+<td>“正在收尾…”，按钮禁用，保留最后 partial</td>
+</tr>
+<tr>
+<td>错误</td>
+<td>约 440×88</td>
+<td>用户文案、主动作、详情入口</td>
+</tr>
+</tbody>
+</table>
+<h3 id="32">3.2 交互</h3>
+<ul>
+<li>按下热键：显示 HUD，进入 <code>Arming</code>；<code>begin</code> 可以先于 <code>start</code>，让 pre-roll 有地方落。</li>
+<li>说话：电平 12 格，按 32 ms RMS 更新；partial 单行截断，超出用省略号，不滚动。</li>
+<li>松开：<code>end()</code> → <code>dispatch("stop")</code> → <code>Finalizing</code>；HUD 保留最后 partial，避免闪空。</li>
+<li>Esc：<code>dispatch("cancel")</code> + <code>capture_end()</code>；丢弃本次，不提交。</li>
+<li>错误：HUD 不自动消失；用户按 Enter/点击主动作复位。</li>
+</ul>
+<h3 id="33-token">3.3 视觉 token</h3>
+<table>
+<thead>
+<tr>
+<th>用途</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>页面背景</td>
+<td><code>#F7F8FA</code></td>
+</tr>
+<tr>
+<td>卡片</td>
+<td><code>#FFFFFF</code></td>
+</tr>
+<tr>
+<td>边框</td>
+<td><code>#E5E7EB</code></td>
+</tr>
+<tr>
+<td>主文字</td>
+<td><code>#1F2329</code></td>
+</tr>
+<tr>
+<td>次要文字</td>
+<td><code>#646A73</code></td>
+</tr>
+<tr>
+<td>强调</td>
+<td><code>#4D6BFE</code></td>
+</tr>
+<tr>
+<td>录音红</td>
+<td><code>#F54A45</code></td>
+</tr>
+<tr>
+<td>警告</td>
+<td><code>#FF8800</code></td>
+</tr>
+<tr>
+<td>成功</td>
+<td><code>#34C724</code></td>
+</tr>
+<tr>
+<td>圆角</td>
+<td>12 px</td>
+</tr>
+<tr>
+<td>主字号</td>
+<td>13 px</td>
+</tr>
+<tr>
+<td>动效</td>
+<td>120–160 ms</td>
+</tr>
+</tbody>
+</table>
+<p>风格：浅色、紧凑、接近豆包网页工具条；不用深色底、不用大面积渐变。</p>
+<h2 id="4-workbench">4. Workbench</h2>
+<p>三栏：</p>
+<ol>
+<li><strong>转写时间线</strong>：每句一行，显示 <code>sid</code>、final 文本、到达时间；partial 单独灰显。</li>
+<li><strong>当前状态</strong>：partial、电平、ASR 五态、capture <code>stream_state</code>。</li>
+<li><strong>诊断面板</strong>：首字延迟、末字到 final、<code>sent_frames</code>、<code>queue_depth</code>、<code>lease_suspect</code>、<code>rtt_ms</code>、<code>dropped_bytes</code>、<code>xruns</code>。</li>
+</ol>
+<p>Workbench 只读，不提供“直接 feed”按钮；测试壳可以另开一个 <code>MockSource</code> 面板，避免日常路径被测试逻辑污染。</p>
+<h2 id="5">5. 错误文案与动作</h2>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>文案</th>
+<th>主动作</th>
+<th>详情</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1006</td>
+<td>密钥失效，语音输入暂不可用</td>
+<td>打开设置</td>
+<td>重新填 Key</td>
+</tr>
+<tr>
+<td>1007</td>
+<td>网络中断，请重试</td>
+<td>重试</td>
+<td>检查代理/DNS</td>
+</tr>
+<tr>
+<td>1008</td>
+<td>识别失败，请再说一次</td>
+<td>重试</td>
+<td>服务端任务错误</td>
+</tr>
+<tr>
+<td>1009</td>
+<td>没等到最终结果</td>
+<td>重试</td>
+<td>查看 Workbench</td>
+</tr>
+<tr>
+<td>1012</td>
+<td>连接确认超时</td>
+<td>重试</td>
+<td>检查 UI 事件循环/lease</td>
+</tr>
+<tr>
+<td>1013</td>
+<td>单次录音过长，请分段</td>
+<td>知道了</td>
+<td>300 s 上限</td>
+</tr>
+<tr>
+<td>1014</td>
+<td>麦克风连接中断</td>
+<td>重试</td>
+<td>重新 arm，不自动 start</td>
+</tr>
+<tr>
+<td>2001</td>
+<td>未找到麦克风</td>
+<td>打开设置</td>
+<td>PipeWire/设备</td>
+</tr>
+<tr>
+<td>2002</td>
+<td>没有麦克风权限</td>
+<td>打开设置</td>
+<td>系统权限</td>
+</tr>
+</tbody>
+</table>
+<p>原则：用户文案不出现错误码；错误码只进详情和日志。1014 不自动重新 start，避免用户没按就录音。</p>
+<h2 id="6-controller">6. Controller 接口（计划）</h2>
+<pre><code class="language-cpp">class VoiceSessionController : public QObject {
+  Q_OBJECT
+public:
+  enum class State { Disabled, Idle, Arming, Recording, Finalizing, Error };
+
+  bool initialize(const AppConfig&amp;);
+  void shutdown();                 // 后台线程 destroy
+
+  void onHotkeyPressed();
+  void onHotkeyReleased();
+  void onCancel();
+
+  State state() const;
+signals:
+  void stateChanged(State);
+  void partialChanged(QString text, quint64 sid);
+  void committed(QString text, quint64 sid);
+  void levelChanged(int bars);
+  void errorChanged(int code, QString userText);
+  void diagnosticsChanged(Diagnostics);
+};
+</code></pre>
+<p>实现要点：</p>
+<ul>
+<li><code>initialize</code> 读 <code>config/local.env</code>，create ASR、create capture、bind；失败进 <code>Disabled</code>。</li>
+<li><code>onHotkeyPressed</code> 先 <code>capture_begin</code>，再 <code>dispatch(start)</code>；两步都成功才进 <code>Recording</code>，否则回滚 <code>end</code>。</li>
+<li><code>onHotkeyReleased</code> 先 <code>capture_end</code>，再 <code>dispatch(stop)</code>；进 <code>Finalizing</code>。</li>
+<li>lease 定时器 1 s；只在 <code>Arming/Recording</code> 运行。</li>
+<li>快照回调只做拷贝与投递到 UI 线程；不在回调里碰 QWidget。</li>
+<li><code>shutdown</code> 先 <code>cancel</code>，再后台 <code>destroy</code>，最后 <code>capture_destroy</code>。</li>
+</ul>
+<h2 id="7">7. 待决问题</h2>
+<ol>
+<li><strong>先独立测试壳还是直接 Fcitx 5 面板</strong>：建议先 Workbench + 全局热键测试壳，再接 Fcitx 5 面板；否则输入法框架的问题会掩盖 ASR 问题。</li>
+<li><strong>X11 还是 Wayland</strong>：Wayland 下全局抓键与悬浮窗置顶需要 layer-shell 或输入法框架能力；5.0 先以 X11 验证，Wayland 作为 beta。</li>
+<li><strong>pre-roll 是否新增 capture <code>arm</code></strong>：当前 capture 只有 begin/end，没有常开 arm；不新增就只能承诺“begin 后已采到的历史”，不能承诺“按键前 256 ms”。这是 5.0 的已知缺口。</li>
+<li><strong>1014 语义</strong>：提示重按，还是自动重新 arm（不自动 start）。当前建议提示重按。</li>
+<li><strong><code>stats.active</code> 契约</strong>：end 后仍可能为 1；UI 只看快照，不依赖该字段。</li>
+<li><strong>队列高水位</strong>：当前无“队列持续高水位就暂停采集”的策略；5.0 先只告警，不自动暂停。</li>
+</ol>
+<h2 id="8">8. 验收</h2>
+<p>UI 接入后必须跑：</p>
+<ol>
+<li>按住 3 s 说话，松开 1 s 内出 final；partial 不闪空。</li>
+<li>说话中拔麦克风：HUD 显示 1014，不崩溃，不继续上传。</li>
+<li>录音中杀 UI：4.5 s 内 ASR 硬到期，采集层关麦，云端任务收尾。</li>
+<li>录音中锁屏/切焦点：<code>set_active(0)</code> 清 ring，恢复后不混入旧音频。</li>
+<li>连续 20 次短句：无句重复、无 <code>sid</code> 乱序、无内存增长。</li>
+<li>300 s 长录音：1013 前正常，到点提示分段。</li>
+</ol>
+</section></main></body></html>

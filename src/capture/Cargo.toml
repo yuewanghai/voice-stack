@@ -1,0 +1,23 @@
+[package]
+name = "qwen-capture"
+version = "5.0.0-alpha.1"
+edition = "2021"
+rust-version = "1.85"
+description = "voice-stack 5.0 采集层：PipeWire 采集 → ring（1024ms）→ 16k/mono/s16 → qwen_asr_feed_pcm。单向依赖 qwen-asr-core，不持有 ASR 所有权。"
+license = "Proprietary"
+
+[lib]
+# 与 ASR 一致：cdylib 对外，rlib 供 Rust 侧测试。staticlib 按 4.0 契约提供 .a 形态。
+crate-type = ["cdylib", "staticlib", "rlib"]
+name = "qwen_capture"
+
+[dependencies]
+serde_json = "1"
+
+[build-dependencies]
+# vendored soxr 与 PipeWire 垫片都在 build.rs 里编（不使用 cmake / bindgen）。
+cc = "1"
+pkg-config = "0.3"
+
+[profile.release]
+panic = "unwind"

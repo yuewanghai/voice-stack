@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#4d6bfe"/>
+  </marker>
+  <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#f54a45"/>
+  </marker>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#101828" flood-opacity="0.06"/>
+  </filter>
+</defs>
+<rect width="1200" height="640" fill="#f7f8fa"/>
+<text x="40" y="42" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="24" font-weight="700" fill="#1f2329">ASR 状态机与租约收尾（5.0）</text>
+<text x="40" y="66" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" fill="#646a73">五态快照 + 软/硬两阶段租约；finishing 期不判租约</text>
+
+<rect x="60" y="270" width="170" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="76" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#34c724">idle</text>
+<text x="76" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">stop / cancel → 0</text>
+<rect x="320" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="336" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#4d6bfe">starting</text>
+<text x="336" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">run-task 已发</text>
+<rect x="580" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="596" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#4d6bfe">streaming</text>
+<text x="596" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">音频上行 / partial</text>
+<rect x="840" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="856" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#ff8800">finishing</text>
+<text x="856" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">flush + finish-task</text>
+<rect x="580" y="400" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="596" y="428" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#f54a45">failed</text>
+<text x="596" y="450" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">last_error 可见</text>
+<line x1="230" y1="285" x2="320" y2="165" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="232" y="225" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="700" fill="#646a73" text-anchor="start">start</text>
+<line x1="500" y1="155" x2="580" y2="155" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="505" y="143" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="normal" fill="#646a73" text-anchor="start">TaskStarted</text>
+<line x1="760" y1="155" x2="840" y2="155" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="755" y="105" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="middle">stop / cancel</text>
+<text x="590" y="215" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">墙钟 1013 / 硬租约 1012 → finishing</text>
+<line x1="670" y1="190" x2="670" y2="400" stroke="#f54a45" stroke-width="2" marker-end="url(#arrowRed)"/>
+<text x="682" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">1006/1007/1008/1009</text>
+<text x="320" y="215" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">starting 的鉴权/超时错误也直接落 failed</text>
+<polyline points="840,190 840,240 145,240 145,270" fill="none" stroke="#34c724" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="535" y="258" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#34c724" text-anchor="middle">task-finished / 1.5 s reset → idle</text>
+<line x1="580" y1="435" x2="230" y2="330" stroke="#34c724" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="370" y="395" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#34c724" text-anchor="start">cancel → idle</text>
+<line x1="60" y1="510" x2="1120" y2="510" stroke="#d9dee7" stroke-width="2"/>
+<circle cx="60" cy="510" r="5" fill="#1f2329"/>
+<text x="60" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#1f2329" text-anchor="middle">0</text>
+<circle cx="260" cy="510" r="5" fill="#4d6bfe"/>
+<text x="260" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#4d6bfe" text-anchor="middle">1 s 续租</text>
+<circle cx="500" cy="510" r="5" fill="#ff8800"/>
+<text x="500" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="middle">3 s 软到期</text>
+<circle cx="780" cy="510" r="5" fill="#f54a45"/>
+<text x="780" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">4.5 s 硬到期</text>
+<circle cx="1060" cy="510" r="5" fill="#f54a45"/>
+<text x="1060" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">6 s 上限</text>
+<text x="60" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">软到期：suspect + warn，不杀任务</text>
+<text x="500" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="start">观察窗：补租清 suspect，late_count+1</text>
+<text x="780" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="start">硬到期：last_error=1012，进入 finishing</text>
+<text x="1060" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">未 finished → Reset</text>
+<text x="60" y="605" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="normal" fill="#646a73" text-anchor="start">墙钟 300 s 是第二条兜底：租约续着但松键事件丢失时，只有墙钟能停。</text>
+</svg>

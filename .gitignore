@@ -1,6 +1,7 @@
 # Rust / C build outputs
-target/
+**/target/
 build/
+**/build/
 dist/
 *.o
 *.a
@@ -12,6 +13,18 @@ dist/
 *.gcda
 *.gcno
 *.profraw
+
+# Generated Qt / Python artifacts
+**/.qt-headers/
+**/.qt-pdf/
+*.moc
+moc_*.cpp
+__pycache__/
+*.pyc
+
+# Local binaries
+tools/dev_probe/burst_queue
+tests/bin/cloud_probe
 
 # Runtime / probe outputs
 demo/bin/
@@ -26,6 +39,12 @@ archive/*.tar.gz
 archive/*.zip
 *.tar.gz
 *.zip
+
+# Local secrets
+config/local.env
+.env
+*.key
+*.pem
 
 # IDE / editor
 .idea/

@@ -1,9 +1,9 @@
 #!/bin/sh
-# 编译 soxr 重采样基准。编译参数与 src/qwen-asr-core/build.rs 的 compile_soxr() 一致：
+# 编译 soxr 重采样基准。编译参数与 src/asr/build.rs 的 compile_soxr() 一致：
 # 16 个源文件中，cr64s / pffft64s / util64s 需 -mavx，其余用 -msse2。
 set -e
 cd "$(dirname "$0")"
-ROOT="../../src/qwen-asr-core/third_party/soxr"
+ROOT="../../src/asr/third_party/soxr"
 OUT=/tmp/rbench
 mkdir -p "$OUT"
 

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 5.0 文档索引</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 5.0 文档索引</h1>
+  <div class="sub">ASR、采集契约、UI、产品与决策记录</div>
+  <div class="tags"><span class="tag">索引</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="docs-voice-stack-50">docs — voice-stack 5.0 文档索引</h1>
+<p>文档头统一带：</p>
+<pre><code class="language-yaml">status: current | design | archived
+version: 5.0.0-alpha.1
+verified_commit: &lt;commit&gt;
+scope: &lt;模块/范围&gt;
+</code></pre>
+<h2 id="_1">主文档</h2>
+<table>
+<thead>
+<tr>
+<th>文档</th>
+<th>状态</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>modules/asr.md</code></td>
+<td>current</td>
+<td>ASR 唯一权威：ABI、线程、状态机、租约、快照、错误码、测试</td>
+</tr>
+<tr>
+<td><code>contracts/capture.md</code></td>
+<td>current</td>
+<td>采集契约：begin/end、feed 返回码、end 先于 stop、stats</td>
+</tr>
+<tr>
+<td><code>modules/ui.md</code></td>
+<td>design</td>
+<td>UI 工程：controller/HUD/Workbench、状态机、错误文案、待决问题</td>
+</tr>
+<tr>
+<td><code>product/voice-stack-5.0.md</code></td>
+<td>design</td>
+<td>整体产品：模块串联、指标、验收、风险</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_2">支撑文档</h2>
+<table>
+<thead>
+<tr>
+<th>文档</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reference/glossary.md</code></td>
+<td>术语与版本术语</td>
+</tr>
+<tr>
+<td><code>reference/build-and-diagnostics.md</code></td>
+<td>构建、测试、真机探针、故障排查</td>
+</tr>
+<tr>
+<td><code>adr/0001-git-normalization.md</code></td>
+<td>单一活跃树 + git tag/branch</td>
+</tr>
+<tr>
+<td><code>adr/0002-lease-hardening.md</code></td>
+<td>软/硬两阶段租约 + 看门狗</td>
+</tr>
+<tr>
+<td><code>adr/0003-ui-controller-boundary.md</code></td>
+<td>controller 单持有句柄</td>
+</tr>
+<tr>
+<td><code>adr/0004-end-before-stop.md</code></td>
+<td>采集先 end 再 stop</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_3">历史材料</h2>
+<p><code>archive/docs-pre-5.0/</code> 是 2.x–4.x 的旧文档与旧图，只读。任何当前决策不得引用其中结论；需要追溯时，先核对 <code>status</code> 与对应 tag。</p>
+<h2 id="_4">图</h2>
+<ul>
+<li><code>diagrams/asr-pipeline.svg</code>：ASR 运行时流水线。</li>
+<li><code>diagrams/asr-state.svg</code>：ASR 五态与租约收尾。</li>
+<li><code>diagrams/ui-flow.svg</code>：热键→采集→ASR→HUD 的端到端时序。</li>
+</ul>
+<p>图由 <code>tools/docs/gen_5_0_diagrams.py</code> 生成；改图先改脚本，不手改 SVG。</p>
+</section></main></body></html>

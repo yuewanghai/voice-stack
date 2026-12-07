@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASR 会话核心（5.0）</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>ASR 会话核心（5.0）</h1>
+  <div class="sub">src/asr 的 ABI、线程、状态机、租约、快照与验收</div>
+  <div class="tags"><span class="tag">ASR</span><span class="tag">ABI 4</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<hr>
+<p>status: current
+version: 5.0.0-alpha.1
+verified_commit: v5.0.0-alpha.1
+scope: src/asr
+owner: voice-stack</p>
+<hr>
+<h1 id="asr-srcasr">ASR 会话核心（src/asr）</h1>
+<p>本文是 <code>qwen-asr-core</code> 在 voice-stack 5.0 中的唯一权威说明。它描述库的边界、C ABI、线程模型、状态机、租约、快照、错误码与验收口径。旧版《4.0 定稿方案》《开发指导》《现状-流水线与状态机》已归档，只在追溯历史时使用。</p>
+<h2 id="1">1. 定位</h2>
+<p><code>src/asr</code> 把一个 <strong>DashScope 实时 ASR 会话</strong>封装成可被 C/C++/Qt 调用的动态库：</p>
+<ul>
+<li>输入：宿主按任意偶数字节切块的 PCM（默认 16 kHz / mono / S16_LE）。</li>
+<li>控制：一条 <code>dispatch(JSON)</code> 命令面。</li>
+<li>输出：一条 <code>snapshot_cb(JSON)</code> 快照流，不是增量 diff。</li>
+<li>依赖：不链接 PipeWire、不打开麦克风、不依赖 Qt；只依赖 Rust 运行时、tokio-tungstenite 与 vendored soxr。</li>
+<li>所有权：不持有采集层；采集层反过来只把本库句柄当裸指针使用。</li>
+</ul>
+<p><strong>非目标</strong>：设备采集、VAD 切句、输入法 preedit 渲染、文本上屏策略、按键监听。这些属于 capture 或 UI。</p>
+<h2 id="2">2. 目录</h2>
+<pre><code class="language-text">src/asr/
+├── include/qwen_asr.h       # 唯一公共头文件，9 个导出符号
+├── src/
+│   ├── abi_v4.rs            # C ABI、状态、快照、租约看门狗、dispatch/feed
+│   ├── abi.rs               # 旧 ABI 兼容实现（非 5.0 主路径）
+│   ├── config.rs            # 配置解析、默认值、队列容量
+│   ├── session/             # 连接、任务、音频、入站、保活、故障
+│   ├── input/               # SOXR 重采样（输入格式不是 16k 时）
+│   └── tests/               # 单测：pure/e2e/transport/keepalive/task
+├── examples/                # C 探针
+├── tests/                   # abi4_smoke.c、e2e_cloud.c
+├── tools/                   # 真云验收、黑盒、压测、mock
+└── third_party/soxr/        # vendored，构建期静态链入
+</code></pre>
+<h2 id="3-abi">3. 公共 ABI</h2>
+<p>头文件：<code>src/asr/include/qwen_asr.h</code>。ABI 主版本 <code>QWEN_ASR_ABI_VERSION = 4</code>，SONAME <code>libqwen_asr.so.4</code>。产品版本与 ABI 分离：5.0 不改 ABI，因此 SONAME 不变。</p>
+<table>
+<thead>
+<tr>
+<th>符号</th>
+<th>作用</th>
+<th>线程</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qwen_asr_version</code></td>
+<td>返回产品版本字符串，静态存储</td>
+<td>任意</td>
+</tr>
+<tr>
+<td><code>qwen_asr_abi_version</code></td>
+<td>返回 ABI 主版本，必须与宏一致</td>
+<td>任意</td>
+</tr>
+<tr>
+<td><code>qwen_asr_create</code></td>
+<td>创建会话，绑定快照/日志回调</td>
+<td>任意单一线程</td>
+</tr>
+<tr>
+<td><code>qwen_asr_destroy</code></td>
+<td>停止接收、收尾、join 看门狗、释放</td>
+<td>任意，但<strong>不得在 UI 线程</strong></td>
+</tr>
+<tr>
+<td><code>qwen_asr_dispatch</code></td>
+<td>唯一控制入口，JSON 命令</td>
+<td>T0 主线程</td>
+</tr>
+<tr>
+<td><code>qwen_asr_feed_pcm</code></td>
+<td>唯一数据入口，裸 PCM</td>
+<td>T1 工作线程，串行</td>
+</tr>
+<tr>
+<td><code>qwen_asr_stats</code></td>
+<td>读统计 JSON，可先探长度</td>
+<td>任意（内部加锁）</td>
+</tr>
+<tr>
+<td><code>qwen_asr_subscribe</code></td>
+<td>新增快照订阅者，id 2–4</td>
+<td>任意单一线程</td>
+</tr>
+<tr>
+<td><code>qwen_asr_unsubscribe</code></td>
+<td>注销订阅者，1 号不可注销</td>
+<td>任意单一线程</td>
+</tr>
+</tbody>
+</table>
+<p><strong>为什么只有 9 个符号</strong>：配置、任务控制、续租全部收进 <code>dispatch</code> 的 JSON；音频永远不走 JSON。这样 ABI 面稳定，新增配置不需要加符号。</p>
+<h3 id="31">3.1 句柄与写者</h3>
+<ul>
+<li>一个句柄<strong>同一时刻只有一个任务、一个 writer</strong>。<code>dispatch</code> 与 <code>feed_pcm</code> 在内部串行化。</li>
+<li>多订阅者（最多 4 个，含 create 的主回调）只广播<strong>同一份快照</strong>，不是多任务、不是多 writer。</li>
+<li>同一句柄的 <code>feed_pcm</code> 并发调用是未定义行为；调用方必须保证串行。</li>
+</ul>
+<h2 id="4">4. 线程模型</h2>
+<pre><code class="language-text">T0  UI / 主线程
+    create / dispatch / subscribe / unsubscribe / stats
+    只做本地校验与投递，不等网络；p99 目标 &lt; 20 µs
+
+T1  工作线程
+    feed_pcm、任务状态推进、上行、入站、快照回调
+    回调串行；回调内不得 destroy、不得长时间阻塞
+
+W   租约看门狗
+    250 ms 一跳；软到期只告警，硬到期执行收尾
+    独立于 T1，避免 T1 卡住时租约失效却无人处理
+
+PW  PipeWire 线程（采集层内部）
+    实时回调；不进入 ASR；通过 feed_pcm 把音频交给 T1
+</code></pre>
+<p>关键约束：</p>
+<ol>
+<li><code>create</code> 的 <code>snapshot_cb</code> 必须非 NULL；回调里只能拷贝，不能持有指针。</li>
+<li><code>destroy</code> 会等 T1 与看门狗退出，上限约 1.5 s；UI 退出路径必须放后台线程，或先 <code>cancel</code>。</li>
+<li><code>feed_pcm</code> 返回非 0 时，库<strong>确实没有消费</strong>这段数据；调用方只有在返回 0 时才能推进读指针。</li>
+<li><code>dispatch</code> 的返回 0 只表示“命令已接受”，不表示“已生效”；效果以快照为准。</li>
+</ol>
+<h2 id="5">5. 运行时流水线</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#4d6bfe"/>
+  </marker>
+  <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#f54a45"/>
+  </marker>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#101828" flood-opacity="0.06"/>
+  </filter>
+</defs>
+<rect width="1200" height="560" fill="#f7f8fa"/>
+<text x="40" y="42" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="24" font-weight="700" fill="#1f2329">ASR 运行时流水线（5.0）</text>
+<text x="40" y="66" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" fill="#646a73">控制面 dispatch 与数据面 feed_pcm 分离；快照是完整状态推送</text>
+
+<rect x="40" y="140" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="56" y="168" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">Fcitx5 / Controller</text>
+<text x="56" y="190" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">热键、焦点、preedit</text>
+<text x="56" y="209" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">每 1 s 发 lease</text>
+<text x="56" y="228" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">按 seq/sid 去重</text>
+<rect x="340" y="80" width="200" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="356" y="108" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">ASR T0 命令队列</text>
+<text x="356" y="130" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">dispatch(JSON)</text>
+<text x="356" y="149" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">校验 + 投递</text>
+<text x="356" y="168" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">不等网络</text>
+<rect x="340" y="270" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="356" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">capture</text>
+<text x="356" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">PipeWire → ring 1024 ms</text>
+<text x="356" y="339" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">16 kHz / mono / S16</text>
+<text x="356" y="358" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">begin / end / set_active</text>
+<rect x="640" y="250" width="230" height="150" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="656" y="278" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">ASR T1 工作线程</text>
+<text x="656" y="300" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">聚合 100/128/160/192 ms</text>
+<text x="656" y="319" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">上行队列 + WebSocket</text>
+<text x="656" y="338" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">入站事件 + 快照聚合</text>
+<text x="656" y="357" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">feed_pcm 串行</text>
+<rect x="920" y="270" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="936" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">DashScope ASR</text>
+<text x="936" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">run-task / finish-task</text>
+<text x="936" y="339" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">partial / final</text>
+<text x="936" y="358" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">task-finished</text>
+<rect x="640" y="440" width="230" height="70" rx="10" fill="#f2f6fd" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="656" y="468" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">快照推送</text>
+<text x="656" y="490" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">20 ms 合并 / 500 ms 心跳 · 2048 B 预算</text>
+<line x1="260" y1="175" x2="340" y2="135" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="200" y="128" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">dispatch</text>
+<line x1="260" y1="220" x2="340" y2="300" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="250" y="245" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">begin / end</text>
+<line x1="560" y1="320" x2="640" y2="320" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="566" y="310" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">feed_pcm</text>
+<line x1="870" y1="295" x2="920" y2="295" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="874" y="285" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">音频帧</text>
+<line x1="920" y1="345" x2="870" y2="345" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="865" y="338" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="end">partial / final</text>
+<line x1="755" y1="400" x2="755" y2="440" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="765" y="425" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">事件</text>
+<polyline points="640,475 300,475 300,175 260,175" fill="none" stroke="#ff8800" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="350" y="465" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="700" fill="#ff8800" text-anchor="start">snapshot_cb：完整 JSON，整体替换</text>
+<rect x="40" y="500" width="72" height="22" rx="11" fill="#4d6bfe" opacity="0.10" stroke="#4d6bfe" stroke-opacity="0.35"/><text x="50" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#4d6bfe">T0 只投递</text>
+<rect x="150" y="500" width="126" height="22" rx="11" fill="#34c724" opacity="0.10" stroke="#34c724" stroke-opacity="0.35"/><text x="160" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#34c724">T1 唯一 writer</text>
+<rect x="300" y="500" width="126" height="22" rx="11" fill="#f54a45" opacity="0.10" stroke="#f54a45" stroke-opacity="0.35"/><text x="310" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#f54a45">租约看门狗 250 ms</text>
+<text x="40" y="535" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">注：capture 的 PipeWire 实时线程不进入 ASR；feed_pcm 只在 T1 调用。</text>
+</svg></figure></p>
+<p>对应的 Mermaid 源（供 AI 阅读，不参与渲染）：</p>
+<pre><code class="language-mermaid">flowchart LR
+  A[Fcitx5 / VoiceSessionController] --&gt;|dispatch start/stop/lease| B[ASR T0 命令队列]
+  C[PipeWire capture] --&gt;|feed_pcm 任意偶数字节| D[ASR T1 聚合/上行队列]
+  B --&gt; D
+  D --&gt;|WebSocket 128ms 帧| E[DashScope ASR]
+  E --&gt;|partial / final / task-finished| F[T1 入站与快照聚合]
+  F --&gt;|snapshot_cb 完整 JSON| A
+</code></pre>
+<p>阶段说明：</p>
+<ol>
+<li><strong>start</strong>：T0 校验 JSON，投递命令；T1 建立 WebSocket、发 <code>run-task</code>，进入 <code>starting</code>。</li>
+<li><strong>首帧</strong>：任务第一块音频不参与聚合，来多少上行多少，避免首字多等一个 <code>uplink_frame_ms</code>。</li>
+<li><strong>streaming</strong>：T1 把 <code>feed_pcm</code> 的任意偶数字节累积成 100/128/160/192 ms 帧，按队列水位上行；首帧之外，不足一帧的残尾留到下一次。</li>
+<li><strong>partial/final</strong>：入站事件进入快照聚合；<code>composing</code> 只保留当前句，<code>committed_tail</code> 保留最近 1–4 句。</li>
+<li><strong>stop</strong>：先取残尾，发 <code>finish-task</code>，进入 <code>finishing</code>；1.5 s 内等 <code>task-finished</code>，超时 Reset 回 idle。</li>
+<li><strong>快照</strong>：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。</li>
+</ol>
+<h2 id="6">6. 状态机</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#4d6bfe"/>
+  </marker>
+  <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#f54a45"/>
+  </marker>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#101828" flood-opacity="0.06"/>
+  </filter>
+</defs>
+<rect width="1200" height="640" fill="#f7f8fa"/>
+<text x="40" y="42" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="24" font-weight="700" fill="#1f2329">ASR 状态机与租约收尾（5.0）</text>
+<text x="40" y="66" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" fill="#646a73">五态快照 + 软/硬两阶段租约；finishing 期不判租约</text>
+
+<rect x="60" y="270" width="170" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="76" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#34c724">idle</text>
+<text x="76" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">stop / cancel → 0</text>
+<rect x="320" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="336" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#4d6bfe">starting</text>
+<text x="336" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">run-task 已发</text>
+<rect x="580" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="596" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#4d6bfe">streaming</text>
+<text x="596" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">音频上行 / partial</text>
+<rect x="840" y="120" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="856" y="148" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#ff8800">finishing</text>
+<text x="856" y="170" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">flush + finish-task</text>
+<rect x="580" y="400" width="180" height="70" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="596" y="428" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#f54a45">failed</text>
+<text x="596" y="450" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">last_error 可见</text>
+<line x1="230" y1="285" x2="320" y2="165" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="232" y="225" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="700" fill="#646a73" text-anchor="start">start</text>
+<line x1="500" y1="155" x2="580" y2="155" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="505" y="143" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="normal" fill="#646a73" text-anchor="start">TaskStarted</text>
+<line x1="760" y1="155" x2="840" y2="155" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="755" y="105" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="middle">stop / cancel</text>
+<text x="590" y="215" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">墙钟 1013 / 硬租约 1012 → finishing</text>
+<line x1="670" y1="190" x2="670" y2="400" stroke="#f54a45" stroke-width="2" marker-end="url(#arrowRed)"/>
+<text x="682" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">1006/1007/1008/1009</text>
+<text x="320" y="215" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="10" font-weight="normal" fill="#f54a45" text-anchor="start">starting 的鉴权/超时错误也直接落 failed</text>
+<polyline points="840,190 840,240 145,240 145,270" fill="none" stroke="#34c724" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="535" y="258" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#34c724" text-anchor="middle">task-finished / 1.5 s reset → idle</text>
+<line x1="580" y1="435" x2="230" y2="330" stroke="#34c724" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="370" y="395" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#34c724" text-anchor="start">cancel → idle</text>
+<line x1="60" y1="510" x2="1120" y2="510" stroke="#d9dee7" stroke-width="2"/>
+<circle cx="60" cy="510" r="5" fill="#1f2329"/>
+<text x="60" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#1f2329" text-anchor="middle">0</text>
+<circle cx="260" cy="510" r="5" fill="#4d6bfe"/>
+<text x="260" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#4d6bfe" text-anchor="middle">1 s 续租</text>
+<circle cx="500" cy="510" r="5" fill="#ff8800"/>
+<text x="500" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="middle">3 s 软到期</text>
+<circle cx="780" cy="510" r="5" fill="#f54a45"/>
+<text x="780" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">4.5 s 硬到期</text>
+<circle cx="1060" cy="510" r="5" fill="#f54a45"/>
+<text x="1060" y="496" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">6 s 上限</text>
+<text x="60" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">软到期：suspect + warn，不杀任务</text>
+<text x="500" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="start">观察窗：补租清 suspect，late_count+1</text>
+<text x="780" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="start">硬到期：last_error=1012，进入 finishing</text>
+<text x="1060" y="538" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#f54a45" text-anchor="middle">未 finished → Reset</text>
+<text x="60" y="605" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="normal" fill="#646a73" text-anchor="start">墙钟 300 s 是第二条兜底：租约续着但松键事件丢失时，只有墙钟能停。</text>
+</svg></figure></p>
+<pre><code class="language-mermaid">stateDiagram-v2
+  [*] --&gt; Idle
+  Idle --&gt; Starting: dispatch start
+  Starting --&gt; Streaming: TaskStarted
+  Starting --&gt; Finishing: stop / cancel
+  Starting --&gt; Failed: auth / network / task-failed / start-timeout
+  Streaming --&gt; Finishing: stop / cancel / wallclock / lease hard
+  Streaming --&gt; Failed: task-failed / connection-lost / auth
+  Finishing --&gt; Idle: task-finished
+  Finishing --&gt; Idle: finish grace 1.5s / lease close reset
+  Finishing --&gt; Failed: task-failed
+  Failed --&gt; Idle: cancel / local reconciliation
+  Idle --&gt; Idle: stop / cancel (no-op, 0)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>当前态</th>
+<th>事件</th>
+<th>下一态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>idle</code></td>
+<td><code>start</code></td>
+<td><code>starting</code></td>
+<td>只允许在 idle 发 start；其他态返回 1003</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td><code>TaskStarted</code></td>
+<td><code>streaming</code></td>
+<td>云端任务已建立</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td><code>stop</code> / <code>cancel</code></td>
+<td><code>finishing</code></td>
+<td>命令接受，未开始的音频不承诺被识别</td>
+</tr>
+<tr>
+<td><code>starting</code></td>
+<td>鉴权/网络/任务失败/15 s 超时</td>
+<td><code>failed</code></td>
+<td>具体错误见快照 <code>last_error</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>stop</code></td>
+<td><code>finishing</code></td>
+<td>先 flush 残尾，再 finish-task</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>cancel</code></td>
+<td><code>finishing</code></td>
+<td>丢弃未发送音频，尽快收尾</td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td>墙钟 300 s</td>
+<td><code>finishing</code></td>
+<td><code>last_error.code=1013</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td>租约硬到期</td>
+<td><code>finishing</code></td>
+<td><code>last_error.code=1012</code></td>
+</tr>
+<tr>
+<td><code>streaming</code></td>
+<td><code>TaskFailed</code> / <code>ConnectionLost</code></td>
+<td><code>failed</code></td>
+<td><code>1008</code> / <code>1007</code></td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td><code>TaskFinished</code></td>
+<td><code>idle</code></td>
+<td><code>ended_seq</code> 标记结束帧</td>
+</tr>
+<tr>
+<td><code>finishing</code></td>
+<td>1.5 s 宽限到期</td>
+<td><code>idle</code></td>
+<td>发 Reset 关链，不保证有 final</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>cancel</code></td>
+<td><code>idle</code></td>
+<td>清错；UI 可重新 create/start</td>
+</tr>
+</tbody>
+</table>
+<p>状态语义要点：</p>
+<ul>
+<li><code>stream_state</code> 只有 <code>running/idle</code> 是采集层视角；ASR 快照的 <code>state</code> 是五态。两者不是同一套状态，不能互相替代。</li>
+<li><code>stats.active</code> 在 <code>end</code> 后仍可能为 1，这是已知歧义；UI 不得用它判断“任务是否结束”，应看快照 <code>state</code> 与 <code>last_error</code>。</li>
+<li><code>finishing</code> 期间<strong>不再判租约</strong>：松键后宿主停止续租是正常行为。</li>
+</ul>
+<h2 id="7">7. 命令面</h2>
+<p><code>dispatch</code> 只接受以下命令（v4 冻结）：</p>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>语义</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{"cmd":"start","task":{"name":"..."},"lease_ms":3000}</code></td>
+<td>启动任务</td>
+<td>仅 idle；<code>lease_ms</code> 500–10000</td>
+</tr>
+<tr>
+<td><code>{"cmd":"stop"}</code></td>
+<td>正常收尾，flush 残尾</td>
+<td>idle 返回 0；不重复报错</td>
+</tr>
+<tr>
+<td><code>{"cmd":"cancel"}</code></td>
+<td>取消，尽快停</td>
+<td>idle 返回 0</td>
+</tr>
+<tr>
+<td><code>{"cmd":"lease"}</code></td>
+<td>续租</td>
+<td>UI 每 1 s 一次；软 TTL 内有效</td>
+</tr>
+<tr>
+<td><code>{"cmd":"sync"}</code></td>
+<td>立即推一帧快照</td>
+<td>幂等；丢帧/重连后重同步</td>
+</tr>
+<tr>
+<td><code>{"cmd":"config","cfg":{...}}</code></td>
+<td>热更任务级配置</td>
+<td>仅 idle；鉴权字段不可热换</td>
+</tr>
+</tbody>
+</table>
+<p>返回值：<code>0</code> 接受；<code>1002</code> 命令体非法；<code>1003</code> 当前状态不接受；<code>1004</code> 命令队列满；<code>1005</code> 销毁中。字段级错误通过 <code>log_cb</code> 的 <code>{"field","got","expect"}</code> 明细上报。</p>
+<h3 id="71">7.1 关键默认值</h3>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>默认</th>
+<th>范围/说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>api_key</code> / <code>endpoint</code></td>
+<td>空</td>
+<td>create 可成功；start 缺 key 返回 1006</td>
+</tr>
+<tr>
+<td><code>intermediate_result_enabled</code></td>
+<td><code>true</code></td>
+<td>语音输入需要 partial；关闭后只能等 final</td>
+</tr>
+<tr>
+<td><code>audio_frame_ms</code></td>
+<td><code>128</code></td>
+<td>100/128/160/192；非法回落 128</td>
+</tr>
+<tr>
+<td><code>queue_capacity</code></td>
+<td>128 ms 下约 156 帧</td>
+<td>约 20 s 音频；<code>DropOldest</code></td>
+</tr>
+<tr>
+<td><code>ping_interval_ms</code></td>
+<td>30000</td>
+<td>0 关闭；服务端约 61–66 s 空闲回收</td>
+</tr>
+<tr>
+<td><code>pong_timeout_ms</code></td>
+<td>15000</td>
+<td>必须 ≤ ping 间隔</td>
+</tr>
+<tr>
+<td><code>send_timeout_ms</code></td>
+<td>3000</td>
+<td>本端写阻塞上界</td>
+</tr>
+<tr>
+<td><code>idle_timeout_ms</code></td>
+<td>3000</td>
+<td>有音频在途时按 2× 判活</td>
+</tr>
+<tr>
+<td><code>tail_frames</code></td>
+<td>0</td>
+<td>0–8；开启后收尾最多再补 N 帧</td>
+</tr>
+<tr>
+<td><code>flush_batch_frames</code></td>
+<td>16</td>
+<td>4–64；启动期每批上限</td>
+</tr>
+<tr>
+<td><code>flush_backlog_frames</code></td>
+<td>0</td>
+<td>0 = 不限速；&gt;0 才按倍率节流</td>
+</tr>
+<tr>
+<td><code>snapshot_commit_tail</code></td>
+<td>4</td>
+<td>1–4；快照保留最近句数</td>
+</tr>
+<tr>
+<td><code>snapshot_push_min_ms</code></td>
+<td>20</td>
+<td>5–200；快照合并窗口</td>
+</tr>
+<tr>
+<td><code>snapshot_heartbeat_ms</code></td>
+<td>500</td>
+<td>100–5000</td>
+</tr>
+<tr>
+<td><code>lease_ttl_ms</code></td>
+<td>3000</td>
+<td>500–10000；start 的 <code>lease_ms</code> 覆盖全局</td>
+</tr>
+<tr>
+<td><code>max_task_ms</code></td>
+<td>300000</td>
+<td>60000–600000；墙钟兜底</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8">8. 快照契约</h2>
+<p>快照是<strong>完整状态</strong>，不是增量。字段固定如下：</p>
+<pre><code class="language-json">{
+  &quot;v&quot;: 1,
+  &quot;seq&quot;: 42,
+  &quot;task&quot;: &quot;default&quot;,
+  &quot;state&quot;: &quot;streaming&quot;,
+  &quot;state_seq&quot;: 3,
+  &quot;committed_total&quot;: 2,
+  &quot;ended_seq&quot;: 0,
+  &quot;last_error&quot;: null,
+  &quot;level&quot;: 1,
+  &quot;composing&quot;: {&quot;sid&quot;: 7, &quot;text&quot;: &quot;正在识别&quot;},
+  &quot;committed_tail&quot;: [
+    {&quot;sid&quot;: 5, &quot;text&quot;: &quot;上一句。&quot;},
+    {&quot;sid&quot;: 6, &quot;text&quot;: &quot;这一句。&quot;}
+  ],
+  &quot;truncated&quot;: false
+}
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+<th>UI 用法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seq</code></td>
+<td>快照序号，单调递增</td>
+<td>去重；收到旧 seq 直接丢</td>
+</tr>
+<tr>
+<td><code>state</code> / <code>state_seq</code></td>
+<td>五态与状态序号</td>
+<td>驱动 HUD 状态；<code>state_seq</code> 变才做动画</td>
+</tr>
+<tr>
+<td><code>task</code></td>
+<td>start 传入的任务名</td>
+<td>日志/诊断，不参与路由</td>
+</tr>
+<tr>
+<td><code>composing</code></td>
+<td>当前未定句 <code>{sid,text}</code></td>
+<td>映射为 preedit；只整体替换，不做增量拼接</td>
+</tr>
+<tr>
+<td><code>committed_tail</code></td>
+<td>最近 1–4 句已定文本</td>
+<td>按 <code>sid</code> 去重后提交；只取新增句</td>
+</tr>
+<tr>
+<td><code>committed_total</code></td>
+<td>已定句总数</td>
+<td>校验是否漏句；不直接当文本长度</td>
+</tr>
+<tr>
+<td><code>ended_seq</code></td>
+<td>结束帧序号</td>
+<td>只认领一次，避免重复 commit</td>
+</tr>
+<tr>
+<td><code>last_error</code></td>
+<td><code>{code,msg,at_seq}</code> 或 null</td>
+<td>错误文案与重试决策</td>
+</tr>
+<tr>
+<td><code>truncated</code></td>
+<td>是否因 2048 B 预算截断</td>
+<td>出现时降低 <code>commit_tail</code> 或缩短 composing</td>
+</tr>
+</tbody>
+</table>
+<p>预算：快照硬上限 2048 B；<code>composing</code> 最多 1200 B；<code>committed_tail</code> 从最新往回填，填不下就置 <code>truncated=true</code>。</p>
+<h2 id="9">9. 租约：两阶段 + 独立看门狗</h2>
+<p>租约解决的是“宿主还活着吗”。如果 UI 崩溃、事件循环卡死或前端停止续租，数据面必须自己停下来，不能无限上传。</p>
+<pre><code class="language-text">t=0      start / lease
+t=1s     UI 续租（正常）
+t=3s     软到期：进入观察窗，只 warn，不杀任务、不改状态、不推错误
+t=3–4.5s 观察窗：补租则清 suspect、late_count+1，当前句不丢
+t=4.5s   硬到期：flush 残尾 + finish-task，state=finishing，
+         last_error=1012，hard_count+1
+t=6.0s   硬到期后再等 1.5s；仍未 finished 则 Reset 回 idle
+</code></pre>
+<p>参数语义：</p>
+<ul>
+<li>续租周期 1 s；软 TTL 3 s；硬 TTL 4.5 s；硬收尾宽限 1.5 s；总上限 6 s。</li>
+<li>墙钟 300 s 是另一条独立兜底：宿主还活着但松键事件丢失时，租约仍会被续，只有墙钟能停。</li>
+<li>软到期不杀任务的理由：UI 线程可能短暂卡顿（GC、字体加载、窗口重建），一刀切会误杀正在说的话。</li>
+<li>硬到期先 flush 再 finish，是为了尽量保住最后一句。</li>
+</ul>
+<p><strong><code>feed_pcm</code> 返回码歧义</strong>：硬到期后，调用 <code>feed_pcm</code> 可能返回 <code>1012</code>（本次调用触发租约判定）或 <code>1003</code>（看门狗已先推进到 <code>finishing/idle</code>）。UI 不应按返回码猜类型，应读快照 <code>last_error.code=1012</code>。</p>
+<p>故障注入基线（历史记录，5.0 需复跑）：<code>QASR_NO_LEASE=1</code> 跑 10 s，<code>sent_frames</code> 在 1/2/3/4/4.5 s 为 <code>8/16/24/31/36</code>，之后保持 36；3 s 出现软到期 warn、<code>lease_suspect=1</code>；4.5 s 硬到期、<code>last_error=1012</code>、<code>lease_hard_count=1</code>、<code>tasks_failed=1</code>；采集层自动关麦。</p>
+<h2 id="10">10. 错误码</h2>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>名称</th>
+<th>宿主动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>OK</td>
+<td>—</td>
+</tr>
+<tr>
+<td>1001</td>
+<td>INVALID_HANDLE</td>
+<td>句柄空/已销毁；重建</td>
+</tr>
+<tr>
+<td>1002</td>
+<td>INVALID_CONFIG</td>
+<td>字段非法；看 log 明细修参</td>
+</tr>
+<tr>
+<td>1003</td>
+<td>INVALID_STATE</td>
+<td>当前态不接受；按状态机重排</td>
+</tr>
+<tr>
+<td>1004</td>
+<td>QUEUE_FULL</td>
+<td>毫秒级退让后重试，不得硬塞</td>
+</tr>
+<tr>
+<td>1005</td>
+<td>CHANNEL_CLOSED</td>
+<td>销毁中；停止调用</td>
+</tr>
+<tr>
+<td>1006</td>
+<td>AUTH_FAILED</td>
+<td>密钥失效；换凭据，不可重试</td>
+</tr>
+<tr>
+<td>1007</td>
+<td>NETWORK</td>
+<td>网络中断；库内重连，UI 可提示重试</td>
+</tr>
+<tr>
+<td>1008</td>
+<td>TASK_FAILED</td>
+<td>服务端任务失败；重开任务</td>
+</tr>
+<tr>
+<td>1009</td>
+<td>C_TIMEOUT</td>
+<td>等最终结果超时</td>
+</tr>
+<tr>
+<td>1010</td>
+<td>INTERNAL</td>
+<td>内部错误；重建会话</td>
+</tr>
+<tr>
+<td>1011</td>
+<td>ABI_MISMATCH</td>
+<td>版本不匹配；拒绝加载</td>
+</tr>
+<tr>
+<td>1012</td>
+<td>LEASE_EXPIRED</td>
+<td>连接确认超时；UI 以快照判型</td>
+</tr>
+<tr>
+<td>1013</td>
+<td>WALLCLOCK_EXCEEDED</td>
+<td>单次录音上限；提示用户分段</td>
+</tr>
+<tr>
+<td>1014</td>
+<td>CAPTURE_LOST</td>
+<td>采集侧故障；提示重按/重新 arm</td>
+</tr>
+<tr>
+<td>2001</td>
+<td>CAPTURE_UNAVAILABLE</td>
+<td>采集设备不可用</td>
+</tr>
+<tr>
+<td>2002</td>
+<td>CAPTURE_PERMISSION_DENIED</td>
+<td>无麦克风权限</td>
+</tr>
+</tbody>
+</table>
+<h2 id="11">11. 可观测性</h2>
+<p><code>qwen_asr_stats</code> 输出 JSON，字段包括：<code>lag_ms</code>、<code>sent_frames</code>、<code>fed_frames</code>、<code>dropped_frames</code>、<code>in_ring_frames</code>、<code>rtt_ms</code>、<code>preroll_frames</code>、<code>queue_dropped</code>、<code>tasks_done</code>、<code>tasks_failed</code>，4.1 新增 <code>lease_suspect</code>、<code>lease_late_count</code>、<code>lease_hard_count</code>。</p>
+<pre><code class="language-text">lag_ms              当前任务待发音频时长（毫秒，非帧）
+sent_frames         已发上行帧数
+fed_frames          已接收帧数
+dropped_frames      队列丢弃帧数
+in_ring_frames      内部 ring 当前帧数
+rtt_ms              Ping/Pong 往返；13 s 短跑可能仍为 0
+preroll_frames      预录帧数（探针冷启动常为 0）
+queue_dropped       队列满丢弃次数
+tasks_done/failed   任务完成/失败计数
+lease_suspect/hard_count  软/硬租约触发次数
+</code></pre>
+<p>注意：各字段独立原子读，<strong>不是跨字段强一致快照</strong>；判据看事件和趋势，不要对单点值做断言。</p>
+<h2 id="12">12. 测试与验收</h2>
+<table>
+<thead>
+<tr>
+<th>套件</th>
+<th>覆盖</th>
+<th>当前结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo test --release</code></td>
+<td>3.0.6 回归：状态机、传输、保活、任务</td>
+<td>94 passed / 3 ignored</td>
+</tr>
+<tr>
+<td><code>cargo test --release --features abi-v4</code></td>
+<td>ABI 4、重采样、快照、租约</td>
+<td>22 passed / 2 ignored</td>
+</tr>
+<tr>
+<td><code>tools/simtest/run_matrix.sh</code></td>
+<td>14 条模拟矩阵：认证、租约、参数、订阅、销毁</td>
+<td>14/14</td>
+</tr>
+<tr>
+<td><code>tools/dev_probe/run_real.sh</code></td>
+<td>真麦克风 + mock/真云端</td>
+<td>需本机 PipeWire</td>
+</tr>
+</tbody>
+</table>
+<p>矩阵覆盖的用例包括 <code>normal</code>、<code>authreject</code>、<code>lease</code>、<code>leaseaudio</code>、<code>nofinish</code>、<code>loop</code>、<code>sync</code>、<code>cmdstates</code>、<code>destroy</code>、<code>kill</code>、<code>frameedge</code>、<code>paramclamp</code>、<code>startedge</code>、<code>subs_rate</code>。</p>
+<h2 id="13">13. 已知限制</h2>
+<ul>
+<li>多订阅只广播快照，不是多 task；一个句柄一个 writer。</li>
+<li><code>stats.active</code> 在 end 后仍可能为 1，与 <code>stream_state=idle</code> 不一致；契约待定。</li>
+<li><code>preroll_ms</code> 在探针冷启动下恒 0；真实 UI 常开流下的 pre-roll 尚未验证。</li>
+<li>真云端 13 s 短跑未跨过 Ping 周期，<code>rtt_ms</code> 仍为 0；rtt 由 PingEcho 单测证明。</li>
+<li>44.1 kHz 只测 CPU，未测识别质量。</li>
+<li>热插拔自动恢复、token 刷新、队列高水位暂停策略尚未实现。</li>
+<li>1014 掉线后的语义未定：提示重按还是自动重新 arm（不自动 start）。</li>
+</ul>
+<h2 id="14">14. 复用说明</h2>
+<p>本模块可独立复用到其他 Linux 语音项目，只要满足三条：</p>
+<ol>
+<li>宿主能提供任意偶数字节的 16 kHz/mono/S16 PCM。</li>
+<li>宿主持有一个事件循环，能每 1 s 发一次 <code>lease</code>，并在按键松开时发 <code>stop</code>。</li>
+<li>宿主能消费完整 JSON 快照，而不是要求增量 diff。</li>
+</ol>
+<p>不满足第 3 条时，应在宿主侧加一层适配器，不要在库内新增增量接口。</p>
+</section></main></body></html>

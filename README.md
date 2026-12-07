@@ -1,61 +1,116 @@
-# voice-stack 2.0.4
+# voice-stack 5.0 — Linux 语音输入法工程
 
-Fcitx5 语音输入法的双库联合发行包：`audio-preprocessor`（VAD 预处理）+ `qwen-asr-core`（云端 ASR 会话核心）。两个 `.so` 独立加载、互不链接；包把**库、头文件、源码、文档**绑在同一个版本号上。
+`voice-stack` 是面向 Linux 桌面的实时语音输入法工程：PipeWire 采集 → 16 kHz 单声道音频 → Qwen-Audio-3.1-ASR-Flash 云端会话 → 快照流 → Fcitx 5 preedit / commit。
 
-## 包内布局
+5.0 的目标不是新增识别功能，而是把 2.x–4.x 的工作树收敛为一个**单一活跃源码树**：版本用 git tag/branch 管理，旧模块与旧文档归档，接口、状态机、线程与验收口径有唯一权威文档。
+
+## 当前状态
+
+| 模块 | 状态 | 代码 |
+| --- | --- | --- |
+| ASR 会话核心 | 可用，4.1 + 两阶段租约 | `src/asr/` |
+| PipeWire 采集层 | 可用 | `src/capture/` |
+| Fcitx 5 UI | 设计完成，未实现 | `src/ui/`（占位），`docs/modules/ui.md` |
+| 产品级端到端验收 | 待 UI 接入后复测 | `docs/product/voice-stack-5.0.md` |
+
+- 产品版本：`5.0.0-alpha.1`
+- ASR ABI：`qwen_asr` ABI 4，SONAME `libqwen_asr.so.4`
+- 采集 ABI：`qwen_capture` ABI 1，SONAME `libqwen_capture.so.1`
+
+## 目录
 
 ```text
-voice-stack-2.0.4/
-├── VERSION                 # 产品版本 / 两库 ABI 版本 / SONAME
-├── MANIFEST.sha256         # 全包校验和
-├── README.md               # 本文件
-├── CHANGELOG.md            # 2.0.4 发布记录
-├── include/
-│   ├── audio_preproc.h     # 14 符号，APX_ABI_VERSION=1，APX_VERSION="2.0.4"
-│   └── qwen_asr.h          # 18 符号，QWEN_ASR_ABI_VERSION=1，QWEN_ASR_VERSION="2.0.4"
-├── lib/
-│   ├── libaudio_preprocessor.so.1（SONAME .so.1）+ .so 软链
-│   ├── libqwen_asr.so.1（SONAME .so.1）+ .so 软链
-│   └── libfvad.so          # WebRTC VAD 降级用，运行期 dlopen
-├── docs/                   # 设计规范、测试方案、联调路线图、2.0.4 变更与核实（md + html）
-│                         # docs/diagrams/ 绘图源码（4 张 svg，md 与 html 共用）
-├── src/                    # 两库完整源码（不含 target）
-├── examples/               # 两个 C 冒烟示例
-└── scripts/verify.sh       # 一键自检：校验和 / 版本 / 符号 / SONAME / 可链接性
+vs300/
+├── src/
+│   ├── asr/                 # 云端 ASR 会话核心（C ABI + Rust）
+│   ├── capture/             # PipeWire 采集、重采样、ring、喂帧
+│   └── ui/                  # Fcitx 5 UI（5.0 仅占位与设计约束）
+├── docs/
+│   ├── modules/asr.md       # ASR 模块唯一权威文档
+│   ├── modules/ui.md        # UI 工程与交互设计
+│   ├── contracts/capture.md # 采集层契约
+│   ├── product/             # 整体输入法、指标与验收
+│   ├── adr/                 # 架构决策
+│   ├── reference/           # 术语、构建与诊断
+│   └── diagrams/            # 文档 SVG
+├── tools/
+│   ├── dev_probe/           # 真机探针、mock 云端
+│   ├── simtest/             # 14 条状态机/参数矩阵
+│   ├── resample_bench/      # soxr 基准
+│   └── docs/                # 文档图生成器
+├── tests/data/              # 固定语料
+├── config/                  # local.env.example；真实密钥不进库
+├── licenses/
+└── archive/                 # 2.x–4.x 旧模块、旧文档、旧结果；只读
 ```
 
-## 版本规则
+依赖方向是单向的：
 
-1. **产品版本 2.0.4 与 ABI 版本分离**：两库 ABI 都仍是 1。本次只统一发版号与交付形态，没有结构体布局、枚举、函数签名变更，因此 **SONAME 保持 `.so.1`**。
-2. `VERSION.product_version` = 两个 `Cargo.toml` 的 `version` = `apx_version()` / `qwen_asr_version()` = 头文件 `APX_VERSION` / `QWEN_ASR_VERSION`。
-3. 头文件只认包内这一份；不要在宿主编译时混用系统里其他版本的 `audio_preproc.h` / `qwen_asr.h`。
-4. 文档随包走，包外单独发送的文档必须标注所绑定 `product_version`。
-5. **联合发版**：任一方有变更就整包升版，不允许只升单库；两库版本号出现分叉即视为打包失败（`build_bundle.sh` 会拒绝）。
+```text
+UI  ──调用──▶  capture（begin/end/set_active/stats）
+ │                 │
+ │                 └──feed_pcm──▶  asr
+ └──dispatch ───────────────────▶  asr ──WS──▶  DashScope
+                                   │
+                                   └──snapshot_cb──▶  UI
+```
 
-## 宿主接入
+UI 不直接操作 PipeWire，ASR 不知道采集层存在；采集层只把 ASR 句柄当裸指针使用，不持有其所有权。
+
+## 构建
 
 ```bash
-# 编译期
-gcc -I voice-stack-2.0.4/include app.c \
-    -L voice-stack-2.0.4/lib -laudio_preprocessor -lqwen_asr -lm
+export PATH=$HOME/.cargo/bin:$PATH \
+  RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo \
+  RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu
 
-# 运行期（或安装到 /usr/lib 后由 ldconfig 解析）
-export LD_LIBRARY_PATH=/path/to/voice-stack-2.0.4/lib
+cd src/asr
+CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
+
+cd ../capture
+cargo build --release
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.1
 ```
 
-- `libaudio_preprocessor.so.1` 运行期按 `$ORIGIN` 找同目录 `libfvad.so`；ORT 仍从系统 `libonnxruntime.so.1`（1.22.x）动态加载，找不到就降级 WebRTC/Energy，不影响库加载。
-- 两个库无共享全局状态，加载顺序无关；建议先加载 core、再加载组件，便于宿主启动期就把 ASR 能力探明。
-- 验收：`bash scripts/verify.sh`，退出码 0 才算包完整（含 12 份文档、4 张 svg、结构体尺寸与头文件宏一致性）。
+依赖：Rust 1.90、`libpipewire-0.3-dev`、`libspa-0.2-dev`、C 编译器。ASR 不链接 PipeWire；采集层链接 PipeWire 并静态链入 vendored soxr。
 
-## 文档索引
+云端密钥：
 
-| 文档 | 内容 |
-| --- | --- |
-| `docs/audio-preprocessor-design.md/.html` | 组件设计规范 v2.4（契约、状态机、门控、降级、发布形态；含 §20.10–§20.11 修复记录） |
-| `docs/qwen-asr-core-README.md` | ASR 核心能力、18 符号、统计出口、构建 |
-| `docs/vad-asr-test-plan.md/.html` | 测试方案 v2.4（12 族用例、门禁 13 条；V-08 重建不等于 reset、V-09 `silence_hold_ms` 非独立参数） |
-| `docs/vad-asr-integration-roadmap.md/.html` | 先联调后插件的执行路线（G1–G8、C1–C7） |
-| `docs/audio-preprocessor-README.md` | 组件构建与配置项速查 |
-| `docs/voice-stack-2.0.4-变更与核实.md/.html` | 2.0.4：`silence_hold_ms` 与 `speech_pad_ms` 的 API 级等价性核实、`ApxStats.struct_size` 契约更正 |
-| `docs/voice-stack-2.0.3-变更与核实.md/.html` | 2.0.3 修的两个 P1 缺陷、5 处契约/文档收敛（历史件，文件名不随版本改） |
-| `docs/voice-stack-2.0.2-评审核实与处置.md/.html` | 第二轮评审 16 项判据的核实结论、证据与处置（历史件，文件名不随版本改） |
+```bash
+cp config/local.env.example config/local.env
+# 编辑 config/local.env，填入 QWEN_ASR_API_KEY
+```
+
+`config/local.env` 已被 `.gitignore` 排除。不要把密钥写进源码、文档或命令行历史。
+
+## 测试基线
+
+| 套件 | 命令 | 基线 |
+| --- | --- | --- |
+| ASR 3.0.6 回归 | `cd src/asr && cargo test --release` | 94 passed / 3 ignored |
+| ASR ABI 4 | `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4` | 22 passed / 2 ignored |
+| 采集层 | `cd src/capture && cargo test` | 7 passed；C 头/ABI 冒烟单独编译 |
+| 模拟矩阵 | `bash tools/simtest/run_matrix.sh` | 14/14 |
+| 真机探针 | `bash tools/dev_probe/run_real.sh 10 mock` | 需本机 PipeWire |
+
+详细口径见 `docs/reference/build-and-diagnostics.md`。
+
+## 文档
+
+- ASR：`docs/modules/asr.md`
+- 采集契约：`docs/contracts/capture.md`
+- UI：`docs/modules/ui.md`
+- 整体产品：`docs/product/voice-stack-5.0.md`
+- 术语：`docs/reference/glossary.md`
+- 决策记录：`docs/adr/`
+- 历史材料：`archive/docs-pre-5.0/`，只读，不具当前效力
+
+## 版本与分支
+
+- `v4.1.1-baseline`：5.0 正规化前的最后工作树快照，用于回滚。
+- `release/5.0`：5.0 发布线。
+- `refactor/5.0-normalize`：本次目录与文档正规化工作分支。
+- `v5.0.0-alpha.1`：目录、文档、测试收口后的预发布 tag。
+- `v5.0.0`：UI 接入并完成端到端验收后再打。
+
+版本规则：产品版本可以前进，ABI 版本不动就不改 SONAME。5.0 沿用 ASR ABI 4 与采集 ABI 1。

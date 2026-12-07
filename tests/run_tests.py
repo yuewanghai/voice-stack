@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CORE = ROOT / "src" / "qwen-asr-core"
+CORE = ROOT / "src" / "asr"
 DATA = ROOT / "tests" / "data"
 BIN = ROOT / "tests" / "bin"
 CARGO_ENV = {

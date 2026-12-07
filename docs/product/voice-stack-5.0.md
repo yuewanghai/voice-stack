@@ -1,0 +1,172 @@
+---
+status: design
+version: 5.0.0-alpha.1
+verified_commit: v5.0.0-alpha.1
+scope: product
+---
+
+# voice-stack 5.0 输入法产品文档
+
+本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
+
+## 1. 产品定义
+
+**一句话**：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。
+
+5.0 的“完整”指：
+
+- ASR 会话核心可用，含租约与收尾兜底。
+- PipeWire 采集层可用，能把真实麦克风音频稳定送到 ASR。
+- UI 设计锁定，controller/HUD/Workbench 的边界明确。
+- 三份主文档与契约、ADR、术语、构建诊断页齐全。
+- 测试基线可复跑；产品级指标有目标、有历史实测、有复测计划。
+
+5.0 **不承诺**：
+
+- 离线识别；当前依赖 DashScope 云端。
+- 多说话人分离、会议转写、长文听写。
+- Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证。
+- 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
+
+## 2. 模块如何串起来
+
+![端到端流水线](../diagrams/ui-flow.svg)
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant H as HUD
+  participant C as Controller
+  participant CAP as capture
+  participant A as asr
+  participant D as DashScope
+
+  U->>H: 按下热键
+  H->>C: onHotkeyPressed
+  C->>CAP: begin(task)
+  C->>A: dispatch start
+  CAP-->>A: feed_pcm（pre-roll + 实时）
+  A->>D: WebSocket 音频帧
+  D-->>A: partial / final
+  A-->>C: snapshot_cb（composing/committed）
+  C-->>H: partial / 电平 / 状态
+  U->>H: 松开
+  H->>C: onHotkeyReleased
+  C->>CAP: end()（先收尾音）
+  C->>A: dispatch stop
+  D-->>A: task-finished
+  A-->>C: snapshot state=idle
+  C-->>U: 提交文本
+```
+
+装配顺序（UI 启动）：
+
+1. 读 `config/local.env`，校验 key/endpoint。
+2. `qwen_asr_create`，注册快照回调；`qwen_capture_create`。
+3. `qwen_capture_bind(asr)`。
+4. `qwen_asr_dispatch({"cmd":"sync"})` 拿首帧快照；进入 `Idle`。
+5. 注册热键、lease 定时器、焦点监听。
+
+拆卸顺序（退出）：
+
+1. 停热键与 lease 定时器。
+2. `dispatch("cancel")`。
+3. 后台线程 `qwen_asr_destroy`（等 T1/看门狗）。
+4. `qwen_capture_destroy`。
+5. 释放 controller。
+
+**不要**在 UI 线程直接 destroy：它会 join 工作线程，最长约 1.5 s，界面会卡。
+
+## 3. 关键设计约束
+
+| 约束 | 原因 |
+| --- | --- |
+| 一个 ASR 句柄一个 writer | 多 writer 会打乱帧序；库不保证并发 feed 的顺序 |
+| 多订阅只广播快照 | 4 个订阅者是观察者，不是 4 个任务 |
+| `end` 先于 `stop` | 先收尾音再收任务，避免最后一句被 1003 砍掉 |
+| lease 在 UI 线程 | 它证明 UI 事件循环还活着；放后台线程就失去意义 |
+| 快照整体替换，不做增量 | 库推的是完整状态；增量合并会制造“幽灵文本” |
+| 文本按 `sid` 去重 | 重连/重放可能重复推送同一句 |
+| 错误以快照 `last_error` 为准 | `feed_pcm` 的 1012/1003 有歧义 |
+
+## 4. 指标：目标、历史实测、复测计划
+
+旧 4.x 的 14 样本真机 + 真云端基线只能作为**参考**，不能直接当 5.0 承诺。UI 接入后必须重跑同一套口径。
+
+| 指标 | 5.0 目标 | 历史实测（4.x，14 样本） | 状态 |
+| --- | --- | --- | --- |
+| 首字延迟 P50 | ≤ 450 ms | 405 ms | 待 UI 接入后复测 |
+| 首字延迟 P95 | ≤ 700 ms | 645 ms | 待复测；样本偏少 |
+| 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待复测 |
+| 本地 RTF | ≤ 2.0% | ≤ 1.7% | 待复测 |
+| 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | 故障注入已验证 4.5 s 硬到期 + 1.5 s 宽限 |
+| 单次录音上限 | 300 s | 300 s | 代码默认值，待 UI 验收 |
+| dispatch p99 | ≤ 20 µs | 未测 | 设计目标，需压测 |
+| 快照合并窗口 | 20 ms | 20 ms | 代码默认值 |
+| 快照心跳 | 500 ms | 500 ms | 代码默认值 |
+
+指标口径：
+
+- **首字延迟**：从 `begin` 后第一帧成功 `feed_pcm` 到第一个非空 `composing` 快照。
+- **末字到 final**：从 `end` 到 `committed_tail` 新增最后一句。
+- **RTF**：本地处理耗时 / 音频时长；不含云端网络等待。
+- **硬租约收尾**：从最后一次 `lease` 到快照 `state=idle/failed` 的上界。
+
+这些数必须带“样本数、设备、网络、日期”。没有这四项的数字不进入验收报告。
+
+## 5. 失败与恢复
+
+| 场景 | 期望行为 |
+| --- | --- |
+| UI 崩溃/事件循环卡死 | 3 s 软告警；4.5 s 硬收尾；6 s 内关链、关麦 |
+| 网络断开 | 库内重连最多 3 次；失败推 1007；UI 提示重试 |
+| 密钥失效 | 1006；不重试；UI 打开设置 |
+| 麦克风拔出 | 1014；采集层关麦；UI 提示重按 |
+| 云端 300 s 未结束 | 1013；UI 提示分段 |
+| 快照丢帧 | `sync` 重同步；按 `seq` 去重 |
+| 重复 final | 按 `sid` 去重；`ended_seq` 只认领一次 |
+
+## 6. 验收清单
+
+### 6.1 模块级
+
+- `cd src/asr && cargo test --release`：94 passed / 3 ignored。
+- `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4`：22 passed / 2 ignored。
+- `cd src/capture && cargo test`：7 passed；C 头/ABI 冒烟单独编译。
+- `bash tools/simtest/run_matrix.sh`：14/14。
+- `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
+
+### 6.2 产品级
+
+1. 按住说 3 s，松开 1 s 内出 final；partial 不闪空。
+2. 连续 20 次短句：无重复、无乱序、无内存增长。
+3. 录音中杀 UI：6 s 内云端任务收尾、采集关麦。
+4. 录音中拔麦克风：1014 可见，不继续上传。
+5. 切焦点/锁屏：恢复后旧音频不混入新句。
+6. 300 s 长录音：到点 1013，提示分段。
+7. 弱网/断网：1007 可重试；不出现“永远收尾中”。
+
+### 6.3 文档级
+
+- 任一接口变更，必须同步改 `docs/modules/asr.md` 或 `docs/contracts/capture.md`。
+- 任一状态变更，必须同步改状态图与迁移表。
+- 任一指标变更，必须写清样本数、设备、网络、日期。
+- 旧文档只能从 `archive/` 引用，不得作为当前依据。
+
+## 7. 风险
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| UI 未实现 | 产品指标无法端到端复测 | 先做 Workbench + 全局热键测试壳 |
+| Wayland 限制 | 悬浮窗/抓键不可用 | 5.0 先 X11；Wayland 作为 beta |
+| pre-roll 缺口 | 首字前音频丢失 | 评估 capture `arm`，或明确不承诺 |
+| 真云样本少 | 指标波动大 | 固定语料 + 多次重复 + 记录网络 |
+| 密钥泄露 | 账号风险 | `config/local.env` 隔离；轮换历史密钥 |
+| 旧文档误用 | 接口对不上 | `status` 头 + `archive/` 只读 |
+
+## 8. 版本与发布
+
+- `v5.0.0-alpha.1`：目录、文档、测试收口；UI 未接入。
+- `v5.0.0`：UI 接入且产品级验收通过。
+
+发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。

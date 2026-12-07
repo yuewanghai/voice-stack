@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>构建与诊断（5.0）</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>构建与诊断（5.0）</h1>
+  <div class="sub">工具链、测试、真机探针与故障排查</div>
+  <div class="tags"><span class="tag">构建</span><span class="tag">诊断</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<hr>
+<p>status: current
+version: 5.0.0-alpha.1
+scope: build-and-diagnostics</p>
+<hr>
+<h1 id="_1">构建与诊断</h1>
+<h2 id="1">1. 工具链</h2>
+<pre><code class="language-bash">export PATH=$HOME/.cargo/bin:$PATH \
+  RUSTUP_HOME=$HOME/.rustup CARGO_HOME=$HOME/.cargo \
+  RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu
+</code></pre>
+<p>系统依赖：<code>libpipewire-0.3-dev</code>、<code>libspa-0.2-dev</code>、C 编译器。ASR 不链接 PipeWire；采集层链接 PipeWire 并静态链入 vendored soxr。</p>
+<h2 id="2">2. 构建</h2>
+<pre><code class="language-bash">cd src/asr
+CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
+
+cd ../capture
+cargo build --release
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.1
+</code></pre>
+<p>产物：</p>
+<ul>
+<li><code>src/asr/target/abi4/release/libqwen_asr.so.4</code></li>
+<li><code>src/capture/target/release/libqwen_capture.so.1</code></li>
+</ul>
+<h2 id="3">3. 测试</h2>
+<pre><code class="language-bash">cd src/asr
+cargo test --release
+CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4
+
+cd ../capture
+cargo test
+
+cd ../..
+bash tools/simtest/run_matrix.sh
+</code></pre>
+<p>基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 7 passed；矩阵 14/14。采集的 <code>abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不纳入 <code>cargo test</code> 计数。</p>
+<h2 id="4">4. 真机探针</h2>
+<p>mock 云端（不需要密钥）：</p>
+<pre><code class="language-bash">bash tools/dev_probe/run_real.sh 10 mock
+</code></pre>
+<p>真云端：</p>
+<pre><code class="language-bash">cp config/local.env.example config/local.env
+# 填 QWEN_ASR_API_KEY
+bash tools/dev_probe/run_real.sh 10 cloud
+</code></pre>
+<p>环境变量：</p>
+<ul>
+<li><code>QASR_NO_LEASE=1</code>：10 s 后停发 lease，验证软/硬到期。</li>
+<li><code>QASR_PING_MS</code>：覆盖 Ping 间隔，验证 rtt。</li>
+<li><code>QASR_SNAP_OUT</code>：快照落盘路径。</li>
+</ul>
+<h2 id="5">5. 常见故障</h2>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>先查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mock 未起来</code></td>
+<td><code>tools/dev_probe/mock_ws.py</code> 是否可执行；端口文件是否为空</td>
+</tr>
+<tr>
+<td><code>找不到 vendored soxr</code></td>
+<td><code>src/asr/third_party/soxr</code> 是否存在；capture 的 <code>build.rs</code> 路径</td>
+</tr>
+<tr>
+<td><code>找不到 libpipewire-0.3</code></td>
+<td>安装 <code>libpipewire-0.3-dev libspa-0.2-dev</code></td>
+</tr>
+<tr>
+<td><code>dlopen</code> 失败</td>
+<td><code>LD_LIBRARY_PATH</code> 是否含 <code>src/asr/target/abi4/release</code></td>
+</tr>
+<tr>
+<td>真机无声</td>
+<td><code>XDG_RUNTIME_DIR</code>、PipeWire 是否运行、麦克风权限</td>
+</tr>
+<tr>
+<td>首字很慢</td>
+<td>是否先 <code>begin</code> 再 <code>start</code>；pre-roll 是否被冷启动吃掉</td>
+</tr>
+<tr>
+<td>final 丢尾字</td>
+<td>是否先 <code>stop</code> 后 <code>end</code>；改为 <code>end</code> 先</td>
+</tr>
+<tr>
+<td>租约误杀</td>
+<td>UI 是否每 1 s 发 lease；是否在 finishing 期停租（正常）</td>
+</tr>
+<tr>
+<td><code>rtt_ms=0</code></td>
+<td>短跑未跨 Ping 周期；看 PingEcho 单测</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6">6. 日志与统计</h2>
+<ul>
+<li>ASR <code>qwen_asr_stats</code>：<code>lag_ms</code>、<code>sent_frames</code>、<code>queue_dropped</code>、<code>lease_suspect</code>、<code>lease_hard_count</code>。</li>
+<li>capture <code>qwen_capture_stats</code>：<code>ring_fill_ms</code>、<code>dropped_bytes</code>、<code>xruns</code>、<code>stream_state</code>。</li>
+<li>两套 stats 不可混算：采集按字节/毫秒，ASR 按帧/毫秒。</li>
+</ul>
+<h2 id="7">7. 安全</h2>
+<ul>
+<li>真实密钥只放 <code>config/local.env</code>，已被 <code>.gitignore</code> 排除。</li>
+<li>不要把密钥写进 <code>demo/</code>、脚本、文档或命令行历史。</li>
+<li>历史基线 <code>v4.1.1-baseline</code> 曾包含内嵌密钥；该 key 应视为已泄露并轮换。5.0 活跃树不再包含。</li>
+</ul>
+</section></main></body></html>

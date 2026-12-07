@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#4d6bfe"/>
+  </marker>
+  <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#f54a45"/>
+  </marker>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#101828" flood-opacity="0.06"/>
+  </filter>
+</defs>
+<rect width="1200" height="560" fill="#f7f8fa"/>
+<text x="40" y="42" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="24" font-weight="700" fill="#1f2329">ASR 运行时流水线（5.0）</text>
+<text x="40" y="66" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" fill="#646a73">控制面 dispatch 与数据面 feed_pcm 分离；快照是完整状态推送</text>
+
+<rect x="40" y="140" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="56" y="168" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">Fcitx5 / Controller</text>
+<text x="56" y="190" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">热键、焦点、preedit</text>
+<text x="56" y="209" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">每 1 s 发 lease</text>
+<text x="56" y="228" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">按 seq/sid 去重</text>
+<rect x="340" y="80" width="200" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="356" y="108" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">ASR T0 命令队列</text>
+<text x="356" y="130" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">dispatch(JSON)</text>
+<text x="356" y="149" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">校验 + 投递</text>
+<text x="356" y="168" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">不等网络</text>
+<rect x="340" y="270" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="356" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">capture</text>
+<text x="356" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">PipeWire → ring 1024 ms</text>
+<text x="356" y="339" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">16 kHz / mono / S16</text>
+<text x="356" y="358" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">begin / end / set_active</text>
+<rect x="640" y="250" width="230" height="150" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="656" y="278" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">ASR T1 工作线程</text>
+<text x="656" y="300" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">聚合 100/128/160/192 ms</text>
+<text x="656" y="319" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">上行队列 + WebSocket</text>
+<text x="656" y="338" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">入站事件 + 快照聚合</text>
+<text x="656" y="357" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">feed_pcm 串行</text>
+<rect x="920" y="270" width="220" height="110" rx="10" fill="#ffffff" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="936" y="298" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">DashScope ASR</text>
+<text x="936" y="320" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">run-task / finish-task</text>
+<text x="936" y="339" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">partial / final</text>
+<text x="936" y="358" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">task-finished</text>
+<rect x="640" y="440" width="230" height="70" rx="10" fill="#f2f6fd" stroke="#d9dee7" stroke-width="1.2" filter="shadow"/>
+<text x="656" y="468" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="15" font-weight="700" fill="#1f2329">快照推送</text>
+<text x="656" y="490" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" fill="#646a73">20 ms 合并 / 500 ms 心跳 · 2048 B 预算</text>
+<line x1="260" y1="175" x2="340" y2="135" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="200" y="128" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">dispatch</text>
+<line x1="260" y1="220" x2="340" y2="300" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="250" y="245" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">begin / end</text>
+<line x1="560" y1="320" x2="640" y2="320" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="566" y="310" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">feed_pcm</text>
+<line x1="870" y1="295" x2="920" y2="295" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="874" y="285" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">音频帧</text>
+<line x1="920" y1="345" x2="870" y2="345" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="865" y="338" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="end">partial / final</text>
+<line x1="755" y1="400" x2="755" y2="440" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="765" y="425" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">事件</text>
+<polyline points="640,475 300,475 300,175 260,175" fill="none" stroke="#ff8800" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="350" y="465" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="700" fill="#ff8800" text-anchor="start">snapshot_cb：完整 JSON，整体替换</text>
+<rect x="40" y="500" width="72" height="22" rx="11" fill="#4d6bfe" opacity="0.10" stroke="#4d6bfe" stroke-opacity="0.35"/><text x="50" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#4d6bfe">T0 只投递</text>
+<rect x="150" y="500" width="126" height="22" rx="11" fill="#34c724" opacity="0.10" stroke="#34c724" stroke-opacity="0.35"/><text x="160" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#34c724">T1 唯一 writer</text>
+<rect x="300" y="500" width="126" height="22" rx="11" fill="#f54a45" opacity="0.10" stroke="#f54a45" stroke-opacity="0.35"/><text x="310" y="515" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" fill="#f54a45">租约看门狗 250 ms</text>
+<text x="40" y="535" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#646a73" text-anchor="start">注：capture 的 PipeWire 实时线程不进入 ASR；feed_pcm 只在 T1 调用。</text>
+</svg>

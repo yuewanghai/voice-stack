@@ -1,5 +1,42 @@
 # voice-stack CHANGELOG
 
+## [5.0.0-alpha.1] 2026-12-07
+
+### 仓库正规化
+- 单一活跃源码树：`src/qwen-asr-core` → `src/asr`，`src/qwen-capture` → `src/capture`，新增 `src/ui` 占位。
+- 旧 2.x 打包链、旧 VAD 模块、ask gateway/周边工具、旧文档与旧结果整体迁入 `archive/`，只读，不参与构建。
+- 删除归档中的 Qt 生成头、`.moc`、编译 ELF、根 `target` 软链、旧 acceptance 结果与 `__pycache__`。
+- 版本管理改为 git tag/branch：`v4.1.1-baseline`、`release/5.0`、`refactor/5.0-normalize`。不采用“每版本一个文件夹”。
+
+### 版本
+- 产品版本统一为 `5.0.0-alpha.1`：根 `VERSION`、两个 `Cargo.toml`、`QWEN_ASR_VERSION`、运行时版本串、`abi4_smoke` 断言一致。
+- ABI 不变：ASR ABI 4 / `libqwen_asr.so.4`；采集 ABI 1 / `libqwen_capture.so.1`。
+- 根 `VERSION` 从 2.0.4 的旧双库描述改为 5.0 单树描述，删除 `audio_preprocessor` 条目。
+
+### 契约修正
+- `capture_end` 必须先于 `dispatch("stop")`；头文件、采集契约、UI controller、ADR 四处统一。旧“任意先后等价”撤回。
+- 头文件默认值修正：`preroll_ms=256`、`max_task_ms=300s`、`1012` 为 4.5 s 硬到期而非 3 s 直接杀。
+- 采集头 `resampler:"pw"` 标注为 5.0 未实现；默认 `preroll_ms` 从 320 改为 256。
+- ASR 头文件符号说明从“7 符号”改为 9 符号，指向 `docs/modules/asr.md`。
+
+### 文档
+- 新增 3 份主文档：`docs/modules/asr.md`、`docs/modules/ui.md`、`docs/product/voice-stack-5.0.md`。
+- 新增 1 份契约：`docs/contracts/capture.md`。
+- 新增 4 份 ADR、术语表、构建诊断页、文档索引。
+- 新增三张 SVG：ASR 流水线、ASR 状态机、UI 端到端时序；生成器 `tools/docs/gen_5_0_diagrams.py`。
+- 旧 75 份文档整体归档到 `archive/docs-pre-5.0/`，不再作为当前依据。
+
+### 安全
+- 真实 API key 从 `demo/run.sh` 移除，改由 `config/local.env` 读取；`config/local.env` 已加入 `.gitignore`。
+- 历史基线 `v4.1.1-baseline` 仍包含旧内嵌密钥；该 key 应视为已泄露并轮换。
+
+### 测试
+- ASR 3.0.6 回归：94 passed / 3 ignored。
+- ASR ABI 4：22 passed / 2 ignored。
+- 采集 Rust 测试：7 passed；C 头/ABI 冒烟需单独编译。
+- 模拟矩阵：14/14。
+- 真机探针：待本机 PipeWire 复跑。
+
 ## [3.0.6] 2026-12-05
 
 ### 变更（qwen-asr-core）

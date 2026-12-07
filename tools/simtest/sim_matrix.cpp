@@ -672,7 +672,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *lib = getenv("QASR_LIB");
-    if (!lib) lib = "src/qwen-asr-core/target/abi4/release/libqwen_asr.so.4";
+    if (!lib) lib = "src/asr/target/abi4/release/libqwen_asr.so.4";
     void *so = dlopen(lib, RTLD_NOW);
     if (!so) {
         fprintf(stderr, "dlopen %s: %s\n", lib, dlerror());

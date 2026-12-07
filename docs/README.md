@@ -1,0 +1,42 @@
+# docs — voice-stack 5.0 文档索引
+
+文档头统一带：
+
+```yaml
+status: current | design | archived
+version: 5.0.0-alpha.1
+verified_commit: <commit>
+scope: <模块/范围>
+```
+
+## 主文档
+
+| 文档 | 状态 | 作用 |
+| --- | --- | --- |
+| `modules/asr.md` | current | ASR 唯一权威：ABI、线程、状态机、租约、快照、错误码、测试 |
+| `contracts/capture.md` | current | 采集契约：begin/end、feed 返回码、end 先于 stop、stats |
+| `modules/ui.md` | design | UI 工程：controller/HUD/Workbench、状态机、错误文案、待决问题 |
+| `product/voice-stack-5.0.md` | design | 整体产品：模块串联、指标、验收、风险 |
+
+## 支撑文档
+
+| 文档 | 作用 |
+| --- | --- |
+| `reference/glossary.md` | 术语与版本术语 |
+| `reference/build-and-diagnostics.md` | 构建、测试、真机探针、故障排查 |
+| `adr/0001-git-normalization.md` | 单一活跃树 + git tag/branch |
+| `adr/0002-lease-hardening.md` | 软/硬两阶段租约 + 看门狗 |
+| `adr/0003-ui-controller-boundary.md` | controller 单持有句柄 |
+| `adr/0004-end-before-stop.md` | 采集先 end 再 stop |
+
+## 历史材料
+
+`archive/docs-pre-5.0/` 是 2.x–4.x 的旧文档与旧图，只读。任何当前决策不得引用其中结论；需要追溯时，先核对 `status` 与对应 tag。
+
+## 图
+
+- `diagrams/asr-pipeline.svg`：ASR 运行时流水线。
+- `diagrams/asr-state.svg`：ASR 五态与租约收尾。
+- `diagrams/ui-flow.svg`：热键→采集→ASR→HUD 的端到端时序。
+
+图由 `tools/docs/gen_5_0_diagrams.py` 生成；改图先改脚本，不手改 SVG。

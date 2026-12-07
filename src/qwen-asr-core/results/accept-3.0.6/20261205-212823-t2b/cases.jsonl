@@ -1,3 +1,0 @@
-{"case": "halfopen_idle_2x", "ok": true, "note": "判死 6.16s（期望 ~6 s）/ idle路径=True / code=CONNECTION_LOST / msg=timeout: 服务端静默超过 6000 ms（idle_timeout_ms×2） / up=57 down_dropped=10"}
-{"case": "close_1008_fatal", "ok": true, "note": "code=CLOSE_1008 conn=1 reconnect=0"}
-{"case": "slow_uplink_0p5x", "ok": true, "note": "finished lag=3 drop=0 eul=6357.1 waits=46"}

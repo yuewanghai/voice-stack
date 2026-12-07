@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 模拟测试矩阵驱动：每个用例单独起一个 mock 云端，互不污染。
-# 前置：libqwen_asr.so.4 已构建（src/qwen-asr-core/target/abi4/release/）。
+# 前置：libqwen_asr.so.4 已构建（src/asr/target/abi4/release/）。
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-/tmp/sim_matrix}"
-LIB="${QASR_LIB:-$ROOT/src/qwen-asr-core/target/abi4/release/libqwen_asr.so.4}"
+LIB="${QASR_LIB:-$ROOT/src/asr/target/abi4/release/libqwen_asr.so.4}"
 PY=python3
 PORT_FILE=$(mktemp)
 trap 'rm -f "$PORT_FILE"' EXIT
@@ -20,7 +20,7 @@ one() {
   local case="$1"; shift
   local envs=("$@")
   : > "$PORT_FILE"
-  env "${envs[@]}" $PY "$ROOT/tools/proto_probe/mock_ws.py" 0 > "$PORT_FILE" 2>/dev/null &
+  env "${envs[@]}" $PY "$ROOT/tools/dev_probe/mock_ws.py" 0 > "$PORT_FILE" 2>/dev/null &
   local mock=$!
   for _ in $(seq 1 50); do
     [ -s "$PORT_FILE" ] && break

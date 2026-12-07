@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>采集层契约（5.0）</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>采集层契约（5.0）</h1>
+  <div class="sub">PipeWire → ring → 16k → feed_pcm 的边界与顺序</div>
+  <div class="tags"><span class="tag">capture</span><span class="tag">契约</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<hr>
+<p>status: current
+version: 5.0.0-alpha.1
+verified_commit: v5.0.0-alpha.1
+scope: src/capture</p>
+<hr>
+<h1 id="srccapture">采集层契约（src/capture）</h1>
+<p>本文定义 <code>qwen_capture</code> 与宿主、ASR 之间的边界。实现细节可以改，<strong>契约不能私改</strong>。</p>
+<h2 id="1">1. 定位</h2>
+<p><code>src/capture</code> 把下面这段封成一个库：</p>
+<pre><code class="language-text">真实麦克风 → PipeWire stream → 1024 ms ring → 16 kHz/mono/S16_LE → qwen_asr_feed_pcm
+</code></pre>
+<p>它只做采集与喂帧，不做任务状态机、不做网络、不做文本、不做 UI。</p>
+<h2 id="2-abi">2. 公共 ABI</h2>
+<p>头文件：<code>src/capture/include/qwen_capture.h</code>。ABI 1，SONAME <code>libqwen_capture.so.1</code>。导出 8 个符号：</p>
+<table>
+<thead>
+<tr>
+<th>符号</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qwen_capture_abi_version</code></td>
+<td>返回 ABI 主版本</td>
+</tr>
+<tr>
+<td><code>qwen_capture_create</code></td>
+<td>创建采集器，不打开麦克风</td>
+</tr>
+<tr>
+<td><code>qwen_capture_destroy</code></td>
+<td>隐式 end、断流、释放</td>
+</tr>
+<tr>
+<td><code>qwen_capture_bind</code></td>
+<td>绑定 ASR 句柄，只在未录音时允许</td>
+</tr>
+<tr>
+<td><code>qwen_capture_begin</code></td>
+<td>开麦、回捞 pre-roll、开始喂帧</td>
+</tr>
+<tr>
+<td><code>qwen_capture_end</code></td>
+<td>关麦、停止喂帧、清 ring</td>
+</tr>
+<tr>
+<td><code>qwen_capture_set_active</code></td>
+<td>焦点变化：暂停/恢复写入</td>
+</tr>
+<tr>
+<td><code>qwen_capture_stats</code></td>
+<td>读采集统计 JSON</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3">3. 默认配置</h2>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>默认</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ring_ms</code></td>
+<td>1024</td>
+<td>16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法</td>
+</tr>
+<tr>
+<td><code>preroll_ms</code></td>
+<td>256</td>
+<td>≤ ring_ms；按 32 ms 网格向下取整；0–640</td>
+</tr>
+<tr>
+<td><code>tail_ms</code></td>
+<td>256</td>
+<td>0–640；按 32 ms 网格向下取整</td>
+</tr>
+<tr>
+<td><code>resampler</code></td>
+<td><code>"sw"</code></td>
+<td>5.0 只实现 <code>sw</code>；传 <code>pw</code> 返回 1002，不静默降级</td>
+</tr>
+<tr>
+<td><code>target_rate</code></td>
+<td>16000</td>
+<td>只接受 16000</td>
+</tr>
+<tr>
+<td><code>target_channels</code></td>
+<td>1</td>
+<td>只接受 1</td>
+</tr>
+<tr>
+<td><code>target_format</code></td>
+<td><code>"s16"</code></td>
+<td>只接受 s16</td>
+</tr>
+</tbody>
+</table>
+<p><code>preroll_ms</code> 是 begin 时从 ring 回捞的历史音频长度。冷启动 ring 里不足配置值时，能回捞多少算多少；探针冷启动常为 0。</p>
+<h2 id="4">4. 生命周期</h2>
+<pre><code class="language-text">create（探测设备，不开麦）
+  → bind(asr)
+  → begin(task)        开麦、回捞 pre-roll、开始喂
+  → set_active(0/1)    焦点暂停/恢复，可多次
+  → end()              关麦、停止喂、清 ring
+  → destroy()          隐式 end + 释放
+</code></pre>
+<h3 id="41-bind">4.1 <code>bind</code></h3>
+<ul>
+<li>必须在首次 <code>begin</code> 前调用，否则 <code>begin</code> 返回 1003。</li>
+<li>可重复 bind 更换 ASR 句柄，但只在未录音时允许；录音中 bind 返回 1003。</li>
+<li>只保存裸指针，不持有 ASR 所有权。ASR 先 destroy 时，采集层下一次 <code>feed_pcm</code> 会拿到 1001 并自我止损（关麦）。</li>
+</ul>
+<h3 id="42-begin">4.2 <code>begin</code></h3>
+<ul>
+<li>可以早于 <code>dispatch("start")</code> 调用。此时 <code>feed_pcm</code> 返回 1003，帧被拒且不推进读指针，音频留在 ring 里等任务起来。</li>
+<li>内部用 <code>has_fed_successfully</code> 区分“任务还没起”（继续等）与“任务已结束”（关麦）。</li>
+<li>返回：0 已开始；1001 cap 为空；1003 已录音或未 bind；2001 设备打开失败；2002 权限被拒。</li>
+</ul>
+<h3 id="43-end-stop">4.3 <code>end</code> 与 <code>stop</code> 的顺序（硬契约）</h3>
+<p><strong>必须先 <code>end()</code> 再 <code>dispatch("stop")</code>。</strong> 旧文档“任意先后等价”已撤回。</p>
+<p>原因：<code>end</code> 会先等 <code>tail_ms</code>，让 drain 线程把松键后的尾音采进来再停喂；如果先 <code>stop</code>，ASR 已进入 <code>finishing</code>，后续尾音会被 <code>1003</code> 拒绝，最后一句的尾字可能丢失。</p>
+<p>推荐顺序：</p>
+<pre><code class="language-text">按键松开
+  → capture_end()        先收尾音、关麦
+  → dispatch(&quot;stop&quot;)     再让 ASR flush + finish
+  → dispatch(&quot;lease&quot;)    停止；finishing 期不判租约
+</code></pre>
+<p><code>end</code> 幂等：未录音时返回 0。<code>end</code> 不替宿主发 stop；stop 是 ASR 侧动作。</p>
+<h3 id="44-set_active">4.4 <code>set_active</code></h3>
+<ul>
+<li><code>active=0</code>：停止向 ring 写入，但不关麦、不停止喂帧；已缓冲部分继续送完。</li>
+<li><code>active=1</code>：<strong>先清空 ring 再恢复写入</strong>。这条顺序在库内部完成，避免暂停期间的陈旧音频混进新句子开头。</li>
+<li>创建后默认 active=1；重复设置同值返回 0。</li>
+</ul>
+<h2 id="5">5. 数据面契约</h2>
+<p>采集层调用 <code>qwen_asr_feed_pcm(cap-&gt;asr, pcm, bytes)</code>，并按下表处理返回码：</p>
+<table>
+<thead>
+<tr>
+<th>返回</th>
+<th>采集层动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>推进 ring 读指针，计入 <code>fed_bytes</code></td>
+</tr>
+<tr>
+<td>1002</td>
+<td>不应发生；计入 <code>rejected_bytes</code>，丢该段并告警</td>
+</tr>
+<tr>
+<td>1003 首次喂帧前</td>
+<td>任务未 start，正常等待，不关麦</td>
+</tr>
+<tr>
+<td>1003 首次成功喂帧后</td>
+<td>任务已结束（stop/超时/租约/cancel），立即关麦清 ring</td>
+</tr>
+<tr>
+<td>1004</td>
+<td>队列满；退让后重试，不推进读指针</td>
+</tr>
+<tr>
+<td>1001</td>
+<td>ASR 已销毁；立即关麦并上报 1014/2001 类错误</td>
+</tr>
+</tbody>
+</table>
+<p><strong>关键</strong>：<code>feed_pcm</code> 返回非 0 时库确实没有消费该段数据；采集层不能假设“已经塞进去了”。</p>
+<h2 id="6">6. 统计口径</h2>
+<p><code>qwen_capture_stats</code> 字段：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ring_fill_ms</code></td>
+<td>当前 ring 待发送音频时长（毫秒，不是帧）</td>
+</tr>
+<tr>
+<td><code>preroll_ms</code></td>
+<td>本次 begin 实际回捞到的历史音频时长</td>
+</tr>
+<tr>
+<td><code>fed_bytes</code></td>
+<td><code>feed_pcm</code> 返回 0 承认的字节数</td>
+</tr>
+<tr>
+<td><code>rejected_bytes</code></td>
+<td>被拒（1002/1003/1004）的字节数</td>
+</tr>
+<tr>
+<td><code>dropped_bytes</code></td>
+<td>ring 溢出 + end 清空丢掉的字节数</td>
+</tr>
+<tr>
+<td><code>xruns</code></td>
+<td>soxr 真失败次数；“本次没吐样本”不计入</td>
+</tr>
+<tr>
+<td><code>active</code></td>
+<td>1/0，对应 set_active</td>
+</tr>
+<tr>
+<td><code>stream_state</code></td>
+<td><code>running</code> / <code>paused</code> / <code>idle</code></td>
+</tr>
+<tr>
+<td><code>neg_rate</code></td>
+<td>与设备实际协商的采样率（可能是 48000）</td>
+</tr>
+<tr>
+<td><code>neg_channels</code></td>
+<td>协商声道数（下混前）</td>
+</tr>
+<tr>
+<td><code>resampler</code></td>
+<td>当前实现，5.0 只有 <code>sw</code></td>
+</tr>
+<tr>
+<td><code>task</code></td>
+<td>begin 传入的任务名，未录时为 <code>""</code></td>
+</tr>
+<tr>
+<td><code>last_error</code></td>
+<td>最近一次失败原因，成功路径为空串</td>
+</tr>
+<tr>
+<td><code>diag</code></td>
+<td>诊断子对象，不进契约</td>
+</tr>
+</tbody>
+</table>
+<p>采集层与 ASR 的 stats <strong>不可混算</strong>：采集层按字节/毫秒，ASR 按帧/毫秒。排障时先看 <code>dropped_bytes/xruns</code>，再看 ASR 的 <code>queue_dropped/lag_ms</code>。</p>
+<h2 id="7">7. 错误与自止损</h2>
+<ul>
+<li>2001：无 PipeWire、无设备、设备消失；UI 提示“未找到麦克风”。</li>
+<li>2002：权限被拒；UI 提示“请在系统设置允许麦克风”。</li>
+<li>1014：采集侧故障透传到 ASR 快照；UI 必须提示用户重按，不得静默继续。</li>
+<li><code>xruns</code> 或 <code>dropped_bytes</code> 非零：先查 RT 线程是否做了分配、加锁或重活。重采样在 RT 线程时尤其要看 p99。</li>
+</ul>
+<h2 id="8">8. 已知限制</h2>
+<ul>
+<li>没有 <code>arm</code> 接口：无法在按键前常开采集流。当前 pre-roll 依赖 begin 时 ring 里已有的历史，冷启动常为 0。</li>
+<li><code>resampler:"pw"</code> 未实现，传 <code>pw</code> 直接 1002。</li>
+<li>物理拔 DM30 无法稳定触发 1014；测试用销毁目标节点方式模拟。</li>
+<li>Wayland 下悬浮窗定位与全局抓键不属于本模块，属于 UI。</li>
+</ul>
+<h2 id="9">9. 验收</h2>
+<pre><code class="language-bash">cd src/capture
+cargo test
+</code></pre>
+<p>覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。<code>cargo test</code> 当前 7 条 Rust 用例；<code>tests/abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不计入 7 条。</p>
+<p>契约级测试必须覆盖：</p>
+<ol>
+<li><code>begin</code> 早于 <code>start</code>：feed 1003，ring 不推进；start 后 pre-roll 能补上。</li>
+<li><code>end</code> 先于 <code>stop</code>：尾音被采到，final 不被 1003 砍掉。</li>
+<li><code>set_active(0)</code> 后恢复：ring 被清空，旧音频不混入新句。</li>
+<li>ASR 先 destroy：采集层下一次 feed 拿到 1001 并关麦。</li>
+<li>ring 溢出：<code>dropped_bytes</code> 增长，不阻塞 RT 线程。</li>
+</ol>
+</section></main></body></html>

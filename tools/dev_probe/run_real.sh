@@ -15,12 +15,12 @@ WAV_PID=""
 
 build() {
   gcc -O2 -std=c11 -Wall -Wextra -pthread \
-    -I "$ROOT/src/qwen-asr-core/include" -I "$ROOT/src/qwen-capture/include" \
+    -I "$ROOT/src/asr/include" -I "$ROOT/src/capture/include" \
     "$ROOT/tools/dev_probe/real_host.c" \
-    -L "$ROOT/src/qwen-asr-core/target/abi4/release" -lqwen_asr \
-    -L "$ROOT/src/qwen-capture/target/release" -lqwen_capture \
-    -Wl,-rpath,"$ROOT/src/qwen-asr-core/target/abi4/release" \
-    -Wl,-rpath,"$ROOT/src/qwen-capture/target/release" \
+    -L "$ROOT/src/asr/target/abi4/release" -lqwen_asr \
+    -L "$ROOT/src/capture/target/release" -lqwen_capture \
+    -Wl,-rpath,"$ROOT/src/asr/target/abi4/release" \
+    -Wl,-rpath,"$ROOT/src/capture/target/release" \
     -o "$BIN"
 }
 
@@ -33,10 +33,17 @@ trap cleanup EXIT
 
 build || exit 1
 
+# 真云端密钥放在 config/local.env（已被 .gitignore 排除）。
+if [ -f "$ROOT/config/local.env" ]; then
+  set -a
+  . "$ROOT/config/local.env"
+  set +a
+fi
+
 case "$MODE" in
 mock)
   : >"$PORT_FILE"
-  python3 "$ROOT/tools/proto_probe/mock_ws.py" 0 >"$PORT_FILE" 2>/dev/null &
+  python3 "$ROOT/tools/dev_probe/mock_ws.py" 0 >"$PORT_FILE" 2>/dev/null &
   MOCK_PID=$!
   for _ in $(seq 1 50); do [ -s "$PORT_FILE" ] && break; sleep 0.1; done
   PORT=$(head -1 "$PORT_FILE")
@@ -45,10 +52,10 @@ mock)
   export QWEN_ASR_API_KEY="mock-key"
   ;;
 cloud)
-  K=$(sed -n 's/.*QWEN_ASR_API_KEY="\([^"]*\)".*/\1/p' "$ROOT/demo/run.sh" | head -1)
-  [ -z "$K" ] && { echo "没从 demo/run.sh 取到 key"; exit 1; }
+  K="${QWEN_ASR_API_KEY:-}"
+  [ -z "$K" ] && { echo "没找到 QWEN_ASR_API_KEY（见 config/local.env.example）"; exit 1; }
   export QWEN_ASR_API_KEY="$K"
-  export QASR_ENDPOINT="wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+  export QASR_ENDPOINT="${QWEN_ASR_ENDPOINT:-wss://dashscope.aliyuncs.com/api-ws/v1/inference}"
   ;;
 *) echo "mode 只能是 mock|cloud"; exit 2 ;;
 esac
@@ -62,7 +69,7 @@ fi
 TIMEFORMAT='  [time] real=%3R  user=%3U  sys=%3S'
 { time env XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/1000}" \
   QASR_SNAP_OUT="$SNAP" \
-  LD_LIBRARY_PATH="$ROOT/src/qwen-asr-core/target/abi4/release:$ROOT/src/qwen-capture/target/release" \
+  LD_LIBRARY_PATH="$ROOT/src/asr/target/abi4/release:$ROOT/src/capture/target/release" \
   "$BIN" "$SECS" dev1 ; } 2>&1 | tee "$LOG"
 rc=${PIPESTATUS[0]}
 
