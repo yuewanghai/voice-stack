@@ -226,6 +226,94 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li>重叠：<code>对</code>，1 个字符；占旧 tail 100%，占新句 20%。</li>
 </ul>
 <p>短 tail 更容易被完整重复。若直接上线双 cursor，用户会看到“对。对可以支持。”这种拼接。</p>
+<h3 id="33-tail0-pre0-bridge">3.3 快速重按：<code>tail=0 / pre=0</code> 与 bridge 方案</h3>
+<p>用户提出的快速重按规则：旧会话 <code>tail=0</code>，新会话 <code>pre=0</code>，在 release/press 处直接切开。另加一个 bridge 变体：<code>tail=0</code>，<code>pre = press - release</code>（本例 60 ms），让两头刚好在 release 处相接，不留 60 ms 空隙。</p>
+<p>复测条件：旧会话从 <code>0</code> 到 <code>release</code>，新会话从 <code>press - pre</code> 到结尾；<code>release=4100 ms</code>、<code>press=4160 ms</code>。下表的 <code>norm_err</code> 计入插入、删除、替换，按 <code>max(ref, hyp)</code> 归一化；<code>cov</code> 是参考字符被覆盖的比例。<code>正常</code> 是 <code>tail=256 / pre=256</code>。</p>
+<table>
+<thead>
+<tr>
+<th>录音</th>
+<th>方案</th>
+<th>拼接文本</th>
+<th style="text-align: right;">norm_err</th>
+<th style="text-align: right;">cov</th>
+<th>现象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>real_183111</code></td>
+<td>正常</td>
+<td><code>…一个报表，你。报表，那么…</code></td>
+<td style="text-align: right;">0.070</td>
+<td style="text-align: right;">1.000</td>
+<td>重复“报表”，多一个“你”</td>
+</tr>
+<tr>
+<td><code>real_183111</code></td>
+<td>split / bridge</td>
+<td><code>…一个报表。那么…把它权限…</code></td>
+<td style="text-align: right;">0.025</td>
+<td style="text-align: right;">0.975</td>
+<td>不重复，丢一个“的”</td>
+</tr>
+<tr>
+<td><code>08d2b1d0</code></td>
+<td>正常</td>
+<td><code>…比如。比如说…</code></td>
+<td style="text-align: right;">0.133</td>
+<td style="text-align: right;">1.000</td>
+<td>重复“比如”</td>
+</tr>
+<tr>
+<td><code>08d2b1d0</code></td>
+<td>split / bridge</td>
+<td><code>…比如，比如说…</code></td>
+<td style="text-align: right;">0.467</td>
+<td style="text-align: right;">0.786</td>
+<td>仍重复“比如”，且更碎</td>
+</tr>
+<tr>
+<td><code>56a38f6d</code></td>
+<td>正常</td>
+<td><code>…非常好，不过我觉。不过我觉得…</code></td>
+<td style="text-align: right;">0.129</td>
+<td style="text-align: right;">1.000</td>
+<td>重复“不过我觉得”</td>
+</tr>
+<tr>
+<td><code>56a38f6d</code></td>
+<td>split</td>
+<td><code>…非常好。我觉得…</code></td>
+<td style="text-align: right;">0.074</td>
+<td style="text-align: right;">0.926</td>
+<td>不重复，但丢“不过”</td>
+</tr>
+<tr>
+<td><code>56a38f6d</code></td>
+<td>bridge</td>
+<td><code>…非常好。不过我觉得…</code></td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">1.000</td>
+<td>不重复、不丢字</td>
+</tr>
+<tr>
+<td><code>e2668b1c</code></td>
+<td>正常 / split</td>
+<td>两方案文本相同</td>
+<td style="text-align: right;">0.056</td>
+<td style="text-align: right;">0.972</td>
+<td>切点本来就在句边界，split 无额外收益</td>
+</tr>
+</tbody>
+</table>
+<p>结论：</p>
+<ul>
+<li><code>tail=0 / pre=0</code> <strong>有时更好，有时更差</strong>。切点落在句边界或静音时（<code>e2668b1c</code>、<code>real_183111</code>）能消掉重复；切点落在词内部时（<code>08d2b1d0</code> 的“比如”）两路 ASR 仍会各自重建同一个词，split 没有解决问题。</li>
+<li><code>pre=0</code> 会把 <code>press-release</code> 的 60 ms 悬空。把 <code>pre</code> 设成实际 gap（bridge）更合理：旧会话到 release 为止，新会话从 release 开始，窗口首尾相接，不重复也不漏掉 gap。<code>56a38f6d</code> 就是这个变体下唯一做到 <code>norm_err=0、cov=1.0</code> 的样本。</li>
+<li>bridge 仍不能防止“词跨切点”被两路 ASR 同时重建；要彻底解决，切点需要吸附到静音/词边界，或者保留一个很小的文本重叠保护。仅靠 <code>tail=0 / pre=0</code> 不是通用解。</li>
+<li>因此快速重按的规则可以改成：<strong><code>tail=0</code>，<code>pre = press - release</code>（实际事件时间差），其他情况仍用正常 <code>tail/pre</code></strong>；不要直接把 <code>pre</code> 也设成 0。</li>
+</ul>
 <h2 id="_3">四、成本</h2>
 <h3 id="41-ring">4.1 ring 容量与读写</h3>
 <p>8192 ms @16k/mono/s16：</p>
@@ -263,6 +351,7 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li><strong>单 cursor 延迟接管</strong>：旧 cursor 读到 <code>press</code>，新会话从 <code>press</code> 开始；没有 pre-roll 回捞，代价是新句开头可能缺字，等于回到当前问题。</li>
 </ul>
 <p>我的判断从“先别做裸双 cursor”调整为：<strong>先按 256/256 跑 5–10 条真实录音；如果最大重复不超过一个词，可以接受裸双 cursor 并上线观察；如果出现整句级重复，再加文本层裁剪。</strong> 不需要为了“润色”额外设计一套跨 WebSocket 的文本合并协议。</p>
+<p>快速重按可以单独走 bridge：<strong><code>tail=0</code>，<code>pre=press-release</code></strong>，其他情况保留正常 <code>tail/pre</code>。这次 4 条录音里 bridge 在 2 条上消掉重复且不丢字，在 1 条上仍因“词跨切点”重复，在 1 条上与正常方案等价。它比 <code>tail=0 / pre=0</code> 稳，因为不会漏掉 release→press 的 gap；但它不是“按截点切就一定干净”的证明。</p>
 <h3 id="53">5.3 现在不该做的</h3>
 <ul>
 <li>不要把“各自润色”当成去重；它不会消除跨会话重复。</li>

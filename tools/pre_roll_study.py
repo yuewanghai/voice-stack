@@ -331,6 +331,7 @@ async def run(args) -> int:
             old_n, new_n = normalize_text(old.text), normalize_text(new.text)
             sm = difflib.SequenceMatcher(None, old_n, new_n)
             common = sum(b.size for b in sm.get_matching_blocks())
+            concatenated = old.text + new.text
             row = {
                 "kind": "multi-reader",
                 "release_ms": release,
@@ -339,6 +340,8 @@ async def run(args) -> int:
                 "new_window_ms": (new_start, scene_ms),
                 "old": asdict(old),
                 "new": asdict(new),
+                "concatenated_text": concatenated,
+                "combined_metrics_vs_reference": text_metrics(full.text, concatenated),
                 "overlap_chars": common,
                 "overlap_ratio_of_old": round(common / max(1, len(old_n)), 4),
                 "overlap_ratio_of_new": round(common / max(1, len(new_n)), 4),
