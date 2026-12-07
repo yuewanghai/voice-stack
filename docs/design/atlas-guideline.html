@@ -937,6 +937,8 @@ L2：idle ──start──▶ starting
 <li><strong>聚合徽章阈值</strong>：建议超过 7 个子节点或 3 条同类边时折叠为徽章，阈值可在设计阶段调。</li>
 <li><strong>状态矩阵生成方式</strong>：建议从 <code>atlas.yaml</code> 生成，不手写表格，避免与 ASR 文档漂移。</li>
 </ol>
+<h2 id="131-v1">13.1 V1 技术实现偏离</h2>
+<p>V1 实际交付采用<strong>单文件原生 HTML + SVG</strong>，不把 React Flow / ELK.js 作为运行依赖。原因是 V1 要能双击打开、无构建依赖、直接发布为单页 HTML；49 节点 / 60 边的规模用确定性网格布局已经够用。React Flow + ELK.js 保留为后续独立应用化选型：当出现自动布局、拖拽编辑、版本 diff 或图规模显著增长时，再以 <code>atlas.json</code> 为契约源接入。该偏离不改变第 1、3、12 节的原则。</p>
 <h2 id="14">14. 变更与评审</h2>
 <ul>
 <li>本文是设计基线，不是最终页面规格。视觉设计可以在不违反第 1、3、12 节的前提下细化布局。</li>

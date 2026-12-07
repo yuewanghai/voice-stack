@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Stack 5.0 · Architecture Atlas</title>
+<style>
+:root{
+  --bg:#F7F8FA;--card:#FFFFFF;--line:#E5E7EB;--ink:#1F2329;--muted:#646A73;
+  --brand:#4D6BFE;--red:#F54A45;--amber:#FF8800;--green:#34C724;--purple:#7B61FF;
+  --shadow:0 8px 28px -18px rgba(16,24,40,.25);
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.55 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;overflow:hidden}
+button,input{font:inherit}
+button{cursor:pointer}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:18px 24px 14px;background:linear-gradient(180deg,#fff 0%,#fbfcff 100%);border-bottom:1px solid var(--line)}
+.eyebrow{color:var(--muted);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase}
+h1{margin:3px 0 0;font-size:24px;line-height:1.15;letter-spacing:-.02em;color:#172033}
+.meta{text-align:right;color:var(--muted);font-size:11px;line-height:1.5}
+.meta strong{color:var(--ink);font-weight:600}
+.toolbar{display:flex;align-items:center;gap:14px;padding:10px 24px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:8}
+.crumb{display:flex;align-items:center;gap:6px;min-width:220px;flex:0 0 auto;color:var(--muted);font-size:12px}
+.crumb button{border:0;background:none;color:var(--muted);padding:2px 4px;border-radius:5px}
+.crumb button:hover{background:#f1f4fb;color:var(--brand)}
+.crumb .sep{color:#c2c8d2}
+.crumb .current{color:var(--ink);font-weight:600}
+.search-wrap{position:relative;flex:1;max-width:360px}
+#search{width:100%;height:32px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:#fbfcff;color:var(--ink);outline:none}
+#search:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(77,107,254,.12)}
+.search-results{display:none;position:absolute;top:38px;left:0;right:0;max-height:320px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);z-index:20;padding:5px}
+.search-results.show{display:block}
+.search-item{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:7px 8px;border-radius:7px;color:var(--ink)}
+.search-item:hover{background:#f2f6fd}
+.level-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;background:#eef2ff;color:var(--brand);font-size:10px;font-weight:600;flex:0 0 auto}
+.search-item .path{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layers{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:0 0 auto}
+.layer{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border:1px solid var(--line);border-radius:999px;background:#fbfcff;color:var(--muted);font-size:11px;cursor:pointer}
+.layer input{accent-color:var(--brand);margin:0}
+.fit{height:32px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+.fit:hover{border-color:var(--brand);color:var(--brand)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:calc(100vh - 124px)}
+.canvas-wrap{position:relative;overflow:hidden;background:
+  radial-gradient(circle at 20% 10%,rgba(77,107,254,.06),transparent 28%),
+  radial-gradient(circle at 80% 80%,rgba(52,199,36,.04),transparent 24%),
+  #F7F8FA}
+.canvas-wrap:before{content:"";position:absolute;inset:0;pointer-events:none;background-image:
+  linear-gradient(#e7ebf2 1px,transparent 1px),linear-gradient(90deg,#e7ebf2 1px,transparent 1px);
+  background-size:24px 24px;opacity:.32}
+#stage{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#stage:active{cursor:grabbing}
+.hint{position:absolute;left:18px;bottom:16px;color:var(--muted);font-size:11px;background:rgba(255,255,255,.78);border:1px solid var(--line);border-radius:7px;padding:4px 8px;backdrop-filter:blur(6px);pointer-events:none}
+.level-pill{position:absolute;left:18px;top:14px;display:inline-flex;align-items:center;gap:7px;background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:999px;padding:4px 9px;font-size:11px;color:var(--muted);backdrop-filter:blur(6px);pointer-events:none}
+.level-pill b{color:var(--brand);font-weight:700}
+.legend{position:absolute;right:18px;bottom:16px;display:flex;flex-wrap:wrap;gap:6px 9px;max-width:360px;background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:10px;padding:7px 9px;backdrop-filter:blur(6px);pointer-events:none}
+.legend span{display:inline-flex;align-items:center;gap:4px;color:var(--muted);font-size:10.5px;white-space:nowrap}
+.legend i{width:14px;height:7px;border-radius:3px;display:inline-block}
+.minimap{position:absolute;right:18px;top:14px;width:180px;height:120px;background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden;backdrop-filter:blur(6px)}
+.minimap svg{width:100%;height:100%;display:block;cursor:pointer}
+.inspector{border-left:1px solid var(--line);background:#fff;overflow:auto;padding:16px 16px 28px}
+.inspector .empty{color:var(--muted);font-size:12px;line-height:1.65;padding:6px 2px}
+.insp-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:12px}
+.insp-head h2{margin:0;font-size:18px;line-height:1.25;letter-spacing:-.01em;color:#172033;word-break:break-word}
+.insp-head .kind{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:999px;background:#f1f4fb;color:var(--muted);font-size:10.5px;flex:0 0 auto}
+.insp-sub{color:var(--muted);font-size:11.5px;margin:-4px 0 10px;word-break:break-word}
+.status-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 8px;border-radius:999px;font-size:10.5px;font-weight:600;border:1px solid transparent}
+.st-verified{background:#eaf9e7;color:#217a12;border-color:#c9efc1}
+.st-implemented{background:#eef2ff;color:#314fd8;border-color:#d9e1ff}
+.st-design{background:#f3f4f6;color:#586174;border-color:#e1e4e8}
+.st-gap{background:#fff0ef;color:#c7332e;border-color:#ffd1ce}
+.st-external{background:#f3f4f6;color:#586174;border-color:#e1e4e8}
+.sec{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.sec h3{margin:0 0 7px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.kv{display:grid;grid-template-columns:78px minmax(0,1fr);gap:4px 8px;font-size:11.5px;line-height:1.55}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;color:var(--ink);word-break:break-word}
+.kv code{background:#f2f4f8;border:1px solid #e5e8ee;border-radius:4px;padding:0 4px;font:11px/1.45 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{display:inline-flex;align-items:center;max-width:100%;background:#f5f7fb;border:1px solid #e5e8ee;border-radius:5px;padding:1px 5px;font-size:10.5px;color:#39465c;word-break:break-all}
+.note{font-size:11.5px;color:#39465c;background:#fbfcff;border:1px solid var(--line);border-radius:8px;padding:7px 8px;line-height:1.6}
+.btnrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.matrix-wrap{overflow:auto;border:1px solid var(--line);border-radius:8px}
+.matrix{border-collapse:collapse;min-width:100%;font-size:10.5px}
+.matrix th,.matrix td{border-bottom:1px solid #edf0f5;border-right:1px solid #edf0f5;padding:4px 5px;text-align:center;white-space:nowrap}
+.matrix th{position:sticky;top:0;background:#f7f9fd;color:#4a566b;font-weight:600;z-index:1}
+.matrix th:first-child,.matrix td:first-child{position:sticky;left:0;background:#fff;text-align:left;color:#25364f;font-weight:600;z-index:2}
+.matrix th:first-child{z-index:3;background:#f7f9fd}
+.matrix td.empty{color:#c7ccd6}
+.matrix .hit{display:inline-flex;align-items:center;justify-content:center;border:1px solid #d9e1ff;background:#f3f6ff;color:#314fd8;border-radius:4px;padding:1px 4px;font-size:10px;font-weight:600;cursor:pointer}
+.matrix .hit:hover{background:#e6ecff;border-color:#4D6BFE}
+.matrix .hit.fail{border-color:#ffd1ce;background:#fff2f1;color:#c7332e}
+.matrix .hit.fail:hover{background:#ffe6e3}
+.matrix-note{color:var(--muted);font-size:10.5px;margin:4px 0 6px}
+
+.insp-btn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:4px 8px;font-size:11px;color:var(--ink)}
+.insp-btn:hover{border-color:var(--brand);color:var(--brand)}
+.insp-btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.insp-btn.primary:hover{background:#3e5bea;color:#fff}
+.frame-label{fill:#25364f;font-size:12px;font-weight:700;letter-spacing:.04em}
+.frame-sub{fill:#7a8494;font-size:10.5px}
+.node{cursor:pointer}
+.node .shape{fill:#fff;stroke:#E5E7EB;stroke-width:1.3}
+.node.module .shape{stroke:#cfd6e3;stroke-width:1.5}
+.node.queue .shape{fill:#fffaf2;stroke:#f2d3a8}
+.node.state .shape{fill:#f3f6ff;stroke:#cbd6ff}
+.node.port .shape{fill:#f5f8ff;stroke:#cbd6ff}
+.node.external_service .shape{fill:#f7f8fa;stroke:#cfd6e3}
+.node.gap .shape{stroke:#F54A45;stroke-dasharray:5 3;fill:#fff8f7}
+.node.test .shape{stroke:#b9d8b2;stroke-dasharray:4 2;fill:#f8fff7}
+.node .name{fill:#1F2329;font-weight:600;font-size:12px}
+.node.module .name{font-size:13.5px}
+.node.port .name,.node.state .name,.node.external_service .name{font-size:12px}
+.node .sub{fill:#646A73;font-size:11px}
+.node.selected .shape{stroke:#4D6BFE;stroke-width:2.6;filter:drop-shadow(0 0 0 rgba(0,0,0,0))}
+.node.match .shape{stroke:#FF8800;stroke-width:2.2}
+.node .status-dot{fill:#646A73}
+.node .status-dot.st-verified{fill:#34C724}
+.node .status-dot.st-implemented{fill:#4D6BFE}
+.node .status-dot.st-design{fill:#9aa3b2}
+.node .status-dot.st-gap{fill:#F54A45}
+.node .status-dot.st-external{fill:#9aa3b2}
+.node:hover .shape{stroke:#4D6BFE}
+.edge{fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.edge-hit{fill:none;stroke:transparent;stroke-width:11;pointer-events:stroke;cursor:pointer}
+.edge-control{stroke:#4D6BFE}
+.edge-audio{stroke:#34C724}
+.edge-snapshot{stroke:#FF8800}
+.edge-lifecycle{stroke:#7B61FF;stroke-dasharray:7 4}
+.edge-error{stroke:#F54A45;stroke-dasharray:4 3}
+.edge-evidence{stroke:#646A73;stroke-dasharray:3 3}
+.edge-transitions{stroke:#7B61FF;stroke-width:2}
+.edge.selected{stroke-width:3.2;filter:drop-shadow(0 0 3px rgba(77,107,254,.35))}
+.edge-label{fill:#25364f;font-size:11px;paint-order:stroke;stroke:#F7F8FA;stroke-width:3.2;text-anchor:middle}
+.edge-label.selected{fill:#4D6BFE;font-weight:700}
+.mini-node{fill:#cfd6e3;stroke:#fff;stroke-width:.5}
+.mini-node.st-verified{fill:#34C724}
+.mini-node.st-implemented{fill:#4D6BFE}
+.mini-node.st-design{fill:#9aa3b2}
+.mini-node.st-gap{fill:#F54A45}
+.mini-view{fill:rgba(77,107,254,.12);stroke:#4D6BFE;stroke-width:1}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(10px);background:#172033;color:#fff;border-radius:8px;padding:7px 12px;font-size:11.5px;opacity:0;pointer-events:none;transition:.18s;z-index:50}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media (max-width:900px){
+  body{overflow:auto}
+  .top{padding:14px 14px 10px}
+  .toolbar{padding:8px 14px;flex-wrap:wrap;position:static}
+  .crumb{min-width:0;flex:1 1 100%}
+  .search-wrap{max-width:none;flex:1 1 100%}
+  main{display:block;height:auto}
+  .canvas-wrap{height:58vh;min-height:380px;max-height:520px}
+  .inspector{border-left:0;border-top:1px solid var(--line);max-height:none;overflow:visible;padding-bottom:40px}
+  .minimap,.legend,.hint{display:none}
+  h1{font-size:20px}
+  .meta{font-size:10px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <div class="eyebrow">VOICE STACK 5.0 / ARCHITECTURE ATLAS</div>
+    <h1>Architecture Atlas</h1>
+  </div>
+  <div class="meta" id="meta"></div>
+</header>
+
+<div class="toolbar">
+  <div class="crumb" id="crumb"></div>
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="搜索符号 / 错误码 / 状态 / 模块…" autocomplete="off">
+    <div class="search-results" id="search-results"></div>
+  </div>
+  <div class="layers" id="layers"></div>
+  <button class="fit" id="fit">适配视图</button>
+</div>
+
+<main>
+  <section class="canvas-wrap" id="canvas-wrap">
+    <svg id="stage" aria-label="Architecture Atlas"></svg>
+    <div class="level-pill" id="level-pill"></div>
+    <div class="hint">滚轮缩放 · 拖拽平移 · 双击下钻 · Esc 返回</div>
+    <div class="legend" id="legend"></div>
+    <div class="minimap"><svg id="mini" viewBox="0 0 180 120"></svg></div>
+  </section>
+  <aside class="inspector" id="inspector"></aside>
+</main>
+<div class="toast" id="toast"></div>
+
+<script id="atlas-data" type="application/json">{"meta":{"project":"voice-stack","version":"5.0.0-alpha.1","verified_commit":"v5.0.0-alpha.1","schema_version":1,"default_level":"L0"},"levels":[{"id":"L0","name":"系统层","subtitle":"模块与公共契约"},{"id":"L1","name":"模块层","subtitle":"边界、组件、线程、队列与状态主脊"},{"id":"L2","name":"聚焦层","subtitle":"TaskState 主脊与转换"}],"modules":[{"id":"fcitx5","name":"Fcitx5 Bridge","status":"design","summary":"只负责按键与焦点事件到 UI 命令的薄桥接，不碰音频。"},{"id":"ui","name":"UI Process","status":"design","summary":"Controller + HUD + Workbench；唯一持有 ASR/capture 句柄，管 lease 与 writer epoch。"},{"id":"capture","name":"Capture","status":"verified","summary":"PipeWire 采集、ring、重采样、active gate 与 feed_pcm；不碰任务状态机和网络。","header":"src/capture/include/qwen_capture.h","symbols":["qwen_capture_abi_version","qwen_capture_create","qwen_capture_destroy","qwen_capture_bind","qwen_capture_begin","qwen_capture_end","qwen_capture_set_active","qwen_capture_stats"]},{"id":"asr","name":"ASR","status":"verified","summary":"会话核心、TaskState 五态、上行/入站、快照、租约与看门狗。","header":"src/asr/include/qwen_asr.h","symbols":["qwen_asr_version","qwen_asr_abi_version","qwen_asr_create","qwen_asr_destroy","qwen_asr_dispatch","qwen_asr_feed_pcm","qwen_asr_stats","qwen_asr_subscribe","qwen_asr_unsubscribe"]},{"id":"config","name":"Config / Secrets","status":"implemented","summary":"配置加载、校验与密钥状态；不参与运行时数据面。"},{"id":"observability","name":"Observability","status":"implemented","summary":"stats、日志、快照与诊断指标的汇总视图。"},{"id":"test","name":"Test Harness","status":"verified","summary":"状态矩阵、模拟矩阵、真机探针与回归测试。"},{"id":"build","name":"Build / Release","status":"verified","summary":"git tag/branch、构建产物与发布记录。"},{"id":"docs","name":"Docs / Registry","status":"verified","summary":"模块文档、契约、ADR 与术语表；Atlas 的语义权威来源。"}],"nodes":[{"id":"mod.fcitx5","level":"L0","kind":"module","module":"fcitx5","name":"Fcitx5 Bridge","label":"按键/焦点桥接","layout":{"col":0,"row":1,"w":170,"h":84},"status":"design","summary":"把 Fcitx5 的按键、焦点、取消事件转成 UI 命令；不碰音频，不持有 ASR 句柄。","contract":"key/focus event → ui.controller","source":"docs/modules/ui.md","tests":["UI 集成测试（计划）"],"notes":"5.0 尚未实现；独立桥接还是并入 Addon 仍待实现层确认。","x":40,"y":190,"w":170,"h":84,"cx":125.0,"cy":232.0},{"id":"mod.ui","level":"L0","kind":"module","module":"ui","drill":"L1/ui","name":"UI Process","label":"Controller + HUD + Workbench","layout":{"col":1,"row":1,"w":160,"h":96},"status":"design","summary":"唯一持有 ASR/capture 句柄的进程；Controller 管状态、lease、writer epoch，HUD 负责表现。","contract":"VoiceSessionController（计划）","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"notes":"视图不直接调用 qwen_asr_* 或 qwen_capture_*。","x":260,"y":190,"w":160,"h":96,"cx":340.0,"cy":238.0,"rollup":"gap"},{"id":"mod.capture","level":"L0","kind":"module","module":"capture","drill":"L1/capture","name":"Capture","label":"PipeWire 采集与喂帧","layout":{"col":2,"row":1,"w":160,"h":96},"status":"verified","summary":"真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。","contract":"qwen_capture ABI 1 / 8 symbols","source":"src/capture/include/qwen_capture.h","tests":["cargo test (capture) 7 passed"],"notes":"无 arm 接口；pre-roll 只能靠 begin 时 ring 已有历史。","x":480,"y":190,"w":160,"h":96,"cx":560.0,"cy":238.0,"rollup":"gap"},{"id":"mod.asr","level":"L0","kind":"module","module":"asr","drill":"L1/asr","name":"ASR","label":"TaskState + 上行/入站","layout":{"col":3,"row":1,"w":170,"h":96},"status":"verified","summary":"一个句柄一个任务、一个 writer；T0 控制面、T1 数据面、W 租约看门狗。","contract":"qwen_asr ABI 4 / 9 symbols","source":"src/asr/include/qwen_asr.h","tests":["ABI4 22 passed / 2 ignored","3.0.6 94 passed / 3 ignored"],"notes":"对外五态是公共语义主脊；线程/队列/协议是可重构的执行体。","x":700,"y":190,"w":170,"h":96,"cx":785.0,"cy":238.0,"rollup":"gap"},{"id":"ext.dashscope","level":"L0","kind":"external_service","module":"external","name":"DashScope ASR","label":"云端识别","layout":{"col":4,"row":1,"w":150,"h":84},"status":"external","summary":"WebSocket 云端 ASR；run-task、音频帧、partial/final、task-finished。","contract":"DashScope streaming ASR","source":"docs/modules/asr.md","tests":["真云端短跑 13 s"],"notes":"5.0 仍依赖云端；离线识别不在范围内。","x":920,"y":190,"w":150,"h":84,"cx":995.0,"cy":232.0},{"id":"mod.config","level":"L0","kind":"module","module":"config","name":"Config / Secrets","label":"配置与密钥","layout":{"col":1,"row":0,"w":170,"h":76},"status":"implemented","summary":"读 config/local.env，校验 key/endpoint；密钥泄露视为已泄露并轮换。","contract":"AppConfig / local.env","source":"docs/reference/build-and-diagnostics.md","tests":["启动诊断"],"notes":"config/local.env 已被 .gitignore 排除。","x":260,"y":40,"w":170,"h":76,"cx":345.0,"cy":78.0},{"id":"mod.obs","level":"L0","kind":"module","module":"observability","name":"Observability","label":"stats / 日志 / 诊断","layout":{"col":2,"row":3,"w":170,"h":76},"status":"implemented","summary":"汇总 ASR/capture stats、日志与快照，服务 Workbench 和故障排查。","contract":"stats JSON / log_cb","source":"docs/modules/asr.md","tests":["真机探针 stats"],"notes":"capture 与 ASR stats 不可混算。","x":480,"y":490,"w":170,"h":76,"cx":565.0,"cy":528.0},{"id":"mod.test","level":"L0","kind":"module","module":"test","name":"Test Harness","label":"矩阵 / 探针","layout":{"col":1,"row":3,"w":170,"h":76},"status":"verified","summary":"14 条模拟矩阵、ABI4 回归、采集 Rust 测试、真麦克风 mock 探针。","contract":"test IDs / results","source":"tools/simtest/run_matrix.sh","tests":["simtest 14/14","ABI4 22 passed","capture 7 passed"],"notes":"物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。","x":260,"y":490,"w":170,"h":76,"cx":345.0,"cy":528.0},{"id":"mod.build","level":"L0","kind":"module","module":"build","name":"Build / Release","label":"git / 构建 / 发布","layout":{"col":3,"row":3,"w":170,"h":76},"status":"verified","summary":"release/5.0、v5.0.0-alpha.1、构建产物与文档发布。","contract":"git tag / artifact","source":"docs/adr/0001-git-normalization.md","tests":["git status clean","build docs"],"notes":"本地 tag/branch，无 remote。","x":700,"y":490,"w":170,"h":76,"cx":785.0,"cy":528.0},{"id":"mod.docs","level":"L0","kind":"module","module":"docs","name":"Docs / Registry","label":"文档 / ADR / 契约","layout":{"col":4,"row":3,"w":170,"h":76},"status":"verified","summary":"ASR、Capture、UI、产品文档、ADR、术语表与 Atlas 数据源。","contract":"docs index / atlas.yaml","source":"docs/README.md","tests":["docs index","atlas validation"],"notes":"模块文档是语义权威；Atlas 是导航与契约视图。","x":920,"y":490,"w":170,"h":76,"cx":1005.0,"cy":528.0},{"id":"asr.port.control","level":"L1","kind":"port","module":"asr","parent":"mod.asr","name":"dispatch","label":"控制面","layout":{"col":0,"row":0,"w":128,"h":52},"status":"implemented","thread":"asr.t0","contract":"qwen_asr_dispatch","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_dispatch"},"notes":"start/stop/cancel/lease/sync/config 全走 JSON。","x":40,"y":40,"w":128,"h":52,"cx":104.0,"cy":66.0},{"id":"asr.cmd","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"T0 CommandQueue","label":"校验与投递","layout":{"col":1,"row":0,"w":170,"h":64},"status":"implemented","thread":"asr.t0","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_dispatch"},"notes":"只做本地校验与投递，不等网络；p99 目标 < 20 µs。","x":250,"y":40,"w":170,"h":64,"cx":335.0,"cy":72.0},{"id":"asr.state","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"TaskStateStore","label":"主脊 · 五态","layout":{"col":2,"row":0,"w":200,"h":92},"status":"implemented","thread":"asr.t1","drill":"L2/asr","states":["idle","starting","streaming","finishing","failed"],"composite":["ConnectionState","QueueState","LeaseState"],"source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates","simtest:lease"],"notes":"单写者；T0/W/网络错误都作为事件入队，不直接改状态。","x":460,"y":40,"w":200,"h":92,"cx":560.0,"cy":86.0},{"id":"asr.watchdog","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"LeaseWatchdog","label":"250 ms 一跳","layout":{"col":1,"row":1,"w":170,"h":64},"status":"implemented","thread":"asr.w","source":{"path":"src/asr/src/session/keepalive.rs","symbol":"next_ping_deadline"},"tests":["simtest:lease"],"notes":"软到期只告警；硬到期发 HardLeaseExpired 事件，不直接改状态。","x":250,"y":190,"w":170,"h":64,"cx":335.0,"cy":222.0},{"id":"asr.port.audio","level":"L1","kind":"port","module":"asr","parent":"mod.asr","name":"feed_pcm","label":"PCM 入口","layout":{"col":0,"row":2,"w":128,"h":52},"status":"implemented","thread":"asr.t1","contract":"qwen_asr_feed_pcm","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_feed_pcm"},"notes":"任意偶数字节；返回 0 才表示库确实消费。","x":40,"y":340,"w":128,"h":52,"cx":104.0,"cy":366.0},{"id":"asr.ingest","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"T1 AudioIngest","label":"聚合 / 帧化","layout":{"col":1,"row":2,"w":170,"h":64},"status":"implemented","thread":"asr.t1","source":{"path":"src/asr/src/session/audio.rs","symbol":"feed"},"notes":"首帧不聚合；之后按 100/128/160/192 ms 帧化。","x":250,"y":340,"w":170,"h":64,"cx":335.0,"cy":372.0},{"id":"asr.uplink","level":"L1","kind":"queue","module":"asr","parent":"mod.asr","name":"UplinkQueue","label":"约 20 s 音频","layout":{"col":2,"row":2,"w":190,"h":64},"status":"implemented","thread":"asr.t1","source":{"path":"src/asr/src/session/audio.rs","symbol":"queue"},"tests":["simtest:frameedge"],"notes":"DropOldest；队列持续高水位时暂停采集的策略尚未实现。","x":460,"y":340,"w":190,"h":64,"cx":555.0,"cy":372.0},{"id":"asr.protocol","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"ProtocolAdapter","label":"WebSocket / run-task","layout":{"col":3,"row":2,"w":180,"h":64},"status":"implemented","thread":"asr.t1","source":{"path":"src/asr/src/protocol.rs","symbol":"build_run_task"},"notes":"128 ms 帧上行；ping/pong 保活；finish-task 收尾。","x":670,"y":340,"w":180,"h":64,"cx":760.0,"cy":372.0},{"id":"ext.asr.dashscope","level":"L1","kind":"external_service","module":"asr","parent":"mod.asr","name":"DashScope ASR","label":"云端任务","layout":{"col":4,"row":2,"w":160,"h":64},"status":"external","source":"docs/modules/asr.md","notes":"partial/final/task-finished 入站。","x":880,"y":340,"w":160,"h":64,"cx":960.0,"cy":372.0},{"id":"asr.inbound","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"Inbound","label":"partial / final","layout":{"col":3,"row":0,"w":170,"h":64},"status":"implemented","thread":"asr.t1","source":{"path":"src/asr/src/session/inbound.rs","symbol":"inbound"},"notes":"入站事件串行处理；回调内不得 destroy、不得长时间阻塞。","x":670,"y":40,"w":170,"h":64,"cx":755.0,"cy":72.0},{"id":"asr.snapshotagg","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"SnapshotAggregator","label":"composing / tail","layout":{"col":3,"row":1,"w":180,"h":64},"status":"implemented","thread":"asr.t1","source":{"path":"src/asr/src/agg.rs","symbol":"Snapshot"},"notes":"完整快照，不是增量；20 ms 合并窗口，500 ms 心跳，2048 B 上限。","x":670,"y":190,"w":180,"h":64,"cx":760.0,"cy":222.0},{"id":"asr.port.snapshot","level":"L1","kind":"port","module":"asr","parent":"mod.asr","name":"snapshot_cb","label":"快照出口","layout":{"col":4,"row":0,"w":148,"h":52},"status":"implemented","thread":"asr.t1","contract":"snapshot_cb","source":"docs/modules/asr.md","notes":"最多 4 个订阅者，只广播同一份快照。","x":880,"y":40,"w":148,"h":52,"cx":954.0,"cy":66.0},{"id":"asr.stats","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"Stats","label":"lag / queue / lease","layout":{"col":2,"row":3,"w":190,"h":60},"status":"implemented","thread":"any","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_stats"},"notes":"字段独立原子读，不是跨字段强一致快照。","x":460,"y":490,"w":190,"h":60,"cx":555.0,"cy":520.0},{"id":"asr.gap","level":"L1","kind":"component","module":"asr","parent":"mod.asr","name":"Known gaps","label":"pre-roll / token refresh / high-water","layout":{"col":0,"row":3,"w":230,"h":80},"status":"gap","source":"docs/modules/asr.md","notes":"无 arm；热插拔自动恢复、token 刷新、队列高水位暂停尚未实现。","x":40,"y":490,"w":230,"h":80,"cx":155.0,"cy":530.0},{"id":"capture.ext.pw","level":"L1","kind":"external_service","module":"capture","parent":"mod.capture","name":"PipeWire","label":"设备/RT 回调","layout":{"col":0,"row":1,"w":150,"h":64},"status":"external","source":"docs/contracts/capture.md","notes":"真实麦克风；协商采样率可能 48000。","x":40,"y":190,"w":150,"h":64,"cx":115.0,"cy":222.0},{"id":"capture.device","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"DeviceSource / RT","label":"实时回调","layout":{"col":1,"row":1,"w":180,"h":64},"status":"implemented","thread":"capture.rt","source":{"path":"src/capture/src/pw.rs","symbol":"on_pcm"},"notes":"RT 线程不做分配、不加锁、不做重活。","x":250,"y":190,"w":180,"h":64,"cx":340.0,"cy":222.0},{"id":"capture.ring","level":"L1","kind":"queue","module":"capture","parent":"mod.capture","name":"RingBuffer","label":"1024 ms","layout":{"col":2,"row":1,"w":150,"h":64},"status":"implemented","thread":"capture.rt","source":{"path":"src/capture/src/ring.rs","symbol":"Ring"},"tests":["capture:ring_overflow"],"notes":"16k 下 2 的幂样本数且 ≥100 ms。","x":460,"y":190,"w":150,"h":64,"cx":535.0,"cy":222.0},{"id":"capture.resampler","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"Resampler","label":"soxr / sw","layout":{"col":3,"row":1,"w":150,"h":64},"status":"implemented","thread":"capture.rt","source":{"path":"src/capture/src/lib.rs","symbol":"resample"},"notes":"5.0 只实现 sw；传 pw 返回 1002，不静默降级。","x":670,"y":190,"w":150,"h":64,"cx":745.0,"cy":222.0},{"id":"capture.gate","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"ActiveGate","label":"set_active 0/1","layout":{"col":2,"row":0,"w":150,"h":60},"status":"implemented","thread":"capture.rt","source":{"path":"src/capture/src/lib.rs","symbol":"set_active"},"notes":"active=1 先清 ring 再恢复写入。","x":460,"y":40,"w":150,"h":60,"cx":535.0,"cy":70.0},{"id":"capture.feed","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"FeedWorker","label":"drain + feed_pcm","layout":{"col":4,"row":1,"w":160,"h":64},"status":"implemented","thread":"capture.feed","source":{"path":"src/capture/src/lib.rs","symbol":"pump_once"},"notes":"feed 返回非 0 不推进读指针；1003 首次等待，首次成功后关麦。","x":880,"y":190,"w":160,"h":64,"cx":960.0,"cy":222.0},{"id":"capture.port.asr","level":"L1","kind":"port","module":"capture","parent":"mod.capture","name":"feed_pcm","label":"输出到 ASR","layout":{"col":5,"row":1,"w":130,"h":52},"status":"implemented","thread":"capture.feed","contract":"qwen_asr_feed_pcm","source":{"path":"src/capture/src/lib.rs","symbol":"pump_once"},"notes":"只有返回 0 才推进 ring 读指针。","x":1090,"y":190,"w":130,"h":52,"cx":1155.0,"cy":216.0},{"id":"capture.stats","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"Stats","label":"ring / bytes / xruns","layout":{"col":3,"row":2,"w":160,"h":58},"status":"implemented","thread":"any","source":{"path":"src/capture/src/lib.rs","symbol":"stats_json"},"notes":"与 ASR stats 不可混算；排障先看 dropped_bytes/xruns。","x":670,"y":340,"w":160,"h":58,"cx":750.0,"cy":369.0},{"id":"capture.gap","level":"L1","kind":"component","module":"capture","parent":"mod.capture","name":"Known gaps","label":"no arm / pw resampler","layout":{"col":1,"row":3,"w":230,"h":80},"status":"gap","source":"docs/contracts/capture.md","notes":"无 arm；resampler=pw 未实现；物理拔 DM30 不能稳定触发 1014。","x":250,"y":490,"w":230,"h":80,"cx":365.0,"cy":530.0},{"id":"ui.port.fcitx","level":"L1","kind":"port","module":"ui","parent":"mod.ui","name":"key/focus","label":"来自 Fcitx5","layout":{"col":0,"row":1,"w":140,"h":52},"status":"design","thread":"fcitx.main","contract":"key/focus event","source":"docs/modules/ui.md","notes":"按下/松开/Esc/焦点变化。","x":40,"y":190,"w":140,"h":52,"cx":110.0,"cy":216.0},{"id":"ui.controller","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"VoiceSessionController","label":"句柄 / lease / epoch","layout":{"col":1,"row":1,"w":190,"h":70},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"notes":"唯一持有 ASR/capture 句柄；视图不直接调库。","x":250,"y":190,"w":190,"h":70,"cx":345.0,"cy":225.0},{"id":"ui.adapters","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"Capture/ASR Adapters","label":"边界适配","layout":{"col":2,"row":1,"w":180,"h":64},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"controller 不直接 feed；真实路径是 capture → asr。","x":460,"y":190,"w":180,"h":64,"cx":550.0,"cy":222.0},{"id":"ui.port.capture","level":"L1","kind":"port","module":"ui","parent":"mod.ui","name":"capture","label":"begin/end/active","layout":{"col":3,"row":0,"w":160,"h":52},"status":"design","thread":"ui.main","contract":"capture lifecycle","source":"docs/modules/ui.md","notes":"end 必须先于 stop。","x":670,"y":40,"w":160,"h":52,"cx":750.0,"cy":66.0},{"id":"ui.port.asr","level":"L1","kind":"port","module":"ui","parent":"mod.ui","name":"asr","label":"dispatch/lease","layout":{"col":3,"row":2,"w":160,"h":52},"status":"design","thread":"ui.main","contract":"ASR control","source":"docs/modules/ui.md","notes":"一个句柄一个 writer；lease 只证明 UI 事件循环还活着。","x":670,"y":340,"w":160,"h":52,"cx":750.0,"cy":366.0},{"id":"ui.snapshot","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"SnapshotStore","label":"seq / sid 去重","layout":{"col":2,"row":0,"w":170,"h":64},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"按 seq 去重；文本按 sid 去重；ended_seq 只认领一次。","x":460,"y":40,"w":170,"h":64,"cx":545.0,"cy":72.0},{"id":"ui.composing","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"ComposingModel","label":"partial / commit","layout":{"col":3,"row":1,"w":170,"h":64},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"composing 只整体替换，不增量拼接。","x":670,"y":190,"w":170,"h":64,"cx":755.0,"cy":222.0},{"id":"ui.hud","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"VoiceHud","label":"胶囊","layout":{"col":4,"row":0,"w":160,"h":64},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"五态；录音红点 + 品牌蓝电平 + 单行 partial。","x":880,"y":40,"w":160,"h":64,"cx":960.0,"cy":72.0},{"id":"ui.workbench","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"Workbench","label":"时间线 / 诊断","layout":{"col":4,"row":2,"w":160,"h":64},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"只读；不提供日常路径的直接 feed 按钮。","x":880,"y":340,"w":160,"h":64,"cx":960.0,"cy":372.0},{"id":"ui.error","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"ErrorPresenter","label":"文案 / 主动作","layout":{"col":3,"row":3,"w":170,"h":58},"status":"design","thread":"ui.main","source":"docs/modules/ui.md","notes":"用户文案不出现错误码；1014 不自动 start。","x":670,"y":490,"w":170,"h":58,"cx":755.0,"cy":519.0},{"id":"ui.gap","level":"L1","kind":"component","module":"ui","parent":"mod.ui","name":"Known gaps","label":"pre-roll / Wayland / 1014","layout":{"col":1,"row":3,"w":230,"h":80},"status":"gap","source":"docs/modules/ui.md","notes":"真正 pre-roll 需要 capture 常开/arm；Wayland 悬浮窗/全局热键待验证；1014 只提示重按。","x":250,"y":490,"w":230,"h":80,"cx":365.0,"cy":530.0},{"id":"asr.state.idle","level":"L2","kind":"state","module":"asr","parent":"asr.state","name":"idle","label":"无任务","layout":{"col":0,"row":2,"w":150,"h":56},"status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"Idle"},"notes":"只允许 start；stop/cancel 是 no-op。","x":40,"y":300,"w":150,"h":56,"cx":115.0,"cy":328.0},{"id":"asr.state.starting","level":"L2","kind":"state","module":"asr","parent":"asr.state","name":"starting","label":"建连 / run-task","layout":{"col":1,"row":2,"w":160,"h":56},"status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"Starting"},"notes":"连接、鉴权、任务建立；15 s 启动超时 → failed。","x":250,"y":300,"w":160,"h":56,"cx":330.0,"cy":328.0},{"id":"asr.state.streaming","level":"L2","kind":"state","module":"asr","parent":"asr.state","name":"streaming","label":"上行 / partial / final","layout":{"col":2,"row":2,"w":170,"h":56},"status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"Streaming"},"notes":"连接/队列/租约作为复合子状态，不改变对外五态。","x":460,"y":300,"w":170,"h":56,"cx":545.0,"cy":328.0},{"id":"asr.state.finishing","level":"L2","kind":"state","module":"asr","parent":"asr.state","name":"finishing","label":"flush / finish-task","layout":{"col":3,"row":2,"w":180,"h":56},"status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"Finishing"},"notes":"不再判租约；等 task-finished 或 1.5 s 宽限。","x":670,"y":300,"w":180,"h":56,"cx":760.0,"cy":328.0},{"id":"asr.state.failed","level":"L2","kind":"state","module":"asr","parent":"asr.state","name":"failed","label":"失败 / 待复位","layout":{"col":2,"row":0,"w":150,"h":56},"status":"implemented","source":{"path":"src/asr/src/state.rs","symbol":"Failed"},"notes":"last_error 保留；cancel 才回 idle，不允许下一次 start 悄悄清错。","x":460,"y":40,"w":150,"h":56,"cx":535.0,"cy":68.0}],"edges":[{"id":"e.fcitx5.ui","level":"L0","kind":"control","from":"mod.fcitx5","to":"mod.ui","direction":"forward","sync":"async","caller":"fcitx.main","callee":"ui.main","payload":"按键 / 焦点 / 取消事件","returns":"0 accepted","failure":"桥接断开 → UI Disabled","timeout":"none","label":"key/focus","status":"design","source":"docs/modules/ui.md","tests":["UI 集成测试（计划）"],"filter":"control"},{"id":"e.ui.capture","level":"L0","kind":"lifecycle","from":"mod.ui","to":"mod.capture","direction":"forward","sync":"sync","caller":"ui.main","callee":"capture.feed","payload":"begin(task) / end() / set_active","returns":"0 / 1003 / 2001 / 2002","failure":"2001 / 2002 / 1014","timeout":"tail_ms","label":"生命周期","status":"design","source":"docs/modules/ui.md","tests":["capture:lifecycle"],"filter":"lifecycle"},{"id":"e.capture.asr","level":"L0","kind":"audio","from":"mod.capture","to":"mod.asr","direction":"forward","sync":"sync","caller":"capture.feed","callee":"asr.t1","payload":"16 kHz / mono / S16 PCM bytes","returns":"0 / 1003 / 1004 / 1001","failure":"1003 / 1004 / 1001","timeout":"none","label":"PCM","status":"verified","source":"docs/contracts/capture.md","tests":["capture:end_before_stop","capture:begin_before_start"],"filter":"audio"},{"id":"e.ui.asr","level":"L0","kind":"control","from":"mod.ui","to":"mod.asr","direction":"forward","sync":"sync","caller":"ui.main","callee":"asr.t0","payload":"dispatch JSON / lease","returns":"0 / 1002 / 1003 / 1004 / 1005","failure":"1002 / 1003 / 1004 / 1006","timeout":"p99 < 20 µs","label":"dispatch/lease","status":"design","source":"docs/modules/asr.md","tests":["simtest:cmdstates","simtest:lease"],"filter":"control"},{"id":"e.asr.ui","level":"L0","kind":"snapshot","from":"mod.asr","to":"mod.ui","direction":"forward","sync":"async","caller":"asr.t1","callee":"ui.main","payload":"完整 snapshot JSON","returns":"callback","failure":"旧 seq 丢弃 / truncated","timeout":"20 ms push / 500 ms heartbeat","label":"snapshot","status":"verified","source":"docs/modules/asr.md","tests":["simtest:sync","simtest:subs_rate"],"filter":"snapshot"},{"id":"e.asr.dashscope","level":"L0","kind":"control","from":"mod.asr","to":"ext.dashscope","direction":"forward","sync":"async","caller":"asr.t1","callee":"dashscope","payload":"run-task / audio frames / finish-task","returns":"ws ack","failure":"1006 / 1007 / 1008","timeout":"send_timeout_ms","label":"WebSocket","status":"implemented","source":"docs/modules/asr.md","tests":["simtest:normal","simtest:authreject"],"filter":"control"},{"id":"e.config.ui","level":"L0","kind":"control","from":"mod.config","to":"mod.ui","direction":"forward","sync":"sync","caller":"ui.main","callee":"ui.main","payload":"AppConfig / api_key / endpoint","returns":"0 / 1002 / 1006","failure":"1006 密钥失效","timeout":"startup","label":"config","status":"design","source":"docs/modules/ui.md","tests":["启动诊断"],"filter":"control"},{"id":"e.config.asr","level":"L0","kind":"control","from":"mod.config","to":"mod.asr","direction":"forward","sync":"sync","caller":"ui.main","callee":"asr.t0","payload":"config JSON / api_key","returns":"0 / 1002 / 1006","failure":"1002 / 1006","timeout":"idle only","label":"config","status":"implemented","source":"docs/modules/asr.md","tests":["simtest:authreject"],"filter":"control"},{"id":"e.capture.obs","level":"L0","kind":"snapshot","from":"mod.capture","to":"mod.obs","direction":"forward","sync":"async","caller":"capture.feed","callee":"obs.main","payload":"capture stats JSON","returns":"read","failure":"指标缺失","timeout":"on demand","label":"stats","status":"implemented","source":"docs/contracts/capture.md","tests":["dev_probe:stats"],"filter":"snapshot"},{"id":"e.asr.obs","level":"L0","kind":"snapshot","from":"mod.asr","to":"mod.obs","direction":"forward","sync":"async","caller":"asr.t1","callee":"obs.main","payload":"ASR stats JSON / log","returns":"read","failure":"指标缺失","timeout":"on demand","label":"stats","status":"implemented","source":"docs/modules/asr.md","tests":["dev_probe:stats"],"filter":"snapshot"},{"id":"e.test.asr","level":"L0","kind":"evidence","from":"mod.test","to":"mod.asr","direction":"forward","sync":"async","caller":"test.main","callee":"asr.t1","payload":"test IDs / results","returns":"pass / fail","failure":"coverage gap","timeout":"suite timeout","label":"verified_by","status":"verified","source":"tools/simtest/run_matrix.sh","tests":["simtest 14/14"],"filter":"evidence"},{"id":"e.test.capture","level":"L0","kind":"evidence","from":"mod.test","to":"mod.capture","direction":"forward","sync":"async","caller":"test.main","callee":"capture.feed","payload":"test IDs / results","returns":"pass / fail","failure":"coverage gap","timeout":"suite timeout","label":"verified_by","status":"verified","source":"src/capture/tests","tests":["capture 7 passed"],"filter":"evidence"},{"id":"e.test.ui","level":"L0","kind":"evidence","from":"mod.test","to":"mod.ui","direction":"forward","sync":"async","caller":"test.main","callee":"ui.main","payload":"UI 验收项","returns":"pass / fail","failure":"待实现","timeout":"suite timeout","label":"verified_by","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"evidence"},{"id":"e.build.docs","level":"L0","kind":"lifecycle","from":"mod.build","to":"mod.docs","direction":"forward","sync":"sync","caller":"build.main","callee":"docs.main","payload":"tag / artifact / HTML","returns":"ok / fail","failure":"build fail","timeout":"build budget","label":"release","status":"verified","source":"docs/adr/0001-git-normalization.md","tests":["build docs"],"filter":"lifecycle"},{"id":"e.docs.asr","level":"L0","kind":"evidence","from":"mod.docs","to":"mod.asr","direction":"forward","sync":"async","caller":"docs.main","callee":"asr.t1","payload":"contract / ADR / glossary","returns":"doc status","failure":"drift","timeout":"on demand","label":"contracts","status":"verified","source":"docs/modules/asr.md","tests":["docs index"],"filter":"evidence"},{"id":"e.asr.control","level":"L1","kind":"control","module":"asr","from":"asr.port.control","to":"asr.cmd","direction":"forward","sync":"sync","caller":"asr.t0","callee":"asr.t0","payload":"JSON command","returns":"0 / 1002 / 1003 / 1004 / 1005","failure":"1002 / 1003 / 1004","timeout":"p99 < 20 µs","label":"dispatch","status":"implemented","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_dispatch"},"tests":["simtest:cmdstates"],"filter":"control"},{"id":"e.asr.cmdstate","level":"L1","kind":"control","module":"asr","from":"asr.cmd","to":"asr.state","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"Start / Stop / Cancel / Lease / Sync","returns":"accepted","failure":"1003 / 1004","timeout":"queue drain","label":"command event","status":"implemented","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates"],"filter":"control"},{"id":"e.asr.audio","level":"L1","kind":"audio","module":"asr","from":"asr.port.audio","to":"asr.ingest","direction":"forward","sync":"sync","caller":"asr.t1","callee":"asr.t1","payload":"PCM bytes","returns":"0 / 1003 / 1004 / 1001","failure":"1003 / 1004 / 1001","timeout":"none","label":"feed_pcm","status":"implemented","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_feed_pcm"},"tests":["simtest:frameedge"],"filter":"audio"},{"id":"e.asr.ingestuplink","level":"L1","kind":"audio","module":"asr","from":"asr.ingest","to":"asr.uplink","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"100/128/160/192 ms 帧","returns":"enqueue","failure":"1004 / DropOldest","timeout":"none","label":"frames","status":"implemented","source":{"path":"src/asr/src/session/audio.rs","symbol":"feed"},"tests":["simtest:frameedge"],"filter":"audio"},{"id":"e.asr.uplinkproto","level":"L1","kind":"audio","module":"asr","from":"asr.uplink","to":"asr.protocol","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"128 ms 帧","returns":"send","failure":"1004 / 1007","timeout":"send_timeout_ms","label":"128 ms","status":"implemented","source":{"path":"src/asr/src/protocol.rs","symbol":"build_run_task"},"tests":["simtest:frameedge"],"filter":"audio"},{"id":"e.asr.protocloud","level":"L1","kind":"control","module":"asr","from":"asr.protocol","to":"ext.asr.dashscope","direction":"forward","sync":"async","caller":"asr.t1","callee":"dashscope","payload":"run-task / audio frames / finish-task","returns":"ws ack","failure":"1006 / 1007 / 1008","timeout":"send_timeout_ms","label":"WebSocket","status":"implemented","source":{"path":"src/asr/src/protocol.rs","symbol":"build_run_task"},"tests":["simtest:normal","simtest:authreject"],"filter":"control"},{"id":"e.asr.cloudinbound","level":"L1","kind":"snapshot","module":"asr","from":"ext.asr.dashscope","to":"asr.inbound","direction":"forward","sync":"async","caller":"dashscope","callee":"asr.t1","payload":"partial / final / task-finished","returns":"event","failure":"1007 / 1008","timeout":"idle_timeout_ms","label":"partial/final","status":"implemented","source":{"path":"src/asr/src/session/inbound.rs","symbol":"inbound"},"tests":["simtest:normal"],"filter":"snapshot"},{"id":"e.asr.inboundsnap","level":"L1","kind":"snapshot","module":"asr","from":"asr.inbound","to":"asr.snapshotagg","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"text event","returns":"aggregated","failure":"truncated","timeout":"20 ms","label":"events","status":"implemented","source":{"path":"src/asr/src/agg.rs","symbol":"Snapshot"},"tests":["simtest:sync"],"filter":"snapshot"},{"id":"e.asr.snapout","level":"L1","kind":"snapshot","module":"asr","from":"asr.snapshotagg","to":"asr.port.snapshot","direction":"forward","sync":"async","caller":"asr.t1","callee":"subscriber","payload":"完整 snapshot JSON","returns":"callback","failure":"旧 seq 丢弃 / truncated","timeout":"20 ms push / 500 ms heartbeat","label":"snapshot JSON","status":"implemented","source":"docs/modules/asr.md","tests":["simtest:sync","simtest:subs_rate"],"filter":"snapshot"},{"id":"e.asr.state.snap","level":"L1","kind":"snapshot","module":"asr","from":"asr.state","to":"asr.snapshotagg","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"state / state_seq","returns":"dirty","failure":"stale state","timeout":"20 ms","label":"state_seq","status":"implemented","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates"],"filter":"snapshot"},{"id":"e.asr.wstate","level":"L1","kind":"control","module":"asr","from":"asr.watchdog","to":"asr.state","direction":"forward","sync":"async","caller":"asr.w","callee":"asr.t1","payload":"SoftLeaseWarn / HardLeaseExpired","returns":"event","failure":1012,"timeout":"250 ms tick","label":"hard lease event","status":"implemented","source":{"path":"src/asr/src/session/keepalive.rs","symbol":"next_ping_deadline"},"tests":["simtest:lease"],"filter":"control"},{"id":"e.asr.stats","level":"L1","kind":"snapshot","module":"asr","from":"asr.state","to":"asr.stats","direction":"forward","sync":"async","caller":"asr.t1","callee":"stats","payload":"stats JSON","returns":"read","failure":"指标缺失","timeout":"on demand","label":"reads","status":"implemented","source":{"path":"src/asr/src/abi_v4.rs","symbol":"qwen_asr_stats"},"tests":["dev_probe:stats"],"filter":"snapshot"},{"id":"e.capture.pw.device","level":"L1","kind":"audio","module":"capture","from":"capture.ext.pw","to":"capture.device","direction":"forward","sync":"async","caller":"pw","callee":"capture.rt","payload":"设备采样率 / 声道","returns":"callback","failure":"2001 / 2002","timeout":"RT budget","label":"PCM callback","status":"implemented","source":"docs/contracts/capture.md","tests":["capture:device"],"filter":"audio"},{"id":"e.capture.device.ring","level":"L1","kind":"audio","module":"capture","from":"capture.device","to":"capture.ring","direction":"forward","sync":"sync","caller":"capture.rt","callee":"capture.rt","payload":"PCM","returns":"write","failure":"ring overflow","timeout":"none","label":"write","status":"implemented","source":{"path":"src/capture/src/ring.rs","symbol":"Ring"},"tests":["capture:ring_overflow"],"filter":"audio"},{"id":"e.capture.ring.resampler","level":"L1","kind":"audio","module":"capture","from":"capture.ring","to":"capture.resampler","direction":"forward","sync":"sync","caller":"capture.rt","callee":"capture.rt","payload":"设备采样率 PCM","returns":"16k mono","failure":"xruns","timeout":"RT budget","label":"resample","status":"implemented","source":{"path":"src/capture/src/lib.rs","symbol":"resample"},"tests":["capture:resample"],"filter":"audio"},{"id":"e.capture.resampler.gate","level":"L1","kind":"audio","module":"capture","from":"capture.resampler","to":"capture.gate","direction":"forward","sync":"sync","caller":"capture.rt","callee":"capture.rt","payload":"16k mono S16","returns":"write / hold","failure":"active=0","timeout":"none","label":"gate","status":"implemented","source":{"path":"src/capture/src/lib.rs","symbol":"set_active"},"tests":["capture:set_active"],"filter":"audio"},{"id":"e.capture.gate.feed","level":"L1","kind":"audio","module":"capture","from":"capture.gate","to":"capture.feed","direction":"forward","sync":"async","caller":"capture.rt","callee":"capture.feed","payload":"ring readable","returns":"drain","failure":"xruns","timeout":"drain tick","label":"drain","status":"implemented","source":{"path":"src/capture/src/lib.rs","symbol":"pump_once"},"tests":["capture:frame_conservation"],"filter":"audio"},{"id":"e.capture.feed.port","level":"L1","kind":"audio","module":"capture","from":"capture.feed","to":"capture.port.asr","direction":"forward","sync":"sync","caller":"capture.feed","callee":"capture.feed","payload":"偶数字节 PCM","returns":"0 / 1003 / 1004 / 1001","failure":"1003 / 1004 / 1001","timeout":"none","label":"feed_pcm","status":"implemented","source":{"path":"src/capture/src/lib.rs","symbol":"pump_once"},"tests":["capture:feed_returns"],"filter":"audio"},{"id":"e.capture.feed.stats","level":"L1","kind":"snapshot","module":"capture","from":"capture.feed","to":"capture.stats","direction":"forward","sync":"async","caller":"capture.feed","callee":"stats","payload":"fed/rejected/dropped","returns":"read","failure":"指标缺失","timeout":"on demand","label":"stats","status":"implemented","source":{"path":"src/capture/src/lib.rs","symbol":"stats_json"},"tests":["capture:stats"],"filter":"snapshot"},{"id":"e.capture.ring.stats","level":"L1","kind":"snapshot","module":"capture","from":"capture.ring","to":"capture.stats","direction":"forward","sync":"async","caller":"capture.rt","callee":"stats","payload":"ring_fill_ms / dropped_bytes","returns":"read","failure":"指标缺失","timeout":"on demand","label":"ring stats","status":"implemented","source":{"path":"src/capture/src/ring.rs","symbol":"Ring"},"tests":["capture:stats"],"filter":"snapshot"},{"id":"e.ui.fcitx.controller","level":"L1","kind":"control","module":"ui","from":"ui.port.fcitx","to":"ui.controller","direction":"forward","sync":"async","caller":"fcitx.main","callee":"ui.main","payload":"按下 / 松开 / Esc / 焦点","returns":"accepted","failure":"桥接断开","timeout":"none","label":"hotkey","status":"design","source":"docs/modules/ui.md","tests":["UI 集成测试（计划）"],"filter":"control"},{"id":"e.ui.controller.adapters","level":"L1","kind":"lifecycle","module":"ui","from":"ui.controller","to":"ui.adapters","direction":"forward","sync":"sync","caller":"ui.main","callee":"ui.main","payload":"begin/end/set_active / dispatch","returns":"0 / 1003 / 2001 / 2002","failure":"2001 / 2002 / 1014","timeout":"tail_ms","label":"lifecycle","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"lifecycle"},{"id":"e.ui.adapters.capture","level":"L1","kind":"lifecycle","module":"ui","from":"ui.adapters","to":"ui.port.capture","direction":"forward","sync":"sync","caller":"ui.main","callee":"capture.feed","payload":"begin(task) / end() / set_active","returns":"0 / 1003 / 2001 / 2002","failure":"2001 / 2002 / 1014","timeout":"tail_ms","label":"capture","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"lifecycle"},{"id":"e.ui.adapters.asr","level":"L1","kind":"control","module":"ui","from":"ui.adapters","to":"ui.port.asr","direction":"forward","sync":"sync","caller":"ui.main","callee":"asr.t0","payload":"dispatch(start/stop/cancel/lease)","returns":"0 / 1002 / 1003 / 1004","failure":"1002 / 1003 / 1004 / 1006","timeout":"p99 < 20 µs","label":"dispatch","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"control"},{"id":"e.ui.asr.snapshot","level":"L1","kind":"snapshot","module":"ui","from":"ui.port.asr","to":"ui.snapshot","direction":"forward","sync":"async","caller":"asr.t1","callee":"ui.main","payload":"完整 snapshot JSON","returns":"callback","failure":"旧 seq 丢弃 / truncated","timeout":"20 ms / 500 ms","label":"snapshot","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"snapshot"},{"id":"e.ui.snapshot.composing","level":"L1","kind":"snapshot","module":"ui","from":"ui.snapshot","to":"ui.composing","direction":"forward","sync":"sync","caller":"ui.main","callee":"ui.main","payload":"state / composing / committed_tail","returns":"model update","failure":"stale sid","timeout":"frame","label":"state/text","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"snapshot"},{"id":"e.ui.composing.hud","level":"L1","kind":"snapshot","module":"ui","from":"ui.composing","to":"ui.hud","direction":"forward","sync":"async","caller":"ui.main","callee":"ui.main","payload":"partial / 电平 / 计时","returns":"render","failure":"闪空","timeout":"120–160 ms","label":"partial","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"snapshot"},{"id":"e.ui.composing.workbench","level":"L1","kind":"snapshot","module":"ui","from":"ui.composing","to":"ui.workbench","direction":"forward","sync":"async","caller":"ui.main","callee":"ui.main","payload":"时间线 / 诊断","returns":"render","failure":"乱序","timeout":"frame","label":"timeline","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"snapshot"},{"id":"e.ui.controller.hud","level":"L1","kind":"snapshot","module":"ui","from":"ui.controller","to":"ui.hud","direction":"forward","sync":"async","caller":"ui.main","callee":"ui.main","payload":"UI state","returns":"render","failure":"state 跳变","timeout":"120–160 ms","label":"state","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"snapshot"},{"id":"e.ui.controller.error","level":"L1","kind":"control","module":"ui","from":"ui.controller","to":"ui.error","direction":"forward","sync":"async","caller":"ui.main","callee":"ui.main","payload":"last_error / local error","returns":"present","failure":"文案错配","timeout":"frame","label":"error","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"control"},{"id":"e.ui.error.hud","level":"L1","kind":"control","module":"ui","from":"ui.error","to":"ui.hud","direction":"forward","sync":"async","caller":"ui.main","callee":"ui.main","payload":"用户文案 / 主动作","returns":"render","failure":"自动消失","timeout":0,"label":"user text","status":"design","source":"docs/modules/ui.md","tests":["UI 验收清单（待实现）"],"filter":"control"},{"id":"e.asr.tr.idle.start","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.idle","to":"asr.state.starting","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"dispatch start","returns":"0 accepted","failure":"1003 / 1006 / 1002","timeout":"15 s start timeout","label":"start","event":"start","guard":"state == idle；命令体合法；key/endpoint 可用","action":"校验 JSON → 入队 → 建 WS / run-task → state_seq++","snapshot":"state=starting","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates","simtest:startedge"]},{"id":"e.asr.tr.start.streaming","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.starting","to":"asr.state.streaming","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"TaskStarted","returns":"state_seq++","failure":1008,"timeout":"none","label":"TaskStarted","event":"TaskStarted","guard":"云端任务已建立","action":"开启上行；partial 可出；快照标脏","snapshot":"state=streaming","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:normal"]},{"id":"e.asr.tr.start.finishing","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.starting","to":"asr.state.finishing","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"stop / cancel","returns":"0 accepted","failure":"none","timeout":"1.5 s grace","label":"stop/cancel","event":"stop / cancel","guard":"命令被接受","action":"未开始音频不承诺被识别；尽快收尾","snapshot":"state=finishing","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates"]},{"id":"e.asr.tr.start.failed","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.starting","to":"asr.state.failed","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"auth / network / task-failed / start-timeout","returns":"failed","failure":"1006 / 1007 / 1008","timeout":"15 s","label":"fatal","event":"鉴权/网络/任务失败/15 s 超时","guard":"启动期致命错误","action":"关 WS；last_error 落快照","snapshot":"state=failed; last_error={code,msg}","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:authreject","simtest:startedge"]},{"id":"e.asr.tr.stream.stop","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.streaming","to":"asr.state.finishing","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"dispatch stop","returns":"0 accepted","failure":"none","timeout":"1.5 s grace","label":"stop","event":"stop","guard":"正常松键；capture end 已先执行","action":"flush 残尾 → finish-task → state_seq++","snapshot":"state=finishing","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:nofinish","capture:end_before_stop"]},{"id":"e.asr.tr.stream.cancel","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.streaming","to":"asr.state.finishing","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"dispatch cancel","returns":"0 accepted","failure":"none","timeout":"1.5 s grace","label":"cancel","event":"cancel","guard":"用户取消","action":"丢弃未发送音频 → 尽快收尾","snapshot":"state=finishing","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates"]},{"id":"e.asr.tr.stream.wallclock","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.streaming","to":"asr.state.finishing","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"wallclock 300 s","returns":"finishing","failure":1013,"timeout":"300 s","label":"wallclock","event":"wallclock 300 s","guard":"max_task_ms 到达","action":"last_error=1013；flush → finish","snapshot":"state=finishing; last_error=1013","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:loop"]},{"id":"e.asr.tr.stream.lease","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.streaming","to":"asr.state.finishing","direction":"forward","sync":"async","caller":"asr.w","callee":"asr.t1","payload":"HardLeaseExpired","returns":"finishing","failure":1012,"timeout":"4.5 s","label":"lease hard","event":"租约硬到期","guard":"硬 TTL 4.5 s 到达","action":"last_error=1012；flush → finish；W 不直接改状态","snapshot":"state=finishing; last_error=1012","status":"verified","source":{"path":"src/asr/src/session/keepalive.rs","symbol":"next_ping_deadline"},"tests":["simtest:lease"]},{"id":"e.asr.tr.stream.failed","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.streaming","to":"asr.state.failed","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"TaskFailed / ConnectionLost","returns":"failed","failure":"1008 / 1007","timeout":"idle_timeout","label":"fatal","event":"TaskFailed / ConnectionLost","guard":"活跃期致命错误","action":"关 WS；last_error 落快照","snapshot":"state=failed; last_error","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:normal","simtest:authreject"]},{"id":"e.asr.tr.finish.idle","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.finishing","to":"asr.state.idle","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"TaskFinished","returns":"idle","failure":"none","timeout":"1.5 s grace","label":"TaskFinished","event":"TaskFinished","guard":"收到最终结果","action":"ended_seq 标记结束帧；快照推 idle","snapshot":"state=idle; ended_seq","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:normal"]},{"id":"e.asr.tr.finish.grace","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.finishing","to":"asr.state.idle","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"finish grace 1.5 s","returns":"idle","failure":1009,"timeout":"1.5 s","label":"grace 1.5s","event":"1.5 s 宽限到期","guard":"没等到 task-finished","action":"发 Reset 关链；不保证有 final","snapshot":"state=idle; last_error=1009?","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:nofinish"]},{"id":"e.asr.tr.finish.failed","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.finishing","to":"asr.state.failed","direction":"forward","sync":"async","caller":"asr.t1","callee":"asr.t1","payload":"TaskFailed","returns":"failed","failure":1008,"timeout":"none","label":"TaskFailed","event":"TaskFailed","guard":"服务端任务失败","action":"关 WS；last_error 落快照","snapshot":"state=failed; last_error=1008","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:authreject"]},{"id":"e.asr.tr.failed.idle","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.failed","to":"asr.state.idle","direction":"forward","sync":"async","caller":"asr.t0","callee":"asr.t1","payload":"cancel","returns":"idle","failure":"none","timeout":"none","label":"cancel","event":"cancel","guard":"显式复位","action":"清错；允许重新 start","snapshot":"state=idle; last_error=null","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"TaskState"},"tests":["simtest:cmdstates"]},{"id":"e.asr.tr.idle.noop","level":"L2","kind":"transitions","module":"asr","filter":"control","from":"asr.state.idle","to":"asr.state.idle","direction":"self","sync":"sync","caller":"asr.t0","callee":"asr.t0","payload":"stop / cancel","returns":0,"failure":"none","timeout":"none","label":"no-op","event":"stop / cancel","guard":"当前态 idle","action":"返回 0；不改状态","snapshot":"无","status":"verified","source":{"path":"src/asr/src/state.rs","symbol":"Idle"},"tests":["simtest:cmdstates"]}],"views":{"L0":{"id":"L0","level":"L0","module":null,"label":"System","nodeIds":["mod.fcitx5","mod.ui","mod.capture","mod.asr","ext.dashscope","mod.config","mod.obs","mod.test","mod.build","mod.docs"],"edgeIds":["e.fcitx5.ui","e.ui.capture","e.capture.asr","e.ui.asr","e.asr.ui","e.asr.dashscope","e.config.ui","e.config.asr","e.capture.obs","e.asr.obs","e.test.asr","e.test.capture","e.test.ui","e.build.docs","e.docs.asr"],"bounds":{"x":10,"y":-10,"w":1110,"h":616},"counts":{"nodes":10,"edges":15}},"L1/asr":{"id":"L1/asr","level":"L1","module":"asr","label":"ASR","nodeIds":["asr.port.control","asr.cmd","asr.state","asr.watchdog","asr.port.audio","asr.ingest","asr.uplink","asr.protocol","ext.asr.dashscope","asr.inbound","asr.snapshotagg","asr.port.snapshot","asr.stats","asr.gap"],"edgeIds":["e.asr.control","e.asr.cmdstate","e.asr.audio","e.asr.ingestuplink","e.asr.uplinkproto","e.asr.protocloud","e.asr.cloudinbound","e.asr.inboundsnap","e.asr.snapout","e.asr.state.snap","e.asr.wstate","e.asr.stats"],"bounds":{"x":10,"y":-10,"w":1060,"h":620},"counts":{"nodes":14,"edges":12}},"L1/capture":{"id":"L1/capture","level":"L1","module":"capture","label":"CAPTURE","nodeIds":["capture.ext.pw","capture.device","capture.ring","capture.resampler","capture.gate","capture.feed","capture.port.asr","capture.stats","capture.gap"],"edgeIds":["e.capture.pw.device","e.capture.device.ring","e.capture.ring.resampler","e.capture.resampler.gate","e.capture.gate.feed","e.capture.feed.port","e.capture.feed.stats","e.capture.ring.stats"],"bounds":{"x":10,"y":-10,"w":1240,"h":620},"counts":{"nodes":9,"edges":8}},"L1/ui":{"id":"L1/ui","level":"L1","module":"ui","label":"UI","nodeIds":["ui.port.fcitx","ui.controller","ui.adapters","ui.port.capture","ui.port.asr","ui.snapshot","ui.composing","ui.hud","ui.workbench","ui.error","ui.gap"],"edgeIds":["e.ui.fcitx.controller","e.ui.controller.adapters","e.ui.adapters.capture","e.ui.adapters.asr","e.ui.asr.snapshot","e.ui.snapshot.composing","e.ui.composing.hud","e.ui.composing.workbench","e.ui.controller.hud","e.ui.controller.error","e.ui.error.hud"],"bounds":{"x":10,"y":-10,"w":1060,"h":620},"counts":{"nodes":11,"edges":11}},"L2/asr":{"id":"L2/asr","level":"L2","module":"asr","label":"ASR / TaskState","nodeIds":["asr.state.idle","asr.state.starting","asr.state.streaming","asr.state.finishing","asr.state.failed"],"edgeIds":["e.asr.tr.idle.start","e.asr.tr.start.streaming","e.asr.tr.start.finishing","e.asr.tr.start.failed","e.asr.tr.stream.stop","e.asr.tr.stream.cancel","e.asr.tr.stream.wallclock","e.asr.tr.stream.lease","e.asr.tr.stream.failed","e.asr.tr.finish.idle","e.asr.tr.finish.grace","e.asr.tr.finish.failed","e.asr.tr.failed.idle","e.asr.tr.idle.noop"],"bounds":{"x":10,"y":-10,"w":870,"h":406},"counts":{"nodes":5,"edges":14}}}}</script>
+<script>
+(function(){
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("atlas-data").textContent);
+  const NODE = new Map(DATA.nodes.map(n => [n.id, n]));
+  const EDGE = new Map(DATA.edges.map(e => [e.id, e]));
+  const VIEW = DATA.views;
+  const $ = (s, el=document) => el.querySelector(s);
+  const $$ = (s, el=document) => Array.from(el.querySelectorAll(s));
+  const stage = $("#stage");
+  const mini = $("#mini");
+  const inspector = $("#inspector");
+  const wrapp = $("#canvas-wrap");
+
+  const LAYER_LABELS = {control:"控制", audio:"音频", snapshot:"快照", lifecycle:"生命周期", error:"错误", evidence:"证据"};
+  const CHANNEL_COLORS = {
+    control:"#4D6BFE", audio:"#34C724", snapshot:"#FF8800",
+    lifecycle:"#7B61FF", error:"#F54A45", evidence:"#646A73", transitions:"#7B61FF"
+  };
+  const STATUS_COLORS = {
+    verified:"#34C724", implemented:"#4D6BFE", design:"#9aa3b2",
+    gap:"#F54A45", deprecated:"#9aa3b2", archived:"#9aa3b2", external:"#9aa3b2"
+  };
+
+  const state = {
+    viewKey:"L0", level:"L0", module:null,
+    selected:null, hover:null,
+    search:"", highlight:new Set(),
+    layers:new Set(Object.keys(LAYER_LABELS)),
+    view:{x:0,y:0,k:1},
+    stageW:0, stageH:0,
+    needsFit:true, hasFit:false, justDragged:false
+  };
+
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  }
+  function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+  function statusOf(n){ return (n && (n.rollup || n.status)) || "design"; }
+  function statusLabel(s){ return ({verified:"已验证",implemented:"已实现",design:"设计中",gap:"已知缺口",deprecated:"已废弃",archived:"已归档",external:"外部"})[s] || s; }
+  function statusChip(s, text){
+    return `<span class="status-chip st-${esc(s)}">${esc(text || statusLabel(s))}</span>`;
+  }
+  function viewForItem(item){
+    if(item.level === "L0") return "L0";
+    let module = item.module;
+    if(!module){
+      const obj = item.type === "edge" ? EDGE.get(item.id) : NODE.get(item.id);
+      if(obj){
+        module = obj.module;
+        if(!module && obj.from){ const from = NODE.get(obj.from); module = from && from.module; }
+        if(!module && obj.to){ const to = NODE.get(obj.to); module = to && to.module; }
+      }
+    }
+    module = module || "asr";
+    if(item.level === "L2") return `L2/${module}`;
+    return `L1/${module}`;
+  }
+  function levelName(level){ return ({L0:"System",L1:"Module",L2:"Focus"})[level] || level; }
+  function viewLabel(key){
+    const v = VIEW[key];
+    return v ? v.label : key;
+  }
+
+  /* ---------------- routing ---------------- */
+  function parseHash(){
+    const raw = (location.hash || "").replace(/^#\/?/, "");
+    const parts = raw.split("/").filter(Boolean);
+    if(!parts.length) return {viewKey:"L0", selected:null};
+    if(parts[0] === "L0") return {viewKey:"L0", selected:null};
+    if(parts[0] === "L1" && parts[1]) return {viewKey:`L1/${parts[1]}`, selected:null};
+    if(parts[0] === "L2" && parts[1]){
+      const key = `L2/${parts[1]}`;
+      let selected = null;
+      if(parts[2] === "n" && parts[3]) selected = {type:"node", id:parts[3]};
+      if(parts[2] === "e" && parts[3]) selected = {type:"edge", id:parts[3]};
+      return {viewKey:key, selected};
+    }
+    return {viewKey:"L0", selected:null};
+  }
+  function currentHash(){
+    let h = "#/" + state.level;
+    if(state.level !== "L0" && state.module) h += "/" + state.module;
+    if(state.selected) h += (state.selected.type === "node" ? "/n/" : "/e/") + state.selected.id;
+    return h;
+  }
+  function syncHash(){
+    const h = currentHash();
+    if(location.hash !== h) history.replaceState(null, "", h);
+  }
+  function go(viewKey, selected=null, fit=true){
+    if(!VIEW[viewKey]) return;
+    const v = VIEW[viewKey];
+    state.viewKey = viewKey;
+    state.level = v.level;
+    state.module = v.module;
+    state.selected = selected;
+    state.needsFit = fit;
+    render();
+    syncHash();
+  }
+  function select(kind, id){
+    if((kind === "node" && !NODE.has(id)) || (kind === "edge" && !EDGE.has(id))) return;
+    state.selected = {type:kind, id};
+    renderStage(currentNodes(), currentEdges());
+    renderInspector();
+    syncHash();
+  }
+  function clearSelect(){
+    state.selected = null;
+    renderStage(currentNodes(), currentEdges());
+    renderInspector();
+    syncHash();
+  }
+
+  /* ---------------- view helpers ---------------- */
+  function currentNodes(){
+    const v = VIEW[state.viewKey];
+    return v ? v.nodeIds.map(id => NODE.get(id)).filter(Boolean) : [];
+  }
+  function currentEdges(){
+    const v = VIEW[state.viewKey];
+    if(!v) return [];
+    return v.edgeIds.map(id => EDGE.get(id)).filter(Boolean)
+      .filter(e => state.layers.has(e.filter || e.kind));
+  }
+
+  function setStageSize(){
+    const w = wrapp.clientWidth || 800;
+    const h = wrapp.clientHeight || 600;
+    state.stageW = w; state.stageH = h;
+    stage.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  }
+
+  function fitView(){
+    const v = VIEW[state.viewKey];
+    if(!v || !state.stageW || !state.stageH) return;
+    const b = v.bounds;
+    const pad = state.level === "L2" ? 38 : 62;
+    const before = state.view.k;
+    const k = clamp(Math.min((state.stageW - pad*2) / b.w, (state.stageH - pad*2) / b.h), 0.22, 1.55);
+    state.view.k = k;
+    state.view.x = -(b.x * k) + (state.stageW - b.w * k) / 2;
+    state.view.y = -(b.y * k) + (state.stageH - b.h * k) / 2;
+    state.hasFit = true;
+    if(state.level === "L2" && (before >= 1.45) !== (k >= 1.45)){
+      renderStage(currentNodes(), currentEdges());
+    } else {
+      applyTransform();
+    }
+  }
+
+  function applyTransform(){
+    const vp = $("#viewport");
+    if(vp) vp.setAttribute("transform", `translate(${state.view.x} ${state.view.y}) scale(${state.view.k})`);
+    renderMinimap();
+  }
+
+  /* ---------------- svg defs ---------------- */
+  function defs(){
+    return Object.keys(CHANNEL_COLORS).map(ch => {
+      const c = CHANNEL_COLORS[ch];
+      return `<marker id="arrow-${ch}" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+        <path d="M0,0 L8,4 L0,8 Z" fill="${c}"></path>
+      </marker>`;
+    }).join("");
+  }
+
+  function shapeSvg(n, selected, matched){
+    const w = n.w, h = n.h;
+    const cls = `node ${n.kind} ${n.status === "gap" ? "gap" : ""} ${selected ? "selected" : ""} ${matched ? "match" : ""}`;
+    let shape = "";
+    if(n.kind === "module") shape = `<rect class="shape" width="${w}" height="${h}" rx="12"></rect>`;
+    else if(n.kind === "queue") shape = `<rect class="shape" width="${w}" height="${h}" rx="10"></rect><line x1="0" y1="12" x2="${w}" y2="12" stroke="#f2d3a8"></line><line x1="0" y1="${h-12}" x2="${w}" y2="${h-12}" stroke="#f2d3a8"></line>`;
+    else if(n.kind === "state") shape = `<rect class="shape" width="${w}" height="${h}" rx="${h/2}"></rect>`;
+    else if(n.kind === "port") shape = `<rect class="shape" width="${w}" height="${h}" rx="4"></rect>`;
+    else if(n.kind === "external_service") shape = `<path class="shape" d="M 10 0 H ${w-10} L ${w} ${h/2} L ${w-10} ${h} H 10 L 0 ${h/2} Z"></path>`;
+    else shape = `<rect class="shape" width="${w}" height="${h}" rx="8"></rect>`;
+
+    const isCenter = n.kind === "port" || n.kind === "state" || n.kind === "external_service";
+    const nameMax = n.kind === "module" ? 18 : (isCenter ? 15 : Math.max(14, Math.min(25, Math.floor(w / 7.6))));
+    const labelMax = Math.max(12, Math.min(26, Math.floor(w / 7.2)));
+    const nameLines = wrap(n.name || "", nameMax).slice(0, 2);
+    const subLines = n.label ? wrap(n.label, labelMax).slice(0, 2) : [];
+    let text = "";
+    if(isCenter){
+      const oneLine = h / 2 - (subLines.length ? 1 : 0) + 4;
+      text = nameLines.map((line,i) => `<text class="name" x="${w/2}" y="${oneLine + i*14}" text-anchor="middle">${esc(line)}</text>`).join("");
+      const sy = oneLine + nameLines.length * 13 + 3;
+      text += subLines.slice(0,1).map((line,i) => `<text class="sub" x="${w/2}" y="${sy + i*13}" text-anchor="middle">${esc(line)}</text>`).join("");
+    } else {
+      const y0 = n.kind === "module" ? 24 : 20;
+      text = nameLines.map((line,i) => `<text class="name" x="12" y="${y0 + i*14}">${esc(line)}</text>`).join("");
+      const sy = y0 + nameLines.length * 14 + 4;
+      text += subLines.map((line,i) => `<text class="sub" x="12" y="${sy + i*13}">${esc(line)}</text>`).join("");
+    }
+    const st = statusOf(n);
+    return `<g class="${cls}" data-node-id="${esc(n.id)}" transform="translate(${n.x} ${n.y})">
+      ${shape}${text}<circle class="status-dot st-${esc(st)}" cx="${w-10}" cy="10" r="4"></circle>
+      <title>${esc(n.name)} — ${esc(n.summary || n.label || "")}</title>
+    </g>`;
+  }
+
+  function wrap(text, max){
+    const raw = String(text || "");
+    if(raw.length <= max) return [raw];
+    if(/\s/.test(raw)){
+      const words = raw.split(/\s+/).filter(Boolean);
+      const lines = [];
+      let line = "";
+      for(const word of words){
+        if(!line){ line = word; continue; }
+        if((line + " " + word).length <= max){ line += " " + word; }
+        else { lines.push(line); line = word; }
+      }
+      if(line) lines.push(line);
+      return lines.flatMap(l => {
+        const chars = Array.from(l);
+        if(chars.length <= max) return [l];
+        const chunks = [];
+        for(let i=0;i<chars.length;i+=max) chunks.push(chars.slice(i,i+max).join(""));
+        return chunks;
+      });
+    }
+    const chars = Array.from(raw);
+    const lines = [];
+    for(let i=0;i<chars.length;i+=max) lines.push(chars.slice(i,i+max).join(""));
+    return lines;
+  }
+
+  function edgeColorKey(e){
+    if(e.kind === "transitions") return "transitions";
+    return e.filter || e.kind || "control";
+  }
+
+  function edgePath(e, offset){
+    const a = NODE.get(e.from), b = NODE.get(e.to);
+    if(!a || !b) return null;
+    if(e.direction === "self" || a.id === b.id){
+      const x1 = a.x + a.w*0.78, y1 = a.y;
+      const x2 = a.x + a.w*0.22, y2 = a.y;
+      const p1x=x1+46,p1y=y1-70,p2x=x2-46,p2y=y2-70;
+      return {d:`M ${x1} ${y1} C ${p1x} ${p1y}, ${p2x} ${p2y}, ${x2} ${y2}`, lx:(x1+x2)/2, ly:y1-40};
+    }
+    const dx = b.cx - a.cx, dy = b.cy - a.cy;
+    if(state.level === "L2"){
+      const uEdges = ["e.asr.tr.start.finishing","e.asr.tr.finish.idle","e.asr.tr.finish.grace"];
+      if(uEdges.includes(e.id)){
+        const right = dx >= 0;
+        const x1 = right ? a.x + a.w : a.x;
+        const y1 = a.cy + offset * 0.55;
+        const x2 = right ? b.x : b.x + b.w;
+        const y2 = b.cy + offset * 0.55;
+        const lane = Math.max(a.y + a.h, b.y + b.h) + 70 + Math.abs(offset) * 0.35;
+        return {d:`M ${x1} ${y1} C ${x1} ${lane}, ${x2} ${lane}, ${x2} ${y2}`,
+                lx:(x1+x2)/2, ly:lane};
+      }
+      if(e.id !== "e.asr.tr.failed.idle"){
+        const vertical = Math.abs(dy) > Math.abs(dx);
+        let x1,y1,x2,y2;
+        if(vertical){
+          const down = dy >= 0;
+          x1 = a.cx + offset * 0.55;
+          y1 = down ? a.y + a.h : a.y;
+          x2 = b.cx + offset * 0.55;
+          y2 = down ? b.y : b.y + b.h;
+        } else {
+          const right = dx >= 0;
+          x1 = right ? a.x + a.w : a.x;
+          y1 = a.cy + offset * 0.55;
+          x2 = right ? b.x : b.x + b.w;
+          y2 = b.cy + offset * 0.55;
+        }
+        return {d:`M ${x1} ${y1} L ${x2} ${y2}`, lx:(x1+x2)/2, ly:(y1+y2)/2};
+      }
+    }
+    let x1,y1,x2,y2,c1x,c1y,c2x,c2y;
+    if(Math.abs(dx) >= Math.abs(dy)){
+      const right = dx >= 0;
+      x1 = right ? a.x + a.w : a.x;
+      y1 = a.cy;
+      x2 = right ? b.x : b.x + b.w;
+      y2 = b.cy;
+      const near = Math.abs(dx) <= (a.w + b.w) / 2 + 80;
+      let bend = 0;
+      if(!near && state.level === "L0"){
+        // L0: long horizontal edges arc below the module row so they do not cut
+        // through an intermediate module card. Reverse edges get a little more
+        // room so the two directions stay distinct.
+        bend = 86 + (a.cx > b.cx ? 44 : 0);
+      } else if(state.level === "L2" && ["e.asr.tr.start.finishing","e.asr.tr.finish.idle","e.asr.tr.finish.grace"].includes(e.id)){
+        // L2: the two "shortcut" transitions would otherwise cut through the
+        // streaming state; route them below the main spine.
+        bend = 90;
+      }
+      c1x = x1 + (x2-x1)*0.42; c1y = y1 + offset + bend;
+      c2x = x2 - (x2-x1)*0.42; c2y = y2 + offset + bend;
+    } else {
+      const down = dy >= 0;
+      x1 = a.cx; y1 = down ? a.y + a.h : a.y;
+      x2 = b.cx; y2 = down ? b.y : b.y + b.h;
+      c1x = x1 + offset; c1y = y1 + (y2-y1)*0.42;
+      c2x = x2 + offset; c2y = y2 - (y2-y1)*0.42;
+    }
+    const t = 0.5;
+    const lx = 0.125*x1 + 0.375*c1x + 0.375*c2x + 0.125*x2;
+    const ly = 0.125*y1 + 0.375*c1y + 0.375*c2y + 0.125*y2;
+    return {d:`M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`, lx, ly};
+  }
+
+  function edgeGap(e){
+    const a = NODE.get(e.from), b = NODE.get(e.to);
+    if(!a || !b) return 0;
+    const dx = b.cx - a.cx, dy = b.cy - a.cy;
+    if(Math.abs(dx) >= Math.abs(dy)){
+      return Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w), 0);
+    }
+    return Math.max(b.y - (a.y + a.h), a.y - (b.y + b.h), 0);
+  }
+
+  function textWidth(text){
+    return Array.from(String(text)).reduce((w,ch) => w + (/[\u3400-\u9fff]/.test(ch) ? 10.5 : 6.2), 0) + 8;
+  }
+  function labelHitsNode(text, lx, ly){
+    const w = textWidth(text), h = 15;
+    for(const n of currentNodes()){
+      if(lx - w/2 < n.x + n.w + 4 && lx + w/2 > n.x - 4 &&
+         ly - h/2 < n.y + n.h + 4 && ly + h/2 > n.y - 4) return true;
+    }
+    return false;
+  }
+
+  function edgesSvg(edges){
+    const groups = new Map();
+    for(const e of edges){
+      const key = e.from + "->" + e.to;
+      if(!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    let out = "";
+    for(const e of edges){
+      const group = groups.get(e.from + "->" + e.to) || [e];
+      const idx = group.indexOf(e);
+      const offset = (idx - (group.length-1)/2) * 34;
+      const geo = edgePath(e, offset);
+      if(!geo) continue;
+      const colorKey = edgeColorKey(e);
+      const sel = state.selected && state.selected.type === "edge" && state.selected.id === e.id;
+      const matched = state.highlight.has(e.id);
+      const label = shortLabel(e.label || e.kind || "", 20);
+      const showLabel = sel || matched || (
+        state.level === "L2"
+          ? state.view.k >= 1.45
+          : edgeGap(e) >= 56
+      ) && !labelHitsNode(label, geo.lx, geo.ly);
+      out += `<path class="edge-hit" data-edge-id="${esc(e.id)}" d="${geo.d}"></path>`;
+      out += `<path class="edge edge-${colorKey} ${sel ? "selected" : ""} ${matched ? "match" : ""}" data-edge-id="${esc(e.id)}" d="${geo.d}" marker-end="url(#arrow-${colorKey})"></path>`;
+      if(showLabel) out += `<text class="edge-label ${sel ? "selected" : ""}" x="${geo.lx}" y="${geo.ly}" data-edge-id="${esc(e.id)}">${esc(label)}</text>`;
+    }
+    return out;
+  }
+  function shortLabel(s, max){
+    const chars = Array.from(String(s));
+    return chars.length > max ? chars.slice(0,max-1).join("") + "…" : chars.join("");
+  }
+
+  function frameSvg(){
+    const v = VIEW[state.viewKey];
+    if(!v) return "";
+    if(state.level === "L0"){
+      return `<text class="frame-label" x="18" y="24">SYSTEM / L0</text><text class="frame-sub" x="18" y="40">模块边界与公共契约；双击模块下钻</text>`;
+    }
+    const b = v.bounds;
+    const sub = state.level === "L2"
+      ? "TaskState 五态 · 滚轮放大显示转换标签 · 选中箭头看 event/guard/action"
+      : "模块边界 · 组件 · 线程 · 队列 · 状态主脊";
+    return `<g class="module-frame">
+      <rect x="${b.x+10}" y="${b.y+36}" width="${b.w-20}" height="${b.h-52}" rx="18" fill="#ffffff" fill-opacity=".45" stroke="#cfd6e3" stroke-width="1.3"></rect>
+      <text class="frame-label" x="${b.x+26}" y="${b.y+24}">${esc(state.level)} / ${esc(v.label)}</text>
+      <text class="frame-sub" x="${b.x+26}" y="${b.y+40}">${esc(sub)}</text>
+    </g>`;
+  }
+
+  function renderStage(nodes, edges){
+    const v = VIEW[state.viewKey];
+    if(!v){
+      stage.innerHTML = `<text x="40" y="40" fill="#646A73">No view</text>`;
+      return;
+    }
+    const defsHtml = `<defs>${defs()}</defs>`;
+    const nodesHtml = nodes.map(n => shapeSvg(n,
+      state.selected && state.selected.type === "node" && state.selected.id === n.id,
+      state.highlight.has(n.id)
+    )).join("");
+    stage.innerHTML = `${defsHtml}<g id="viewport">${frameSvg()}<g id="edges">${edgesSvg(edges)}</g><g id="nodes">${nodesHtml}</g></g>`;
+    applyTransform();
+  }
+
+  /* ---------------- inspector ---------------- */
+  function kv(label, value){
+    if(value == null || value === "" || value === false) return "";
+    if(Array.isArray(value)){
+      if(!value.length) return "";
+      return `<dt>${esc(label)}</dt><dd>${value.map(v => `<span class="chip">${esc(v)}</span>`).join(" ")}</dd>`;
+    }
+    return `<dt>${esc(label)}</dt><dd>${value}</dd>`;
+  }
+  function sourceHtml(src){
+    if(!src) return "";
+    if(typeof src === "string") return `<code>${esc(src)}</code>`;
+    return `<code>${esc(src.path || "")}${src.symbol ? " :: " + esc(src.symbol) : ""}</code>`;
+  }
+  function section(title, body){
+    if(!body) return "";
+    return `<section class="sec"><h3>${esc(title)}</h3>${body}</section>`;
+  }
+
+  const MATRIX_COLS = [
+    {key:"start", label:"start", match:e => e.event === "start"},
+    {key:"taskStarted", label:"TaskStarted", match:e => e.event === "TaskStarted"},
+    {key:"stop", label:"stop / cancel", match:e => /stop|cancel/i.test(e.event)},
+    {key:"wallclock", label:"wallclock", match:e => /wallclock/i.test(e.event)},
+    {key:"lease", label:"租约硬到期", match:e => /租约|lease/i.test(e.event)},
+    {key:"fatal", label:"失败 / 断连", match:e => /失败|TaskFailed|ConnectionLost|fatal|超时/i.test(e.event)},
+    {key:"finished", label:"TaskFinished", match:e => e.event === "TaskFinished"},
+    {key:"grace", label:"1.5 s 宽限", match:e => /宽限|grace/i.test(e.event)}
+  ];
+  function matrixHtml(){
+    const states = ["asr.state.idle","asr.state.starting","asr.state.streaming","asr.state.finishing","asr.state.failed"].map(id => NODE.get(id)).filter(Boolean);
+    const transitions = DATA.edges.filter(e => e.kind === "transitions");
+    const head = MATRIX_COLS.map(c => `<th>${esc(c.label)}</th>`).join("");
+    const rows = states.map(st => {
+      const cells = MATRIX_COLS.map(c => {
+        const hits = transitions.filter(e => e.from === st.id && c.match(e));
+        if(!hits.length) return `<td class="empty">·</td>`;
+        const targets = hits.map(e => {
+          const to = NODE.get(e.to);
+          const fail = /failed/i.test(e.to) ? " fail" : "";
+          return `<button class="hit${fail}" data-matrix-edge="${esc(e.id)}">${esc(to ? to.name : e.to)}</button>`;
+        }).join(" ");
+        return `<td>${targets}</td>`;
+      }).join("");
+      return `<tr><th>${esc(st.name)}</th>${cells}</tr>`;
+    }).join("");
+    return `<div class="matrix-note">行是当前 TaskState，列是事件；格子是目标状态，点击定位转换。</div>
+      <div class="matrix-wrap"><table class="matrix"><thead><tr><th>state</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  function renderInspector(){
+    if(!state.selected){
+      const v = VIEW[state.viewKey];
+      const counts = v ? v.counts : {nodes:0, edges:0};
+      const gaps = DATA.nodes.filter(n => n.status === "gap").length;
+      inspector.innerHTML = `
+        <div class="insp-head"><h2>${esc(v ? v.label : "Atlas")}</h2><span class="kind">${esc(state.level)}</span></div>
+        <div class="insp-sub">${counts.nodes} 个节点 · ${counts.edges} 条边 · ${gaps} 个已知缺口</div>
+        <div class="empty">
+          选中节点或边查看五段检查器：Identity / Contract / Runtime / Failure / Evidence。
+          <br><br>双击节点下钻；Esc 返回上一层；搜索会跨层级定位符号、错误码和状态。
+        </div>
+        ${section("当前层级", `<div class="note">${esc(levelName(state.level))} · ${esc(v ? v.label : "")}<br>${esc(v ? v.subtitle || "" : "")}</div>`)}
+        ${state.level === "L2" ? section("状态 × 事件矩阵", matrixHtml()) : ""}
+      `;
+      return;
+    }
+    if(state.selected.type === "node"){
+      const n = NODE.get(state.selected.id);
+      if(!n){ renderInspector(); return; }
+      const st = statusOf(n);
+      const drill = n.drill || (n.level === "L0" && n.kind === "module" && VIEW[`L1/${n.module}`] ? `L1/${n.module}` : null);
+      const identity = [
+        kv("id", `<code>${esc(n.id)}</code>`),
+        kv("level", esc(n.level)),
+        kv("kind", esc(n.kind)),
+        kv("module", esc(n.module || "")),
+        kv("parent", n.parent ? `<code>${esc(n.parent)}</code>` : ""),
+        kv("status", statusChip(st)),
+        n.rollup && n.rollup !== n.status ? kv("rollup", statusChip(n.rollup, "子节点上卷")) : ""
+      ].join("");
+      const contract = [
+        kv("summary", esc(n.summary || "")),
+        kv("contract", n.contract ? `<code>${esc(n.contract)}</code>` : ""),
+        kv("states", n.states || ""),
+        kv("composite", n.composite || ""),
+        kv("thread", n.thread ? `<code>${esc(n.thread)}</code>` : "")
+      ].join("");
+      const runtime = [
+        kv("kind", esc(n.kind)),
+        kv("thread", n.thread ? `<code>${esc(n.thread)}</code>` : ""),
+        kv("level", esc(n.level))
+      ].join("");
+      const failure = n.notes ? `<div class="note">${esc(n.notes)}</div>` : "";
+      const evidence = [
+        n.source ? kv("source", sourceHtml(n.source)) : "",
+        n.tests ? kv("tests", n.tests) : "",
+        n.adrs ? kv("adrs", n.adrs) : "",
+        kv("verified_commit", `<code>${esc(DATA.meta.verified_commit || "")}</code>`)
+      ].join("");
+      inspector.innerHTML = `
+        <div class="insp-head"><h2>${esc(n.name)}</h2><span class="kind">${esc(n.kind)}</span></div>
+        <div class="insp-sub">${esc(n.label || "")}</div>
+        <div class="btnrow">
+          ${drill ? `<button class="insp-btn primary" data-drill="${esc(drill)}">下钻</button>` : ""}
+          <button class="insp-btn" data-copy="1">复制深链接</button>
+          <button class="insp-btn" data-clear="1">清除选择</button>
+        </div>
+        ${section("Identity", `<dl class="kv">${identity}</dl>`)}
+        ${section("Contract", `<dl class="kv">${contract}</dl>`)}
+        ${section("Runtime", `<dl class="kv">${runtime}</dl>`)}
+        ${section("Failure", failure)}
+        ${section("Evidence", `<dl class="kv">${evidence}</dl>`)}
+      `;
+      return;
+    }
+    const e = EDGE.get(state.selected.id);
+    if(!e){ renderInspector(); return; }
+    const identity = [
+      kv("id", `<code>${esc(e.id)}</code>`),
+      kv("level", esc(e.level)),
+      kv("kind", esc(e.kind)),
+      kv("filter", esc(e.filter || e.kind)),
+      kv("from", `<code>${esc(e.from)}</code>`),
+      kv("to", `<code>${esc(e.to)}</code>`),
+      kv("direction", esc(e.direction)),
+      kv("status", statusChip(e.status))
+    ].join("");
+    const contract = [
+      kv("payload", esc(e.payload || "")),
+      kv("returns", esc(e.returns || "")),
+      kv("failure", esc(e.failure || ""))
+    ].join("");
+    const runtime = [
+      kv("sync", esc(e.sync)),
+      kv("caller", e.caller ? `<code>${esc(e.caller)}</code>` : ""),
+      kv("callee", e.callee ? `<code>${esc(e.callee)}</code>` : ""),
+      kv("timeout", esc(e.timeout || ""))
+    ].join("");
+    const trans = e.kind === "transitions" ? [
+      kv("event", esc(e.event || "")),
+      kv("guard", esc(e.guard || "")),
+      kv("action", esc(e.action || "")),
+      kv("snapshot", esc(e.snapshot || ""))
+    ].join("") : "";
+    const failure = e.failure ? `<div class="note">${esc(e.failure)}</div>` : "";
+    const evidence = [
+      e.source ? kv("source", sourceHtml(e.source)) : "",
+      e.tests ? kv("tests", e.tests) : "",
+      e.adrs ? kv("adrs", e.adrs) : "",
+      kv("verified_commit", `<code>${esc(DATA.meta.verified_commit || "")}</code>`)
+    ].join("");
+    inspector.innerHTML = `
+      <div class="insp-head"><h2>${esc(e.label || e.kind)}</h2><span class="kind">${esc(e.kind)}</span></div>
+      <div class="insp-sub">${esc(e.from)} → ${esc(e.to)}</div>
+      <div class="btnrow">
+        <button class="insp-btn" data-copy="1">复制深链接</button>
+        <button class="insp-btn" data-clear="1">清除选择</button>
+      </div>
+      ${section("Identity", `<dl class="kv">${identity}</dl>`)}
+      ${section("Contract", `<dl class="kv">${contract}</dl>`)}
+      ${section("Runtime", `<dl class="kv">${runtime}</dl>`)}
+      ${trans ? section("Transition", `<dl class="kv">${trans}</dl>`) : ""}
+      ${section("Failure", failure)}
+      ${section("Evidence", `<dl class="kv">${evidence}</dl>`)}
+    `;
+  }
+
+  /* ---------------- breadcrumb / meta / layers ---------------- */
+  function renderCrumb(){
+    const items = [{label:"System", key:"L0"}];
+    if(state.level === "L1" || state.level === "L2"){
+      items.push({label: state.module ? state.module.toUpperCase() : viewLabel(state.viewKey), key:`L1/${state.module}`});
+    }
+    if(state.level === "L2") items.push({label:"TaskState", key:"L2/asr"});
+    $("#crumb").innerHTML = items.map((it,i) => {
+      const isLast = i === items.length - 1;
+      return (i ? `<span class="sep">/</span>` : "") + (isLast
+        ? `<span class="current">${esc(it.label)}</span>`
+        : `<button data-crumb="${esc(it.key)}">${esc(it.label)}</button>`);
+    }).join("");
+    $("#crumb").onclick = (ev) => {
+      const b = ev.target.closest("[data-crumb]");
+      if(b) go(b.dataset.crumb);
+    };
+  }
+  function renderMeta(){
+    $("#meta").innerHTML = `<strong>${esc(DATA.meta.project)} ${esc(DATA.meta.version)}</strong><br>
+      schema v${esc(DATA.meta.schema_version)} · ${esc(DATA.meta.verified_commit || "no commit")}`;
+  }
+  function renderLayers(){
+    $("#layers").innerHTML = Object.entries(LAYER_LABELS).map(([k,v]) => `
+      <label class="layer"><input type="checkbox" data-layer="${k}" ${state.layers.has(k) ? "checked" : ""}>${esc(v)}</label>
+    `).join("");
+    $("#layers").onchange = (ev) => {
+      const cb = ev.target.closest("[data-layer]");
+      if(!cb) return;
+      if(cb.checked) state.layers.add(cb.dataset.layer);
+      else state.layers.delete(cb.dataset.layer);
+      renderStage(currentNodes(), currentEdges());
+    };
+  }
+  function renderPill(){
+    const v = VIEW[state.viewKey];
+    $("#level-pill").innerHTML = `<b>${esc(state.level)}</b> ${esc(v ? v.label : "")} · ${v ? v.counts.nodes : 0} nodes`;
+  }
+  function renderLegendStatic(){
+    const items = [
+      ["control","控制"],["audio","音频"],["snapshot","快照"],["lifecycle","生命周期"],["error","错误"],["evidence","证据"]
+    ];
+    $("#legend").innerHTML = items.map(([k,t]) => `<span><i style="background:${CHANNEL_COLORS[k]}"></i>${t}</span>`).join("");
+  }
+
+  /* ---------------- minimap ---------------- */
+  function renderMinimap(){
+    const v = VIEW[state.viewKey];
+    if(!v){ mini.innerHTML = ""; return; }
+    const W=180,H=120,b=v.bounds;
+    const s = Math.min((W-16)/b.w, (H-16)/b.h);
+    const ox = (W - b.w*s)/2 - b.x*s;
+    const oy = (H - b.h*s)/2 - b.y*s;
+    const nodes = currentNodes();
+    let html = "";
+    for(const n of nodes){
+      const st = statusOf(n);
+      html += `<rect class="mini-node st-${esc(st)}" x="${ox+n.x*s}" y="${oy+n.y*s}" width="${Math.max(2,n.w*s)}" height="${Math.max(2,n.h*s)}" rx="1"></rect>`;
+    }
+    const vx = (-state.view.x)/state.view.k;
+    const vy = (-state.view.y)/state.view.k;
+    const vw = state.stageW/state.view.k;
+    const vh = state.stageH/state.view.k;
+    html += `<rect class="mini-view" x="${ox+vx*s}" y="${oy+vy*s}" width="${vw*s}" height="${vh*s}"></rect>`;
+    mini.innerHTML = html;
+  }
+  function miniClick(ev){
+    const v = VIEW[state.viewKey];
+    if(!v) return;
+    const r = mini.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * 180;
+    const py = (ev.clientY - r.top) / r.height * 120;
+    const W=180,H=120,b=v.bounds;
+    const s = Math.min((W-16)/b.w, (H-16)/b.h);
+    const ox = (W - b.w*s)/2 - b.x*s;
+    const oy = (H - b.h*s)/2 - b.y*s;
+    const cx = (px - ox)/s;
+    const cy = (py - oy)/s;
+    state.view.x = state.stageW/2 - cx*state.view.k;
+    state.view.y = state.stageH/2 - cy*state.view.k;
+    applyTransform();
+  }
+
+  /* ---------------- search ---------------- */
+  function textOf(obj){
+    return JSON.stringify(obj).toLowerCase();
+  }
+  function searchAll(q){
+    const needle = q.trim().toLowerCase();
+    if(!needle) return [];
+    const out = [];
+    for(const n of DATA.nodes){
+      if(textOf(n).includes(needle)) out.push({type:"node", id:n.id, label:n.name, sub:n.label || "", level:n.level, module:n.module || ""});
+    }
+    for(const e of DATA.edges){
+      if(textOf(e).includes(needle)) out.push({type:"edge", id:e.id, label:e.label || e.kind, sub:`${e.from} → ${e.to}`, level:e.level, module:e.module || ""});
+    }
+    out.sort((a,b) => (a.level === b.level ? 0 : a.level.localeCompare(b.level)) || (a.type === b.type ? 0 : a.type === "node" ? -1 : 1));
+    return out;
+  }
+  function renderSearchResults(items){
+    const box = $("#search-results");
+    if(!items.length){ box.classList.remove("show"); box.innerHTML = ""; return; }
+    box.innerHTML = items.slice(0, 14).map(it => `
+      <button class="search-item" data-rel="${it.type}:${esc(it.id)}">
+        <span class="level-tag">${esc(it.level)}</span>
+        <span>${esc(it.label)}</span>
+        <span class="path">${esc(it.sub || "")}</span>
+      </button>
+    `).join("");
+    box.classList.add("show");
+  }
+  function jumpToItem(it){
+    go(viewForItem(it), {type:it.type, id:it.id}, true);
+    $("#search-results").classList.remove("show");
+  }
+
+  /* ---------------- events ---------------- */
+  let nodeClickTimer = null;
+  stage.addEventListener("click", (ev) => {
+    const n = ev.target.closest("[data-node-id]");
+    if(n){
+      ev.stopPropagation();
+      const id = n.dataset.nodeId;
+      // Delay selection so the same node element survives long enough for dblclick.
+      // The old immediate re-render replaced the DOM after the first click and
+      // made "double-click to drill" physically impossible.
+      if(nodeClickTimer) clearTimeout(nodeClickTimer);
+      nodeClickTimer = setTimeout(() => { nodeClickTimer = null; select("node", id); }, 190);
+      return;
+    }
+    const e = ev.target.closest("[data-edge-id]");
+    if(e){ ev.stopPropagation(); select("edge", e.dataset.edgeId); return; }
+    if(nodeClickTimer){ clearTimeout(nodeClickTimer); nodeClickTimer = null; }
+    if(!state.justDragged) clearSelect();
+  });
+  stage.addEventListener("dblclick", (ev) => {
+    const n = ev.target.closest("[data-node-id]");
+    if(!n) return;
+    if(nodeClickTimer){ clearTimeout(nodeClickTimer); nodeClickTimer = null; }
+    ev.preventDefault(); ev.stopPropagation();
+    const node = NODE.get(n.dataset.nodeId);
+    if(!node) return;
+    if(node.drill){ go(node.drill, null, true); return; }
+    if(node.level === "L0" && node.kind === "module"){
+      const key = `L1/${node.module}`;
+      if(VIEW[key]) go(key, null, true);
+      else toast(`${node.name} 的 L1 视图不在 V1 范围`);
+    }
+  });
+  let drag = null;
+  stage.addEventListener("pointerdown", (ev) => {
+    if(ev.target.closest("[data-node-id],[data-edge-id]")) return;
+    drag = {sx:ev.clientX, sy:ev.clientY, vx:state.view.x, vy:state.view.y, moved:false};
+    state.justDragged = false;
+    stage.setPointerCapture(ev.pointerId);
+  });
+  stage.addEventListener("pointermove", (ev) => {
+    if(!drag) return;
+    const dx = ev.clientX - drag.sx, dy = ev.clientY - drag.sy;
+    if(Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    state.view.x = drag.vx + dx;
+    state.view.y = drag.vy + dy;
+    applyTransform();
+  });
+  stage.addEventListener("pointerup", (ev) => {
+    if(drag && drag.moved) state.justDragged = true;
+    drag = null;
+    try{ stage.releasePointerCapture(ev.pointerId); }catch(_){}
+    setTimeout(()=>{ state.justDragged = false; }, 120);
+  });
+  stage.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const r = stage.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    const k0 = state.view.k;
+    const k1 = clamp(k0 * (ev.deltaY < 0 ? 1.12 : 0.89), 0.16, 3.6);
+    const cx = (mx - state.view.x) / k0;
+    const cy = (my - state.view.y) / k0;
+    state.view.k = k1;
+    state.view.x = mx - cx * k1;
+    state.view.y = my - cy * k1;
+    if(state.level === "L2" && (k0 >= 1.45) !== (k1 >= 1.45)){
+      renderStage(currentNodes(), currentEdges());
+    } else {
+      applyTransform();
+    }
+  }, {passive:false});
+
+  $("#fit").addEventListener("click", (ev) => { ev.stopPropagation(); fitView(); });
+  $("#search").addEventListener("input", (ev) => {
+    state.search = ev.target.value;
+    const items = searchAll(state.search);
+    state.highlight = new Set(items.slice(0,40).map(it => it.id));
+    renderSearchResults(items);
+    renderStage(currentNodes(), currentEdges());
+  });
+  $("#search").addEventListener("keydown", (ev) => {
+    if(ev.key === "Enter"){
+      const first = $("#search-results .search-item");
+      if(first) first.click();
+    }
+    if(ev.key === "Escape"){
+      ev.target.value = ""; state.search = ""; state.highlight.clear();
+      renderSearchResults([]); renderStage(currentNodes(), currentEdges());
+    }
+  });
+  $("#search-results").addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-rel]");
+    if(!b) return;
+    const [type,id] = b.dataset.rel.split(":");
+    jumpToItem({type, id});
+  });
+  inspector.addEventListener("click", (ev) => {
+    const m = ev.target.closest("[data-matrix-edge]");
+    if(m){ select("edge", m.dataset.matrixEdge); return; }
+    const b = ev.target.closest("[data-drill]");
+    if(b){ go(b.dataset.drill, null, true); return; }
+    if(ev.target.closest("[data-copy]")){ copyLink(); return; }
+    if(ev.target.closest("[data-clear]")){ state.selected = null; renderStage(currentNodes(), currentEdges()); renderInspector(); syncHash(); return; }
+  });
+  mini.addEventListener("click", miniClick);
+  window.addEventListener("keydown", (ev) => {
+    if(ev.key !== "Escape") return;
+    if(state.selected){ state.selected = null; renderStage(currentNodes(), currentEdges()); renderInspector(); syncHash(); return; }
+    if(state.level === "L2"){ go(`L1/${state.module}`, null, true); return; }
+    if(state.level === "L1"){ go("L0", null, true); }
+  });
+  window.addEventListener("hashchange", () => {
+    const p = parseHash();
+    const changedView = p.viewKey !== state.viewKey;
+    state.viewKey = p.viewKey;
+    const v = VIEW[p.viewKey];
+    if(!v) return;
+    state.level = v.level; state.module = v.module;
+    state.selected = p.selected || null;
+    if(changedView) state.needsFit = true;
+    render();
+  });
+
+  function copyLink(){
+    const url = location.href;
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(url).then(()=>toast("深链接已复制"), ()=>toast(url));
+    } else toast(url);
+  }
+  let toastTimer = null;
+  function toast(msg){
+    const t = $("#toast");
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>t.classList.remove("show"), 1800);
+  }
+
+  function render(){
+    const nodes = currentNodes();
+    const edges = currentEdges();
+    renderStage(nodes, edges);
+    renderCrumb();
+    renderMeta();
+    renderPill();
+    renderInspector();
+    if(state.needsFit || !state.hasFit){
+      requestAnimationFrame(()=>{ fitView(); state.needsFit = false; });
+    }
+  }
+
+  function boot(){
+    setStageSize();
+    renderLayers();
+    renderLegendStatic();
+    const p = parseHash();
+    if(VIEW[p.viewKey]){
+      state.viewKey = p.viewKey;
+      const v = VIEW[p.viewKey];
+      state.level = v.level; state.module = v.module;
+      state.selected = p.selected || null;
+    }
+    render();
+    if(!location.hash) syncHash();
+    new ResizeObserver(() => {
+      setStageSize();
+      if(!state.hasFit || state.needsFit){ fitView(); state.needsFit = false; }
+    }).observe(wrapp);
+    setTimeout(()=>{ setStageSize(); fitView(); }, 60);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

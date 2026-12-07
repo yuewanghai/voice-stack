@@ -1,0 +1,3208 @@
+{
+  "meta": {
+    "project": "voice-stack",
+    "version": "5.0.0-alpha.1",
+    "verified_commit": "v5.0.0-alpha.1",
+    "schema_version": 1,
+    "default_level": "L0"
+  },
+  "levels": [
+    {
+      "id": "L0",
+      "name": "系统层",
+      "subtitle": "模块与公共契约"
+    },
+    {
+      "id": "L1",
+      "name": "模块层",
+      "subtitle": "边界、组件、线程、队列与状态主脊"
+    },
+    {
+      "id": "L2",
+      "name": "聚焦层",
+      "subtitle": "TaskState 主脊与转换"
+    }
+  ],
+  "modules": [
+    {
+      "id": "fcitx5",
+      "name": "Fcitx5 Bridge",
+      "status": "design",
+      "summary": "只负责按键与焦点事件到 UI 命令的薄桥接，不碰音频。"
+    },
+    {
+      "id": "ui",
+      "name": "UI Process",
+      "status": "design",
+      "summary": "Controller + HUD + Workbench；唯一持有 ASR/capture 句柄，管 lease 与 writer epoch。"
+    },
+    {
+      "id": "capture",
+      "name": "Capture",
+      "status": "verified",
+      "summary": "PipeWire 采集、ring、重采样、active gate 与 feed_pcm；不碰任务状态机和网络。",
+      "header": "src/capture/include/qwen_capture.h",
+      "symbols": [
+        "qwen_capture_abi_version",
+        "qwen_capture_create",
+        "qwen_capture_destroy",
+        "qwen_capture_bind",
+        "qwen_capture_begin",
+        "qwen_capture_end",
+        "qwen_capture_set_active",
+        "qwen_capture_stats"
+      ]
+    },
+    {
+      "id": "asr",
+      "name": "ASR",
+      "status": "verified",
+      "summary": "会话核心、TaskState 五态、上行/入站、快照、租约与看门狗。",
+      "header": "src/asr/include/qwen_asr.h",
+      "symbols": [
+        "qwen_asr_version",
+        "qwen_asr_abi_version",
+        "qwen_asr_create",
+        "qwen_asr_destroy",
+        "qwen_asr_dispatch",
+        "qwen_asr_feed_pcm",
+        "qwen_asr_stats",
+        "qwen_asr_subscribe",
+        "qwen_asr_unsubscribe"
+      ]
+    },
+    {
+      "id": "config",
+      "name": "Config / Secrets",
+      "status": "implemented",
+      "summary": "配置加载、校验与密钥状态；不参与运行时数据面。"
+    },
+    {
+      "id": "observability",
+      "name": "Observability",
+      "status": "implemented",
+      "summary": "stats、日志、快照与诊断指标的汇总视图。"
+    },
+    {
+      "id": "test",
+      "name": "Test Harness",
+      "status": "verified",
+      "summary": "状态矩阵、模拟矩阵、真机探针与回归测试。"
+    },
+    {
+      "id": "build",
+      "name": "Build / Release",
+      "status": "verified",
+      "summary": "git tag/branch、构建产物与发布记录。"
+    },
+    {
+      "id": "docs",
+      "name": "Docs / Registry",
+      "status": "verified",
+      "summary": "模块文档、契约、ADR 与术语表；Atlas 的语义权威来源。"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "mod.fcitx5",
+      "level": "L0",
+      "kind": "module",
+      "module": "fcitx5",
+      "name": "Fcitx5 Bridge",
+      "label": "按键/焦点桥接",
+      "layout": {
+        "col": 0,
+        "row": 1,
+        "w": 170,
+        "h": 84
+      },
+      "status": "design",
+      "summary": "把 Fcitx5 的按键、焦点、取消事件转成 UI 命令；不碰音频，不持有 ASR 句柄。",
+      "contract": "key/focus event → ui.controller",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 集成测试（计划）"
+      ],
+      "notes": "5.0 尚未实现；独立桥接还是并入 Addon 仍待实现层确认。",
+      "x": 40,
+      "y": 190,
+      "w": 170,
+      "h": 84,
+      "cx": 125.0,
+      "cy": 232.0
+    },
+    {
+      "id": "mod.ui",
+      "level": "L0",
+      "kind": "module",
+      "module": "ui",
+      "drill": "L1/ui",
+      "name": "UI Process",
+      "label": "Controller + HUD + Workbench",
+      "layout": {
+        "col": 1,
+        "row": 1,
+        "w": 160,
+        "h": 96
+      },
+      "status": "design",
+      "summary": "唯一持有 ASR/capture 句柄的进程；Controller 管状态、lease、writer epoch，HUD 负责表现。",
+      "contract": "VoiceSessionController（计划）",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "notes": "视图不直接调用 qwen_asr_* 或 qwen_capture_*。",
+      "x": 260,
+      "y": 190,
+      "w": 160,
+      "h": 96,
+      "cx": 340.0,
+      "cy": 238.0,
+      "rollup": "gap"
+    },
+    {
+      "id": "mod.capture",
+      "level": "L0",
+      "kind": "module",
+      "module": "capture",
+      "drill": "L1/capture",
+      "name": "Capture",
+      "label": "PipeWire 采集与喂帧",
+      "layout": {
+        "col": 2,
+        "row": 1,
+        "w": 160,
+        "h": 96
+      },
+      "status": "verified",
+      "summary": "真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。",
+      "contract": "qwen_capture ABI 1 / 8 symbols",
+      "source": "src/capture/include/qwen_capture.h",
+      "tests": [
+        "cargo test (capture) 7 passed"
+      ],
+      "notes": "无 arm 接口；pre-roll 只能靠 begin 时 ring 已有历史。",
+      "x": 480,
+      "y": 190,
+      "w": 160,
+      "h": 96,
+      "cx": 560.0,
+      "cy": 238.0,
+      "rollup": "gap"
+    },
+    {
+      "id": "mod.asr",
+      "level": "L0",
+      "kind": "module",
+      "module": "asr",
+      "drill": "L1/asr",
+      "name": "ASR",
+      "label": "TaskState + 上行/入站",
+      "layout": {
+        "col": 3,
+        "row": 1,
+        "w": 170,
+        "h": 96
+      },
+      "status": "verified",
+      "summary": "一个句柄一个任务、一个 writer；T0 控制面、T1 数据面、W 租约看门狗。",
+      "contract": "qwen_asr ABI 4 / 9 symbols",
+      "source": "src/asr/include/qwen_asr.h",
+      "tests": [
+        "ABI4 22 passed / 2 ignored",
+        "3.0.6 94 passed / 3 ignored"
+      ],
+      "notes": "对外五态是公共语义主脊；线程/队列/协议是可重构的执行体。",
+      "x": 700,
+      "y": 190,
+      "w": 170,
+      "h": 96,
+      "cx": 785.0,
+      "cy": 238.0,
+      "rollup": "gap"
+    },
+    {
+      "id": "ext.dashscope",
+      "level": "L0",
+      "kind": "external_service",
+      "module": "external",
+      "name": "DashScope ASR",
+      "label": "云端识别",
+      "layout": {
+        "col": 4,
+        "row": 1,
+        "w": 150,
+        "h": 84
+      },
+      "status": "external",
+      "summary": "WebSocket 云端 ASR；run-task、音频帧、partial/final、task-finished。",
+      "contract": "DashScope streaming ASR",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "真云端短跑 13 s"
+      ],
+      "notes": "5.0 仍依赖云端；离线识别不在范围内。",
+      "x": 920,
+      "y": 190,
+      "w": 150,
+      "h": 84,
+      "cx": 995.0,
+      "cy": 232.0
+    },
+    {
+      "id": "mod.config",
+      "level": "L0",
+      "kind": "module",
+      "module": "config",
+      "name": "Config / Secrets",
+      "label": "配置与密钥",
+      "layout": {
+        "col": 1,
+        "row": 0,
+        "w": 170,
+        "h": 76
+      },
+      "status": "implemented",
+      "summary": "读 config/local.env，校验 key/endpoint；密钥泄露视为已泄露并轮换。",
+      "contract": "AppConfig / local.env",
+      "source": "docs/reference/build-and-diagnostics.md",
+      "tests": [
+        "启动诊断"
+      ],
+      "notes": "config/local.env 已被 .gitignore 排除。",
+      "x": 260,
+      "y": 40,
+      "w": 170,
+      "h": 76,
+      "cx": 345.0,
+      "cy": 78.0
+    },
+    {
+      "id": "mod.obs",
+      "level": "L0",
+      "kind": "module",
+      "module": "observability",
+      "name": "Observability",
+      "label": "stats / 日志 / 诊断",
+      "layout": {
+        "col": 2,
+        "row": 3,
+        "w": 170,
+        "h": 76
+      },
+      "status": "implemented",
+      "summary": "汇总 ASR/capture stats、日志与快照，服务 Workbench 和故障排查。",
+      "contract": "stats JSON / log_cb",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "真机探针 stats"
+      ],
+      "notes": "capture 与 ASR stats 不可混算。",
+      "x": 480,
+      "y": 490,
+      "w": 170,
+      "h": 76,
+      "cx": 565.0,
+      "cy": 528.0
+    },
+    {
+      "id": "mod.test",
+      "level": "L0",
+      "kind": "module",
+      "module": "test",
+      "name": "Test Harness",
+      "label": "矩阵 / 探针",
+      "layout": {
+        "col": 1,
+        "row": 3,
+        "w": 170,
+        "h": 76
+      },
+      "status": "verified",
+      "summary": "14 条模拟矩阵、ABI4 回归、采集 Rust 测试、真麦克风 mock 探针。",
+      "contract": "test IDs / results",
+      "source": "tools/simtest/run_matrix.sh",
+      "tests": [
+        "simtest 14/14",
+        "ABI4 22 passed",
+        "capture 7 passed"
+      ],
+      "notes": "物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。",
+      "x": 260,
+      "y": 490,
+      "w": 170,
+      "h": 76,
+      "cx": 345.0,
+      "cy": 528.0
+    },
+    {
+      "id": "mod.build",
+      "level": "L0",
+      "kind": "module",
+      "module": "build",
+      "name": "Build / Release",
+      "label": "git / 构建 / 发布",
+      "layout": {
+        "col": 3,
+        "row": 3,
+        "w": 170,
+        "h": 76
+      },
+      "status": "verified",
+      "summary": "release/5.0、v5.0.0-alpha.1、构建产物与文档发布。",
+      "contract": "git tag / artifact",
+      "source": "docs/adr/0001-git-normalization.md",
+      "tests": [
+        "git status clean",
+        "build docs"
+      ],
+      "notes": "本地 tag/branch，无 remote。",
+      "x": 700,
+      "y": 490,
+      "w": 170,
+      "h": 76,
+      "cx": 785.0,
+      "cy": 528.0
+    },
+    {
+      "id": "mod.docs",
+      "level": "L0",
+      "kind": "module",
+      "module": "docs",
+      "name": "Docs / Registry",
+      "label": "文档 / ADR / 契约",
+      "layout": {
+        "col": 4,
+        "row": 3,
+        "w": 170,
+        "h": 76
+      },
+      "status": "verified",
+      "summary": "ASR、Capture、UI、产品文档、ADR、术语表与 Atlas 数据源。",
+      "contract": "docs index / atlas.yaml",
+      "source": "docs/README.md",
+      "tests": [
+        "docs index",
+        "atlas validation"
+      ],
+      "notes": "模块文档是语义权威；Atlas 是导航与契约视图。",
+      "x": 920,
+      "y": 490,
+      "w": 170,
+      "h": 76,
+      "cx": 1005.0,
+      "cy": 528.0
+    },
+    {
+      "id": "asr.port.control",
+      "level": "L1",
+      "kind": "port",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "dispatch",
+      "label": "控制面",
+      "layout": {
+        "col": 0,
+        "row": 0,
+        "w": 128,
+        "h": 52
+      },
+      "status": "implemented",
+      "thread": "asr.t0",
+      "contract": "qwen_asr_dispatch",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_dispatch"
+      },
+      "notes": "start/stop/cancel/lease/sync/config 全走 JSON。",
+      "x": 40,
+      "y": 40,
+      "w": 128,
+      "h": 52,
+      "cx": 104.0,
+      "cy": 66.0
+    },
+    {
+      "id": "asr.cmd",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "T0 CommandQueue",
+      "label": "校验与投递",
+      "layout": {
+        "col": 1,
+        "row": 0,
+        "w": 170,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t0",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_dispatch"
+      },
+      "notes": "只做本地校验与投递，不等网络；p99 目标 < 20 µs。",
+      "x": 250,
+      "y": 40,
+      "w": 170,
+      "h": 64,
+      "cx": 335.0,
+      "cy": 72.0
+    },
+    {
+      "id": "asr.state",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "TaskStateStore",
+      "label": "主脊 · 五态",
+      "layout": {
+        "col": 2,
+        "row": 0,
+        "w": 200,
+        "h": 92
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "drill": "L2/asr",
+      "states": [
+        "idle",
+        "starting",
+        "streaming",
+        "finishing",
+        "failed"
+      ],
+      "composite": [
+        "ConnectionState",
+        "QueueState",
+        "LeaseState"
+      ],
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates",
+        "simtest:lease"
+      ],
+      "notes": "单写者；T0/W/网络错误都作为事件入队，不直接改状态。",
+      "x": 460,
+      "y": 40,
+      "w": 200,
+      "h": 92,
+      "cx": 560.0,
+      "cy": 86.0
+    },
+    {
+      "id": "asr.watchdog",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "LeaseWatchdog",
+      "label": "250 ms 一跳",
+      "layout": {
+        "col": 1,
+        "row": 1,
+        "w": 170,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.w",
+      "source": {
+        "path": "src/asr/src/session/keepalive.rs",
+        "symbol": "next_ping_deadline"
+      },
+      "tests": [
+        "simtest:lease"
+      ],
+      "notes": "软到期只告警；硬到期发 HardLeaseExpired 事件，不直接改状态。",
+      "x": 250,
+      "y": 190,
+      "w": 170,
+      "h": 64,
+      "cx": 335.0,
+      "cy": 222.0
+    },
+    {
+      "id": "asr.port.audio",
+      "level": "L1",
+      "kind": "port",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "feed_pcm",
+      "label": "PCM 入口",
+      "layout": {
+        "col": 0,
+        "row": 2,
+        "w": 128,
+        "h": 52
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "contract": "qwen_asr_feed_pcm",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_feed_pcm"
+      },
+      "notes": "任意偶数字节；返回 0 才表示库确实消费。",
+      "x": 40,
+      "y": 340,
+      "w": 128,
+      "h": 52,
+      "cx": 104.0,
+      "cy": 366.0
+    },
+    {
+      "id": "asr.ingest",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "T1 AudioIngest",
+      "label": "聚合 / 帧化",
+      "layout": {
+        "col": 1,
+        "row": 2,
+        "w": 170,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "source": {
+        "path": "src/asr/src/session/audio.rs",
+        "symbol": "feed"
+      },
+      "notes": "首帧不聚合；之后按 100/128/160/192 ms 帧化。",
+      "x": 250,
+      "y": 340,
+      "w": 170,
+      "h": 64,
+      "cx": 335.0,
+      "cy": 372.0
+    },
+    {
+      "id": "asr.uplink",
+      "level": "L1",
+      "kind": "queue",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "UplinkQueue",
+      "label": "约 20 s 音频",
+      "layout": {
+        "col": 2,
+        "row": 2,
+        "w": 190,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "source": {
+        "path": "src/asr/src/session/audio.rs",
+        "symbol": "queue"
+      },
+      "tests": [
+        "simtest:frameedge"
+      ],
+      "notes": "DropOldest；队列持续高水位时暂停采集的策略尚未实现。",
+      "x": 460,
+      "y": 340,
+      "w": 190,
+      "h": 64,
+      "cx": 555.0,
+      "cy": 372.0
+    },
+    {
+      "id": "asr.protocol",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "ProtocolAdapter",
+      "label": "WebSocket / run-task",
+      "layout": {
+        "col": 3,
+        "row": 2,
+        "w": 180,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "source": {
+        "path": "src/asr/src/protocol.rs",
+        "symbol": "build_run_task"
+      },
+      "notes": "128 ms 帧上行；ping/pong 保活；finish-task 收尾。",
+      "x": 670,
+      "y": 340,
+      "w": 180,
+      "h": 64,
+      "cx": 760.0,
+      "cy": 372.0
+    },
+    {
+      "id": "ext.asr.dashscope",
+      "level": "L1",
+      "kind": "external_service",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "DashScope ASR",
+      "label": "云端任务",
+      "layout": {
+        "col": 4,
+        "row": 2,
+        "w": 160,
+        "h": 64
+      },
+      "status": "external",
+      "source": "docs/modules/asr.md",
+      "notes": "partial/final/task-finished 入站。",
+      "x": 880,
+      "y": 340,
+      "w": 160,
+      "h": 64,
+      "cx": 960.0,
+      "cy": 372.0
+    },
+    {
+      "id": "asr.inbound",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "Inbound",
+      "label": "partial / final",
+      "layout": {
+        "col": 3,
+        "row": 0,
+        "w": 170,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "source": {
+        "path": "src/asr/src/session/inbound.rs",
+        "symbol": "inbound"
+      },
+      "notes": "入站事件串行处理；回调内不得 destroy、不得长时间阻塞。",
+      "x": 670,
+      "y": 40,
+      "w": 170,
+      "h": 64,
+      "cx": 755.0,
+      "cy": 72.0
+    },
+    {
+      "id": "asr.snapshotagg",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "SnapshotAggregator",
+      "label": "composing / tail",
+      "layout": {
+        "col": 3,
+        "row": 1,
+        "w": 180,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "source": {
+        "path": "src/asr/src/agg.rs",
+        "symbol": "Snapshot"
+      },
+      "notes": "完整快照，不是增量；20 ms 合并窗口，500 ms 心跳，2048 B 上限。",
+      "x": 670,
+      "y": 190,
+      "w": 180,
+      "h": 64,
+      "cx": 760.0,
+      "cy": 222.0
+    },
+    {
+      "id": "asr.port.snapshot",
+      "level": "L1",
+      "kind": "port",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "snapshot_cb",
+      "label": "快照出口",
+      "layout": {
+        "col": 4,
+        "row": 0,
+        "w": 148,
+        "h": 52
+      },
+      "status": "implemented",
+      "thread": "asr.t1",
+      "contract": "snapshot_cb",
+      "source": "docs/modules/asr.md",
+      "notes": "最多 4 个订阅者，只广播同一份快照。",
+      "x": 880,
+      "y": 40,
+      "w": 148,
+      "h": 52,
+      "cx": 954.0,
+      "cy": 66.0
+    },
+    {
+      "id": "asr.stats",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "Stats",
+      "label": "lag / queue / lease",
+      "layout": {
+        "col": 2,
+        "row": 3,
+        "w": 190,
+        "h": 60
+      },
+      "status": "implemented",
+      "thread": "any",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_stats"
+      },
+      "notes": "字段独立原子读，不是跨字段强一致快照。",
+      "x": 460,
+      "y": 490,
+      "w": 190,
+      "h": 60,
+      "cx": 555.0,
+      "cy": 520.0
+    },
+    {
+      "id": "asr.gap",
+      "level": "L1",
+      "kind": "component",
+      "module": "asr",
+      "parent": "mod.asr",
+      "name": "Known gaps",
+      "label": "pre-roll / token refresh / high-water",
+      "layout": {
+        "col": 0,
+        "row": 3,
+        "w": 230,
+        "h": 80
+      },
+      "status": "gap",
+      "source": "docs/modules/asr.md",
+      "notes": "无 arm；热插拔自动恢复、token 刷新、队列高水位暂停尚未实现。",
+      "x": 40,
+      "y": 490,
+      "w": 230,
+      "h": 80,
+      "cx": 155.0,
+      "cy": 530.0
+    },
+    {
+      "id": "capture.ext.pw",
+      "level": "L1",
+      "kind": "external_service",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "PipeWire",
+      "label": "设备/RT 回调",
+      "layout": {
+        "col": 0,
+        "row": 1,
+        "w": 150,
+        "h": 64
+      },
+      "status": "external",
+      "source": "docs/contracts/capture.md",
+      "notes": "真实麦克风；协商采样率可能 48000。",
+      "x": 40,
+      "y": 190,
+      "w": 150,
+      "h": 64,
+      "cx": 115.0,
+      "cy": 222.0
+    },
+    {
+      "id": "capture.device",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "DeviceSource / RT",
+      "label": "实时回调",
+      "layout": {
+        "col": 1,
+        "row": 1,
+        "w": 180,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "capture.rt",
+      "source": {
+        "path": "src/capture/src/pw.rs",
+        "symbol": "on_pcm"
+      },
+      "notes": "RT 线程不做分配、不加锁、不做重活。",
+      "x": 250,
+      "y": 190,
+      "w": 180,
+      "h": 64,
+      "cx": 340.0,
+      "cy": 222.0
+    },
+    {
+      "id": "capture.ring",
+      "level": "L1",
+      "kind": "queue",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "RingBuffer",
+      "label": "1024 ms",
+      "layout": {
+        "col": 2,
+        "row": 1,
+        "w": 150,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "capture.rt",
+      "source": {
+        "path": "src/capture/src/ring.rs",
+        "symbol": "Ring"
+      },
+      "tests": [
+        "capture:ring_overflow"
+      ],
+      "notes": "16k 下 2 的幂样本数且 ≥100 ms。",
+      "x": 460,
+      "y": 190,
+      "w": 150,
+      "h": 64,
+      "cx": 535.0,
+      "cy": 222.0
+    },
+    {
+      "id": "capture.resampler",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "Resampler",
+      "label": "soxr / sw",
+      "layout": {
+        "col": 3,
+        "row": 1,
+        "w": 150,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "capture.rt",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "resample"
+      },
+      "notes": "5.0 只实现 sw；传 pw 返回 1002，不静默降级。",
+      "x": 670,
+      "y": 190,
+      "w": 150,
+      "h": 64,
+      "cx": 745.0,
+      "cy": 222.0
+    },
+    {
+      "id": "capture.gate",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "ActiveGate",
+      "label": "set_active 0/1",
+      "layout": {
+        "col": 2,
+        "row": 0,
+        "w": 150,
+        "h": 60
+      },
+      "status": "implemented",
+      "thread": "capture.rt",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "set_active"
+      },
+      "notes": "active=1 先清 ring 再恢复写入。",
+      "x": 460,
+      "y": 40,
+      "w": 150,
+      "h": 60,
+      "cx": 535.0,
+      "cy": 70.0
+    },
+    {
+      "id": "capture.feed",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "FeedWorker",
+      "label": "drain + feed_pcm",
+      "layout": {
+        "col": 4,
+        "row": 1,
+        "w": 160,
+        "h": 64
+      },
+      "status": "implemented",
+      "thread": "capture.feed",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "pump_once"
+      },
+      "notes": "feed 返回非 0 不推进读指针；1003 首次等待，首次成功后关麦。",
+      "x": 880,
+      "y": 190,
+      "w": 160,
+      "h": 64,
+      "cx": 960.0,
+      "cy": 222.0
+    },
+    {
+      "id": "capture.port.asr",
+      "level": "L1",
+      "kind": "port",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "feed_pcm",
+      "label": "输出到 ASR",
+      "layout": {
+        "col": 5,
+        "row": 1,
+        "w": 130,
+        "h": 52
+      },
+      "status": "implemented",
+      "thread": "capture.feed",
+      "contract": "qwen_asr_feed_pcm",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "pump_once"
+      },
+      "notes": "只有返回 0 才推进 ring 读指针。",
+      "x": 1090,
+      "y": 190,
+      "w": 130,
+      "h": 52,
+      "cx": 1155.0,
+      "cy": 216.0
+    },
+    {
+      "id": "capture.stats",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "Stats",
+      "label": "ring / bytes / xruns",
+      "layout": {
+        "col": 3,
+        "row": 2,
+        "w": 160,
+        "h": 58
+      },
+      "status": "implemented",
+      "thread": "any",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "stats_json"
+      },
+      "notes": "与 ASR stats 不可混算；排障先看 dropped_bytes/xruns。",
+      "x": 670,
+      "y": 340,
+      "w": 160,
+      "h": 58,
+      "cx": 750.0,
+      "cy": 369.0
+    },
+    {
+      "id": "capture.gap",
+      "level": "L1",
+      "kind": "component",
+      "module": "capture",
+      "parent": "mod.capture",
+      "name": "Known gaps",
+      "label": "no arm / pw resampler",
+      "layout": {
+        "col": 1,
+        "row": 3,
+        "w": 230,
+        "h": 80
+      },
+      "status": "gap",
+      "source": "docs/contracts/capture.md",
+      "notes": "无 arm；resampler=pw 未实现；物理拔 DM30 不能稳定触发 1014。",
+      "x": 250,
+      "y": 490,
+      "w": 230,
+      "h": 80,
+      "cx": 365.0,
+      "cy": 530.0
+    },
+    {
+      "id": "ui.port.fcitx",
+      "level": "L1",
+      "kind": "port",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "key/focus",
+      "label": "来自 Fcitx5",
+      "layout": {
+        "col": 0,
+        "row": 1,
+        "w": 140,
+        "h": 52
+      },
+      "status": "design",
+      "thread": "fcitx.main",
+      "contract": "key/focus event",
+      "source": "docs/modules/ui.md",
+      "notes": "按下/松开/Esc/焦点变化。",
+      "x": 40,
+      "y": 190,
+      "w": 140,
+      "h": 52,
+      "cx": 110.0,
+      "cy": 216.0
+    },
+    {
+      "id": "ui.controller",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "VoiceSessionController",
+      "label": "句柄 / lease / epoch",
+      "layout": {
+        "col": 1,
+        "row": 1,
+        "w": 190,
+        "h": 70
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "notes": "唯一持有 ASR/capture 句柄；视图不直接调库。",
+      "x": 250,
+      "y": 190,
+      "w": 190,
+      "h": 70,
+      "cx": 345.0,
+      "cy": 225.0
+    },
+    {
+      "id": "ui.adapters",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "Capture/ASR Adapters",
+      "label": "边界适配",
+      "layout": {
+        "col": 2,
+        "row": 1,
+        "w": 180,
+        "h": 64
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "controller 不直接 feed；真实路径是 capture → asr。",
+      "x": 460,
+      "y": 190,
+      "w": 180,
+      "h": 64,
+      "cx": 550.0,
+      "cy": 222.0
+    },
+    {
+      "id": "ui.port.capture",
+      "level": "L1",
+      "kind": "port",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "capture",
+      "label": "begin/end/active",
+      "layout": {
+        "col": 3,
+        "row": 0,
+        "w": 160,
+        "h": 52
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "contract": "capture lifecycle",
+      "source": "docs/modules/ui.md",
+      "notes": "end 必须先于 stop。",
+      "x": 670,
+      "y": 40,
+      "w": 160,
+      "h": 52,
+      "cx": 750.0,
+      "cy": 66.0
+    },
+    {
+      "id": "ui.port.asr",
+      "level": "L1",
+      "kind": "port",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "asr",
+      "label": "dispatch/lease",
+      "layout": {
+        "col": 3,
+        "row": 2,
+        "w": 160,
+        "h": 52
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "contract": "ASR control",
+      "source": "docs/modules/ui.md",
+      "notes": "一个句柄一个 writer；lease 只证明 UI 事件循环还活着。",
+      "x": 670,
+      "y": 340,
+      "w": 160,
+      "h": 52,
+      "cx": 750.0,
+      "cy": 366.0
+    },
+    {
+      "id": "ui.snapshot",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "SnapshotStore",
+      "label": "seq / sid 去重",
+      "layout": {
+        "col": 2,
+        "row": 0,
+        "w": 170,
+        "h": 64
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "按 seq 去重；文本按 sid 去重；ended_seq 只认领一次。",
+      "x": 460,
+      "y": 40,
+      "w": 170,
+      "h": 64,
+      "cx": 545.0,
+      "cy": 72.0
+    },
+    {
+      "id": "ui.composing",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "ComposingModel",
+      "label": "partial / commit",
+      "layout": {
+        "col": 3,
+        "row": 1,
+        "w": 170,
+        "h": 64
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "composing 只整体替换，不增量拼接。",
+      "x": 670,
+      "y": 190,
+      "w": 170,
+      "h": 64,
+      "cx": 755.0,
+      "cy": 222.0
+    },
+    {
+      "id": "ui.hud",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "VoiceHud",
+      "label": "胶囊",
+      "layout": {
+        "col": 4,
+        "row": 0,
+        "w": 160,
+        "h": 64
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "五态；录音红点 + 品牌蓝电平 + 单行 partial。",
+      "x": 880,
+      "y": 40,
+      "w": 160,
+      "h": 64,
+      "cx": 960.0,
+      "cy": 72.0
+    },
+    {
+      "id": "ui.workbench",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "Workbench",
+      "label": "时间线 / 诊断",
+      "layout": {
+        "col": 4,
+        "row": 2,
+        "w": 160,
+        "h": 64
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "只读；不提供日常路径的直接 feed 按钮。",
+      "x": 880,
+      "y": 340,
+      "w": 160,
+      "h": 64,
+      "cx": 960.0,
+      "cy": 372.0
+    },
+    {
+      "id": "ui.error",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "ErrorPresenter",
+      "label": "文案 / 主动作",
+      "layout": {
+        "col": 3,
+        "row": 3,
+        "w": 170,
+        "h": 58
+      },
+      "status": "design",
+      "thread": "ui.main",
+      "source": "docs/modules/ui.md",
+      "notes": "用户文案不出现错误码；1014 不自动 start。",
+      "x": 670,
+      "y": 490,
+      "w": 170,
+      "h": 58,
+      "cx": 755.0,
+      "cy": 519.0
+    },
+    {
+      "id": "ui.gap",
+      "level": "L1",
+      "kind": "component",
+      "module": "ui",
+      "parent": "mod.ui",
+      "name": "Known gaps",
+      "label": "pre-roll / Wayland / 1014",
+      "layout": {
+        "col": 1,
+        "row": 3,
+        "w": 230,
+        "h": 80
+      },
+      "status": "gap",
+      "source": "docs/modules/ui.md",
+      "notes": "真正 pre-roll 需要 capture 常开/arm；Wayland 悬浮窗/全局热键待验证；1014 只提示重按。",
+      "x": 250,
+      "y": 490,
+      "w": 230,
+      "h": 80,
+      "cx": 365.0,
+      "cy": 530.0
+    },
+    {
+      "id": "asr.state.idle",
+      "level": "L2",
+      "kind": "state",
+      "module": "asr",
+      "parent": "asr.state",
+      "name": "idle",
+      "label": "无任务",
+      "layout": {
+        "col": 0,
+        "row": 2,
+        "w": 150,
+        "h": 56
+      },
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Idle"
+      },
+      "notes": "只允许 start；stop/cancel 是 no-op。",
+      "x": 40,
+      "y": 300,
+      "w": 150,
+      "h": 56,
+      "cx": 115.0,
+      "cy": 328.0
+    },
+    {
+      "id": "asr.state.starting",
+      "level": "L2",
+      "kind": "state",
+      "module": "asr",
+      "parent": "asr.state",
+      "name": "starting",
+      "label": "建连 / run-task",
+      "layout": {
+        "col": 1,
+        "row": 2,
+        "w": 160,
+        "h": 56
+      },
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Starting"
+      },
+      "notes": "连接、鉴权、任务建立；15 s 启动超时 → failed。",
+      "x": 250,
+      "y": 300,
+      "w": 160,
+      "h": 56,
+      "cx": 330.0,
+      "cy": 328.0
+    },
+    {
+      "id": "asr.state.streaming",
+      "level": "L2",
+      "kind": "state",
+      "module": "asr",
+      "parent": "asr.state",
+      "name": "streaming",
+      "label": "上行 / partial / final",
+      "layout": {
+        "col": 2,
+        "row": 2,
+        "w": 170,
+        "h": 56
+      },
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Streaming"
+      },
+      "notes": "连接/队列/租约作为复合子状态，不改变对外五态。",
+      "x": 460,
+      "y": 300,
+      "w": 170,
+      "h": 56,
+      "cx": 545.0,
+      "cy": 328.0
+    },
+    {
+      "id": "asr.state.finishing",
+      "level": "L2",
+      "kind": "state",
+      "module": "asr",
+      "parent": "asr.state",
+      "name": "finishing",
+      "label": "flush / finish-task",
+      "layout": {
+        "col": 3,
+        "row": 2,
+        "w": 180,
+        "h": 56
+      },
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Finishing"
+      },
+      "notes": "不再判租约；等 task-finished 或 1.5 s 宽限。",
+      "x": 670,
+      "y": 300,
+      "w": 180,
+      "h": 56,
+      "cx": 760.0,
+      "cy": 328.0
+    },
+    {
+      "id": "asr.state.failed",
+      "level": "L2",
+      "kind": "state",
+      "module": "asr",
+      "parent": "asr.state",
+      "name": "failed",
+      "label": "失败 / 待复位",
+      "layout": {
+        "col": 2,
+        "row": 0,
+        "w": 150,
+        "h": 56
+      },
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Failed"
+      },
+      "notes": "last_error 保留；cancel 才回 idle，不允许下一次 start 悄悄清错。",
+      "x": 460,
+      "y": 40,
+      "w": 150,
+      "h": 56,
+      "cx": 535.0,
+      "cy": 68.0
+    }
+  ],
+  "edges": [
+    {
+      "id": "e.fcitx5.ui",
+      "level": "L0",
+      "kind": "control",
+      "from": "mod.fcitx5",
+      "to": "mod.ui",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "fcitx.main",
+      "callee": "ui.main",
+      "payload": "按键 / 焦点 / 取消事件",
+      "returns": "0 accepted",
+      "failure": "桥接断开 → UI Disabled",
+      "timeout": "none",
+      "label": "key/focus",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 集成测试（计划）"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.ui.capture",
+      "level": "L0",
+      "kind": "lifecycle",
+      "from": "mod.ui",
+      "to": "mod.capture",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "capture.feed",
+      "payload": "begin(task) / end() / set_active",
+      "returns": "0 / 1003 / 2001 / 2002",
+      "failure": "2001 / 2002 / 1014",
+      "timeout": "tail_ms",
+      "label": "生命周期",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "capture:lifecycle"
+      ],
+      "filter": "lifecycle"
+    },
+    {
+      "id": "e.capture.asr",
+      "level": "L0",
+      "kind": "audio",
+      "from": "mod.capture",
+      "to": "mod.asr",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "capture.feed",
+      "callee": "asr.t1",
+      "payload": "16 kHz / mono / S16 PCM bytes",
+      "returns": "0 / 1003 / 1004 / 1001",
+      "failure": "1003 / 1004 / 1001",
+      "timeout": "none",
+      "label": "PCM",
+      "status": "verified",
+      "source": "docs/contracts/capture.md",
+      "tests": [
+        "capture:end_before_stop",
+        "capture:begin_before_start"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.ui.asr",
+      "level": "L0",
+      "kind": "control",
+      "from": "mod.ui",
+      "to": "mod.asr",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "asr.t0",
+      "payload": "dispatch JSON / lease",
+      "returns": "0 / 1002 / 1003 / 1004 / 1005",
+      "failure": "1002 / 1003 / 1004 / 1006",
+      "timeout": "p99 < 20 µs",
+      "label": "dispatch/lease",
+      "status": "design",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "simtest:cmdstates",
+        "simtest:lease"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.ui",
+      "level": "L0",
+      "kind": "snapshot",
+      "from": "mod.asr",
+      "to": "mod.ui",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "ui.main",
+      "payload": "完整 snapshot JSON",
+      "returns": "callback",
+      "failure": "旧 seq 丢弃 / truncated",
+      "timeout": "20 ms push / 500 ms heartbeat",
+      "label": "snapshot",
+      "status": "verified",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "simtest:sync",
+        "simtest:subs_rate"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.dashscope",
+      "level": "L0",
+      "kind": "control",
+      "from": "mod.asr",
+      "to": "ext.dashscope",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "dashscope",
+      "payload": "run-task / audio frames / finish-task",
+      "returns": "ws ack",
+      "failure": "1006 / 1007 / 1008",
+      "timeout": "send_timeout_ms",
+      "label": "WebSocket",
+      "status": "implemented",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "simtest:normal",
+        "simtest:authreject"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.config.ui",
+      "level": "L0",
+      "kind": "control",
+      "from": "mod.config",
+      "to": "mod.ui",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "AppConfig / api_key / endpoint",
+      "returns": "0 / 1002 / 1006",
+      "failure": "1006 密钥失效",
+      "timeout": "startup",
+      "label": "config",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "启动诊断"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.config.asr",
+      "level": "L0",
+      "kind": "control",
+      "from": "mod.config",
+      "to": "mod.asr",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "asr.t0",
+      "payload": "config JSON / api_key",
+      "returns": "0 / 1002 / 1006",
+      "failure": "1002 / 1006",
+      "timeout": "idle only",
+      "label": "config",
+      "status": "implemented",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "simtest:authreject"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.capture.obs",
+      "level": "L0",
+      "kind": "snapshot",
+      "from": "mod.capture",
+      "to": "mod.obs",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "capture.feed",
+      "callee": "obs.main",
+      "payload": "capture stats JSON",
+      "returns": "read",
+      "failure": "指标缺失",
+      "timeout": "on demand",
+      "label": "stats",
+      "status": "implemented",
+      "source": "docs/contracts/capture.md",
+      "tests": [
+        "dev_probe:stats"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.obs",
+      "level": "L0",
+      "kind": "snapshot",
+      "from": "mod.asr",
+      "to": "mod.obs",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "obs.main",
+      "payload": "ASR stats JSON / log",
+      "returns": "read",
+      "failure": "指标缺失",
+      "timeout": "on demand",
+      "label": "stats",
+      "status": "implemented",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "dev_probe:stats"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.test.asr",
+      "level": "L0",
+      "kind": "evidence",
+      "from": "mod.test",
+      "to": "mod.asr",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "test.main",
+      "callee": "asr.t1",
+      "payload": "test IDs / results",
+      "returns": "pass / fail",
+      "failure": "coverage gap",
+      "timeout": "suite timeout",
+      "label": "verified_by",
+      "status": "verified",
+      "source": "tools/simtest/run_matrix.sh",
+      "tests": [
+        "simtest 14/14"
+      ],
+      "filter": "evidence"
+    },
+    {
+      "id": "e.test.capture",
+      "level": "L0",
+      "kind": "evidence",
+      "from": "mod.test",
+      "to": "mod.capture",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "test.main",
+      "callee": "capture.feed",
+      "payload": "test IDs / results",
+      "returns": "pass / fail",
+      "failure": "coverage gap",
+      "timeout": "suite timeout",
+      "label": "verified_by",
+      "status": "verified",
+      "source": "src/capture/tests",
+      "tests": [
+        "capture 7 passed"
+      ],
+      "filter": "evidence"
+    },
+    {
+      "id": "e.test.ui",
+      "level": "L0",
+      "kind": "evidence",
+      "from": "mod.test",
+      "to": "mod.ui",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "test.main",
+      "callee": "ui.main",
+      "payload": "UI 验收项",
+      "returns": "pass / fail",
+      "failure": "待实现",
+      "timeout": "suite timeout",
+      "label": "verified_by",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "evidence"
+    },
+    {
+      "id": "e.build.docs",
+      "level": "L0",
+      "kind": "lifecycle",
+      "from": "mod.build",
+      "to": "mod.docs",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "build.main",
+      "callee": "docs.main",
+      "payload": "tag / artifact / HTML",
+      "returns": "ok / fail",
+      "failure": "build fail",
+      "timeout": "build budget",
+      "label": "release",
+      "status": "verified",
+      "source": "docs/adr/0001-git-normalization.md",
+      "tests": [
+        "build docs"
+      ],
+      "filter": "lifecycle"
+    },
+    {
+      "id": "e.docs.asr",
+      "level": "L0",
+      "kind": "evidence",
+      "from": "mod.docs",
+      "to": "mod.asr",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "docs.main",
+      "callee": "asr.t1",
+      "payload": "contract / ADR / glossary",
+      "returns": "doc status",
+      "failure": "drift",
+      "timeout": "on demand",
+      "label": "contracts",
+      "status": "verified",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "docs index"
+      ],
+      "filter": "evidence"
+    },
+    {
+      "id": "e.asr.control",
+      "level": "L1",
+      "kind": "control",
+      "module": "asr",
+      "from": "asr.port.control",
+      "to": "asr.cmd",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "asr.t0",
+      "callee": "asr.t0",
+      "payload": "JSON command",
+      "returns": "0 / 1002 / 1003 / 1004 / 1005",
+      "failure": "1002 / 1003 / 1004",
+      "timeout": "p99 < 20 µs",
+      "label": "dispatch",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_dispatch"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.cmdstate",
+      "level": "L1",
+      "kind": "control",
+      "module": "asr",
+      "from": "asr.cmd",
+      "to": "asr.state",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "Start / Stop / Cancel / Lease / Sync",
+      "returns": "accepted",
+      "failure": "1003 / 1004",
+      "timeout": "queue drain",
+      "label": "command event",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.audio",
+      "level": "L1",
+      "kind": "audio",
+      "module": "asr",
+      "from": "asr.port.audio",
+      "to": "asr.ingest",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "PCM bytes",
+      "returns": "0 / 1003 / 1004 / 1001",
+      "failure": "1003 / 1004 / 1001",
+      "timeout": "none",
+      "label": "feed_pcm",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_feed_pcm"
+      },
+      "tests": [
+        "simtest:frameedge"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.asr.ingestuplink",
+      "level": "L1",
+      "kind": "audio",
+      "module": "asr",
+      "from": "asr.ingest",
+      "to": "asr.uplink",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "100/128/160/192 ms 帧",
+      "returns": "enqueue",
+      "failure": "1004 / DropOldest",
+      "timeout": "none",
+      "label": "frames",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/session/audio.rs",
+        "symbol": "feed"
+      },
+      "tests": [
+        "simtest:frameedge"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.asr.uplinkproto",
+      "level": "L1",
+      "kind": "audio",
+      "module": "asr",
+      "from": "asr.uplink",
+      "to": "asr.protocol",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "128 ms 帧",
+      "returns": "send",
+      "failure": "1004 / 1007",
+      "timeout": "send_timeout_ms",
+      "label": "128 ms",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/protocol.rs",
+        "symbol": "build_run_task"
+      },
+      "tests": [
+        "simtest:frameedge"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.asr.protocloud",
+      "level": "L1",
+      "kind": "control",
+      "module": "asr",
+      "from": "asr.protocol",
+      "to": "ext.asr.dashscope",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "dashscope",
+      "payload": "run-task / audio frames / finish-task",
+      "returns": "ws ack",
+      "failure": "1006 / 1007 / 1008",
+      "timeout": "send_timeout_ms",
+      "label": "WebSocket",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/protocol.rs",
+        "symbol": "build_run_task"
+      },
+      "tests": [
+        "simtest:normal",
+        "simtest:authreject"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.cloudinbound",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "asr",
+      "from": "ext.asr.dashscope",
+      "to": "asr.inbound",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "dashscope",
+      "callee": "asr.t1",
+      "payload": "partial / final / task-finished",
+      "returns": "event",
+      "failure": "1007 / 1008",
+      "timeout": "idle_timeout_ms",
+      "label": "partial/final",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/session/inbound.rs",
+        "symbol": "inbound"
+      },
+      "tests": [
+        "simtest:normal"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.inboundsnap",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "asr",
+      "from": "asr.inbound",
+      "to": "asr.snapshotagg",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "text event",
+      "returns": "aggregated",
+      "failure": "truncated",
+      "timeout": "20 ms",
+      "label": "events",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/agg.rs",
+        "symbol": "Snapshot"
+      },
+      "tests": [
+        "simtest:sync"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.snapout",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "asr",
+      "from": "asr.snapshotagg",
+      "to": "asr.port.snapshot",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "subscriber",
+      "payload": "完整 snapshot JSON",
+      "returns": "callback",
+      "failure": "旧 seq 丢弃 / truncated",
+      "timeout": "20 ms push / 500 ms heartbeat",
+      "label": "snapshot JSON",
+      "status": "implemented",
+      "source": "docs/modules/asr.md",
+      "tests": [
+        "simtest:sync",
+        "simtest:subs_rate"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.state.snap",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "asr",
+      "from": "asr.state",
+      "to": "asr.snapshotagg",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "state / state_seq",
+      "returns": "dirty",
+      "failure": "stale state",
+      "timeout": "20 ms",
+      "label": "state_seq",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.asr.wstate",
+      "level": "L1",
+      "kind": "control",
+      "module": "asr",
+      "from": "asr.watchdog",
+      "to": "asr.state",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.w",
+      "callee": "asr.t1",
+      "payload": "SoftLeaseWarn / HardLeaseExpired",
+      "returns": "event",
+      "failure": 1012,
+      "timeout": "250 ms tick",
+      "label": "hard lease event",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/session/keepalive.rs",
+        "symbol": "next_ping_deadline"
+      },
+      "tests": [
+        "simtest:lease"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.stats",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "asr",
+      "from": "asr.state",
+      "to": "asr.stats",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "stats",
+      "payload": "stats JSON",
+      "returns": "read",
+      "failure": "指标缺失",
+      "timeout": "on demand",
+      "label": "reads",
+      "status": "implemented",
+      "source": {
+        "path": "src/asr/src/abi_v4.rs",
+        "symbol": "qwen_asr_stats"
+      },
+      "tests": [
+        "dev_probe:stats"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.capture.pw.device",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.ext.pw",
+      "to": "capture.device",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "pw",
+      "callee": "capture.rt",
+      "payload": "设备采样率 / 声道",
+      "returns": "callback",
+      "failure": "2001 / 2002",
+      "timeout": "RT budget",
+      "label": "PCM callback",
+      "status": "implemented",
+      "source": "docs/contracts/capture.md",
+      "tests": [
+        "capture:device"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.device.ring",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.device",
+      "to": "capture.ring",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "capture.rt",
+      "callee": "capture.rt",
+      "payload": "PCM",
+      "returns": "write",
+      "failure": "ring overflow",
+      "timeout": "none",
+      "label": "write",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/ring.rs",
+        "symbol": "Ring"
+      },
+      "tests": [
+        "capture:ring_overflow"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.ring.resampler",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.ring",
+      "to": "capture.resampler",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "capture.rt",
+      "callee": "capture.rt",
+      "payload": "设备采样率 PCM",
+      "returns": "16k mono",
+      "failure": "xruns",
+      "timeout": "RT budget",
+      "label": "resample",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "resample"
+      },
+      "tests": [
+        "capture:resample"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.resampler.gate",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.resampler",
+      "to": "capture.gate",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "capture.rt",
+      "callee": "capture.rt",
+      "payload": "16k mono S16",
+      "returns": "write / hold",
+      "failure": "active=0",
+      "timeout": "none",
+      "label": "gate",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "set_active"
+      },
+      "tests": [
+        "capture:set_active"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.gate.feed",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.gate",
+      "to": "capture.feed",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "capture.rt",
+      "callee": "capture.feed",
+      "payload": "ring readable",
+      "returns": "drain",
+      "failure": "xruns",
+      "timeout": "drain tick",
+      "label": "drain",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "pump_once"
+      },
+      "tests": [
+        "capture:frame_conservation"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.feed.port",
+      "level": "L1",
+      "kind": "audio",
+      "module": "capture",
+      "from": "capture.feed",
+      "to": "capture.port.asr",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "capture.feed",
+      "callee": "capture.feed",
+      "payload": "偶数字节 PCM",
+      "returns": "0 / 1003 / 1004 / 1001",
+      "failure": "1003 / 1004 / 1001",
+      "timeout": "none",
+      "label": "feed_pcm",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "pump_once"
+      },
+      "tests": [
+        "capture:feed_returns"
+      ],
+      "filter": "audio"
+    },
+    {
+      "id": "e.capture.feed.stats",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "capture",
+      "from": "capture.feed",
+      "to": "capture.stats",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "capture.feed",
+      "callee": "stats",
+      "payload": "fed/rejected/dropped",
+      "returns": "read",
+      "failure": "指标缺失",
+      "timeout": "on demand",
+      "label": "stats",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/lib.rs",
+        "symbol": "stats_json"
+      },
+      "tests": [
+        "capture:stats"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.capture.ring.stats",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "capture",
+      "from": "capture.ring",
+      "to": "capture.stats",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "capture.rt",
+      "callee": "stats",
+      "payload": "ring_fill_ms / dropped_bytes",
+      "returns": "read",
+      "failure": "指标缺失",
+      "timeout": "on demand",
+      "label": "ring stats",
+      "status": "implemented",
+      "source": {
+        "path": "src/capture/src/ring.rs",
+        "symbol": "Ring"
+      },
+      "tests": [
+        "capture:stats"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.fcitx.controller",
+      "level": "L1",
+      "kind": "control",
+      "module": "ui",
+      "from": "ui.port.fcitx",
+      "to": "ui.controller",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "fcitx.main",
+      "callee": "ui.main",
+      "payload": "按下 / 松开 / Esc / 焦点",
+      "returns": "accepted",
+      "failure": "桥接断开",
+      "timeout": "none",
+      "label": "hotkey",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 集成测试（计划）"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.ui.controller.adapters",
+      "level": "L1",
+      "kind": "lifecycle",
+      "module": "ui",
+      "from": "ui.controller",
+      "to": "ui.adapters",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "begin/end/set_active / dispatch",
+      "returns": "0 / 1003 / 2001 / 2002",
+      "failure": "2001 / 2002 / 1014",
+      "timeout": "tail_ms",
+      "label": "lifecycle",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "lifecycle"
+    },
+    {
+      "id": "e.ui.adapters.capture",
+      "level": "L1",
+      "kind": "lifecycle",
+      "module": "ui",
+      "from": "ui.adapters",
+      "to": "ui.port.capture",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "capture.feed",
+      "payload": "begin(task) / end() / set_active",
+      "returns": "0 / 1003 / 2001 / 2002",
+      "failure": "2001 / 2002 / 1014",
+      "timeout": "tail_ms",
+      "label": "capture",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "lifecycle"
+    },
+    {
+      "id": "e.ui.adapters.asr",
+      "level": "L1",
+      "kind": "control",
+      "module": "ui",
+      "from": "ui.adapters",
+      "to": "ui.port.asr",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "asr.t0",
+      "payload": "dispatch(start/stop/cancel/lease)",
+      "returns": "0 / 1002 / 1003 / 1004",
+      "failure": "1002 / 1003 / 1004 / 1006",
+      "timeout": "p99 < 20 µs",
+      "label": "dispatch",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.ui.asr.snapshot",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "ui",
+      "from": "ui.port.asr",
+      "to": "ui.snapshot",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "ui.main",
+      "payload": "完整 snapshot JSON",
+      "returns": "callback",
+      "failure": "旧 seq 丢弃 / truncated",
+      "timeout": "20 ms / 500 ms",
+      "label": "snapshot",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.snapshot.composing",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "ui",
+      "from": "ui.snapshot",
+      "to": "ui.composing",
+      "direction": "forward",
+      "sync": "sync",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "state / composing / committed_tail",
+      "returns": "model update",
+      "failure": "stale sid",
+      "timeout": "frame",
+      "label": "state/text",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.composing.hud",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "ui",
+      "from": "ui.composing",
+      "to": "ui.hud",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "partial / 电平 / 计时",
+      "returns": "render",
+      "failure": "闪空",
+      "timeout": "120–160 ms",
+      "label": "partial",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.composing.workbench",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "ui",
+      "from": "ui.composing",
+      "to": "ui.workbench",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "时间线 / 诊断",
+      "returns": "render",
+      "failure": "乱序",
+      "timeout": "frame",
+      "label": "timeline",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.controller.hud",
+      "level": "L1",
+      "kind": "snapshot",
+      "module": "ui",
+      "from": "ui.controller",
+      "to": "ui.hud",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "UI state",
+      "returns": "render",
+      "failure": "state 跳变",
+      "timeout": "120–160 ms",
+      "label": "state",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "snapshot"
+    },
+    {
+      "id": "e.ui.controller.error",
+      "level": "L1",
+      "kind": "control",
+      "module": "ui",
+      "from": "ui.controller",
+      "to": "ui.error",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "last_error / local error",
+      "returns": "present",
+      "failure": "文案错配",
+      "timeout": "frame",
+      "label": "error",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.ui.error.hud",
+      "level": "L1",
+      "kind": "control",
+      "module": "ui",
+      "from": "ui.error",
+      "to": "ui.hud",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "ui.main",
+      "callee": "ui.main",
+      "payload": "用户文案 / 主动作",
+      "returns": "render",
+      "failure": "自动消失",
+      "timeout": 0,
+      "label": "user text",
+      "status": "design",
+      "source": "docs/modules/ui.md",
+      "tests": [
+        "UI 验收清单（待实现）"
+      ],
+      "filter": "control"
+    },
+    {
+      "id": "e.asr.tr.idle.start",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.idle",
+      "to": "asr.state.starting",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "dispatch start",
+      "returns": "0 accepted",
+      "failure": "1003 / 1006 / 1002",
+      "timeout": "15 s start timeout",
+      "label": "start",
+      "event": "start",
+      "guard": "state == idle；命令体合法；key/endpoint 可用",
+      "action": "校验 JSON → 入队 → 建 WS / run-task → state_seq++",
+      "snapshot": "state=starting",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates",
+        "simtest:startedge"
+      ]
+    },
+    {
+      "id": "e.asr.tr.start.streaming",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.starting",
+      "to": "asr.state.streaming",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "TaskStarted",
+      "returns": "state_seq++",
+      "failure": 1008,
+      "timeout": "none",
+      "label": "TaskStarted",
+      "event": "TaskStarted",
+      "guard": "云端任务已建立",
+      "action": "开启上行；partial 可出；快照标脏",
+      "snapshot": "state=streaming",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:normal"
+      ]
+    },
+    {
+      "id": "e.asr.tr.start.finishing",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.starting",
+      "to": "asr.state.finishing",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "stop / cancel",
+      "returns": "0 accepted",
+      "failure": "none",
+      "timeout": "1.5 s grace",
+      "label": "stop/cancel",
+      "event": "stop / cancel",
+      "guard": "命令被接受",
+      "action": "未开始音频不承诺被识别；尽快收尾",
+      "snapshot": "state=finishing",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ]
+    },
+    {
+      "id": "e.asr.tr.start.failed",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.starting",
+      "to": "asr.state.failed",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "auth / network / task-failed / start-timeout",
+      "returns": "failed",
+      "failure": "1006 / 1007 / 1008",
+      "timeout": "15 s",
+      "label": "fatal",
+      "event": "鉴权/网络/任务失败/15 s 超时",
+      "guard": "启动期致命错误",
+      "action": "关 WS；last_error 落快照",
+      "snapshot": "state=failed; last_error={code,msg}",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:authreject",
+        "simtest:startedge"
+      ]
+    },
+    {
+      "id": "e.asr.tr.stream.stop",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.streaming",
+      "to": "asr.state.finishing",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "dispatch stop",
+      "returns": "0 accepted",
+      "failure": "none",
+      "timeout": "1.5 s grace",
+      "label": "stop",
+      "event": "stop",
+      "guard": "正常松键；capture end 已先执行",
+      "action": "flush 残尾 → finish-task → state_seq++",
+      "snapshot": "state=finishing",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:nofinish",
+        "capture:end_before_stop"
+      ]
+    },
+    {
+      "id": "e.asr.tr.stream.cancel",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.streaming",
+      "to": "asr.state.finishing",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "dispatch cancel",
+      "returns": "0 accepted",
+      "failure": "none",
+      "timeout": "1.5 s grace",
+      "label": "cancel",
+      "event": "cancel",
+      "guard": "用户取消",
+      "action": "丢弃未发送音频 → 尽快收尾",
+      "snapshot": "state=finishing",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ]
+    },
+    {
+      "id": "e.asr.tr.stream.wallclock",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.streaming",
+      "to": "asr.state.finishing",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "wallclock 300 s",
+      "returns": "finishing",
+      "failure": 1013,
+      "timeout": "300 s",
+      "label": "wallclock",
+      "event": "wallclock 300 s",
+      "guard": "max_task_ms 到达",
+      "action": "last_error=1013；flush → finish",
+      "snapshot": "state=finishing; last_error=1013",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:loop"
+      ]
+    },
+    {
+      "id": "e.asr.tr.stream.lease",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.streaming",
+      "to": "asr.state.finishing",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.w",
+      "callee": "asr.t1",
+      "payload": "HardLeaseExpired",
+      "returns": "finishing",
+      "failure": 1012,
+      "timeout": "4.5 s",
+      "label": "lease hard",
+      "event": "租约硬到期",
+      "guard": "硬 TTL 4.5 s 到达",
+      "action": "last_error=1012；flush → finish；W 不直接改状态",
+      "snapshot": "state=finishing; last_error=1012",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/session/keepalive.rs",
+        "symbol": "next_ping_deadline"
+      },
+      "tests": [
+        "simtest:lease"
+      ]
+    },
+    {
+      "id": "e.asr.tr.stream.failed",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.streaming",
+      "to": "asr.state.failed",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "TaskFailed / ConnectionLost",
+      "returns": "failed",
+      "failure": "1008 / 1007",
+      "timeout": "idle_timeout",
+      "label": "fatal",
+      "event": "TaskFailed / ConnectionLost",
+      "guard": "活跃期致命错误",
+      "action": "关 WS；last_error 落快照",
+      "snapshot": "state=failed; last_error",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:normal",
+        "simtest:authreject"
+      ]
+    },
+    {
+      "id": "e.asr.tr.finish.idle",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.finishing",
+      "to": "asr.state.idle",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "TaskFinished",
+      "returns": "idle",
+      "failure": "none",
+      "timeout": "1.5 s grace",
+      "label": "TaskFinished",
+      "event": "TaskFinished",
+      "guard": "收到最终结果",
+      "action": "ended_seq 标记结束帧；快照推 idle",
+      "snapshot": "state=idle; ended_seq",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:normal"
+      ]
+    },
+    {
+      "id": "e.asr.tr.finish.grace",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.finishing",
+      "to": "asr.state.idle",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "finish grace 1.5 s",
+      "returns": "idle",
+      "failure": 1009,
+      "timeout": "1.5 s",
+      "label": "grace 1.5s",
+      "event": "1.5 s 宽限到期",
+      "guard": "没等到 task-finished",
+      "action": "发 Reset 关链；不保证有 final",
+      "snapshot": "state=idle; last_error=1009?",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:nofinish"
+      ]
+    },
+    {
+      "id": "e.asr.tr.finish.failed",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.finishing",
+      "to": "asr.state.failed",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t1",
+      "callee": "asr.t1",
+      "payload": "TaskFailed",
+      "returns": "failed",
+      "failure": 1008,
+      "timeout": "none",
+      "label": "TaskFailed",
+      "event": "TaskFailed",
+      "guard": "服务端任务失败",
+      "action": "关 WS；last_error 落快照",
+      "snapshot": "state=failed; last_error=1008",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:authreject"
+      ]
+    },
+    {
+      "id": "e.asr.tr.failed.idle",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.failed",
+      "to": "asr.state.idle",
+      "direction": "forward",
+      "sync": "async",
+      "caller": "asr.t0",
+      "callee": "asr.t1",
+      "payload": "cancel",
+      "returns": "idle",
+      "failure": "none",
+      "timeout": "none",
+      "label": "cancel",
+      "event": "cancel",
+      "guard": "显式复位",
+      "action": "清错；允许重新 start",
+      "snapshot": "state=idle; last_error=null",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "TaskState"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ]
+    },
+    {
+      "id": "e.asr.tr.idle.noop",
+      "level": "L2",
+      "kind": "transitions",
+      "module": "asr",
+      "filter": "control",
+      "from": "asr.state.idle",
+      "to": "asr.state.idle",
+      "direction": "self",
+      "sync": "sync",
+      "caller": "asr.t0",
+      "callee": "asr.t0",
+      "payload": "stop / cancel",
+      "returns": 0,
+      "failure": "none",
+      "timeout": "none",
+      "label": "no-op",
+      "event": "stop / cancel",
+      "guard": "当前态 idle",
+      "action": "返回 0；不改状态",
+      "snapshot": "无",
+      "status": "verified",
+      "source": {
+        "path": "src/asr/src/state.rs",
+        "symbol": "Idle"
+      },
+      "tests": [
+        "simtest:cmdstates"
+      ]
+    }
+  ],
+  "views": {
+    "L0": {
+      "id": "L0",
+      "level": "L0",
+      "module": null,
+      "label": "System",
+      "nodeIds": [
+        "mod.fcitx5",
+        "mod.ui",
+        "mod.capture",
+        "mod.asr",
+        "ext.dashscope",
+        "mod.config",
+        "mod.obs",
+        "mod.test",
+        "mod.build",
+        "mod.docs"
+      ],
+      "edgeIds": [
+        "e.fcitx5.ui",
+        "e.ui.capture",
+        "e.capture.asr",
+        "e.ui.asr",
+        "e.asr.ui",
+        "e.asr.dashscope",
+        "e.config.ui",
+        "e.config.asr",
+        "e.capture.obs",
+        "e.asr.obs",
+        "e.test.asr",
+        "e.test.capture",
+        "e.test.ui",
+        "e.build.docs",
+        "e.docs.asr"
+      ],
+      "bounds": {
+        "x": 10,
+        "y": -10,
+        "w": 1110,
+        "h": 616
+      },
+      "counts": {
+        "nodes": 10,
+        "edges": 15
+      }
+    },
+    "L1/asr": {
+      "id": "L1/asr",
+      "level": "L1",
+      "module": "asr",
+      "label": "ASR",
+      "nodeIds": [
+        "asr.port.control",
+        "asr.cmd",
+        "asr.state",
+        "asr.watchdog",
+        "asr.port.audio",
+        "asr.ingest",
+        "asr.uplink",
+        "asr.protocol",
+        "ext.asr.dashscope",
+        "asr.inbound",
+        "asr.snapshotagg",
+        "asr.port.snapshot",
+        "asr.stats",
+        "asr.gap"
+      ],
+      "edgeIds": [
+        "e.asr.control",
+        "e.asr.cmdstate",
+        "e.asr.audio",
+        "e.asr.ingestuplink",
+        "e.asr.uplinkproto",
+        "e.asr.protocloud",
+        "e.asr.cloudinbound",
+        "e.asr.inboundsnap",
+        "e.asr.snapout",
+        "e.asr.state.snap",
+        "e.asr.wstate",
+        "e.asr.stats"
+      ],
+      "bounds": {
+        "x": 10,
+        "y": -10,
+        "w": 1060,
+        "h": 620
+      },
+      "counts": {
+        "nodes": 14,
+        "edges": 12
+      }
+    },
+    "L1/capture": {
+      "id": "L1/capture",
+      "level": "L1",
+      "module": "capture",
+      "label": "CAPTURE",
+      "nodeIds": [
+        "capture.ext.pw",
+        "capture.device",
+        "capture.ring",
+        "capture.resampler",
+        "capture.gate",
+        "capture.feed",
+        "capture.port.asr",
+        "capture.stats",
+        "capture.gap"
+      ],
+      "edgeIds": [
+        "e.capture.pw.device",
+        "e.capture.device.ring",
+        "e.capture.ring.resampler",
+        "e.capture.resampler.gate",
+        "e.capture.gate.feed",
+        "e.capture.feed.port",
+        "e.capture.feed.stats",
+        "e.capture.ring.stats"
+      ],
+      "bounds": {
+        "x": 10,
+        "y": -10,
+        "w": 1240,
+        "h": 620
+      },
+      "counts": {
+        "nodes": 9,
+        "edges": 8
+      }
+    },
+    "L1/ui": {
+      "id": "L1/ui",
+      "level": "L1",
+      "module": "ui",
+      "label": "UI",
+      "nodeIds": [
+        "ui.port.fcitx",
+        "ui.controller",
+        "ui.adapters",
+        "ui.port.capture",
+        "ui.port.asr",
+        "ui.snapshot",
+        "ui.composing",
+        "ui.hud",
+        "ui.workbench",
+        "ui.error",
+        "ui.gap"
+      ],
+      "edgeIds": [
+        "e.ui.fcitx.controller",
+        "e.ui.controller.adapters",
+        "e.ui.adapters.capture",
+        "e.ui.adapters.asr",
+        "e.ui.asr.snapshot",
+        "e.ui.snapshot.composing",
+        "e.ui.composing.hud",
+        "e.ui.composing.workbench",
+        "e.ui.controller.hud",
+        "e.ui.controller.error",
+        "e.ui.error.hud"
+      ],
+      "bounds": {
+        "x": 10,
+        "y": -10,
+        "w": 1060,
+        "h": 620
+      },
+      "counts": {
+        "nodes": 11,
+        "edges": 11
+      }
+    },
+    "L2/asr": {
+      "id": "L2/asr",
+      "level": "L2",
+      "module": "asr",
+      "label": "ASR / TaskState",
+      "nodeIds": [
+        "asr.state.idle",
+        "asr.state.starting",
+        "asr.state.streaming",
+        "asr.state.finishing",
+        "asr.state.failed"
+      ],
+      "edgeIds": [
+        "e.asr.tr.idle.start",
+        "e.asr.tr.start.streaming",
+        "e.asr.tr.start.finishing",
+        "e.asr.tr.start.failed",
+        "e.asr.tr.stream.stop",
+        "e.asr.tr.stream.cancel",
+        "e.asr.tr.stream.wallclock",
+        "e.asr.tr.stream.lease",
+        "e.asr.tr.stream.failed",
+        "e.asr.tr.finish.idle",
+        "e.asr.tr.finish.grace",
+        "e.asr.tr.finish.failed",
+        "e.asr.tr.failed.idle",
+        "e.asr.tr.idle.noop"
+      ],
+      "bounds": {
+        "x": 10,
+        "y": -10,
+        "w": 870,
+        "h": 406
+      },
+      "counts": {
+        "nodes": 5,
+        "edges": 14
+      }
+    }
+  }
+}
