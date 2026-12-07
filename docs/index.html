@@ -7,7 +7,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
 .hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
-.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
 .hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
 .tags{margin-top:16px}
 .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
@@ -76,8 +76,8 @@ scope: &lt;模块/范围&gt;
 </tr>
 <tr>
 <td><code>modules/ui.md</code></td>
-<td>design</td>
-<td>UI 工程：controller/HUD/Workbench、状态机、错误文案、待决问题</td>
+<td>current</td>
+<td>UI 工程：Controller/Mock/HUD 实现、状态机、target lease、交付阶梯、测试与缺口</td>
 </tr>
 <tr>
 <td><code>product/voice-stack-5.0.md</code></td>
@@ -151,6 +151,10 @@ scope: &lt;模块/范围&gt;
 <td><code>adr/0004-end-before-stop.md</code></td>
 <td>采集先 end 再 stop</td>
 </tr>
+<tr>
+<td><code>adr/0005-text-delivery.md</code></td>
+<td>target lease + 文本交付能力阶梯；输入法 commit 为主路径</td>
+</tr>
 </tbody>
 </table>
 <h2 id="_4">历史材料</h2>
@@ -159,7 +163,7 @@ scope: &lt;模块/范围&gt;
 <ul>
 <li><code>diagrams/asr-pipeline.svg</code>：ASR 运行时流水线。</li>
 <li><code>diagrams/asr-state.svg</code>：ASR 五态与租约收尾。</li>
-<li><code>diagrams/ui-flow.svg</code>：热键→采集→ASR→HUD 的端到端时序。</li>
+<li><code>diagrams/ui-flow.svg</code>：热键→采集→ASR→HUD 的端到端时序。UI 的内部拓扑与流水线当前用 <code>docs/modules/ui.md</code> 的 Mermaid 图表达；PNG 草图不进入活跃文档。</li>
 </ul>
 <p>图由 <code>tools/docs/gen_5_0_diagrams.py</code> 生成；改图先改脚本，不手改 SVG。</p>
 </section></main></body></html>

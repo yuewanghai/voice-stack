@@ -15,7 +15,7 @@ scope: <模块/范围>
 | --- | --- | --- |
 | `modules/asr.md` | current | ASR 唯一权威：ABI、线程、状态机、租约、快照、错误码、测试 |
 | `contracts/capture.md` | current | 采集契约：begin/end、feed 返回码、end 先于 stop、stats |
-| `modules/ui.md` | design | UI 工程：controller/HUD/Workbench、状态机、错误文案、待决问题 |
+| `modules/ui.md` | current | UI 工程：Controller/Mock/HUD 实现、状态机、target lease、交付阶梯、测试与缺口 |
 | `product/voice-stack-5.0.md` | design | 整体产品：模块串联、指标、验收、风险 |
 
 ## 设计文档
@@ -37,6 +37,7 @@ scope: <模块/范围>
 | `adr/0002-lease-hardening.md` | 软/硬两阶段租约 + 看门狗 |
 | `adr/0003-ui-controller-boundary.md` | controller 单持有句柄 |
 | `adr/0004-end-before-stop.md` | 采集先 end 再 stop |
+| `adr/0005-text-delivery.md` | target lease + 文本交付能力阶梯；输入法 commit 为主路径 |
 
 ## 历史材料
 
@@ -46,6 +47,6 @@ scope: <模块/范围>
 
 - `diagrams/asr-pipeline.svg`：ASR 运行时流水线。
 - `diagrams/asr-state.svg`：ASR 五态与租约收尾。
-- `diagrams/ui-flow.svg`：热键→采集→ASR→HUD 的端到端时序。
+- `diagrams/ui-flow.svg`：热键→采集→ASR→HUD 的端到端时序。UI 的内部拓扑与流水线当前用 `docs/modules/ui.md` 的 Mermaid 图表达；PNG 草图不进入活跃文档。
 
 图由 `tools/docs/gen_5_0_diagrams.py` 生成；改图先改脚本，不手改 SVG。

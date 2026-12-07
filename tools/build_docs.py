@@ -23,7 +23,7 @@ CSS = """
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
 .hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
-.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
 .hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
 .tags{margin-top:16px}
 .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
@@ -86,7 +86,9 @@ def inline_svgs(body: str, base_dir: str) -> str:
 
 
 def build(src, dst, title, subtitle, tags):
-    body = render(open(src, encoding="utf-8").read())
+    md_text = open(src, encoding="utf-8").read()
+    md_text = re.sub(r"^---\s*\n.*?\n---\s*\n", "", md_text, count=1, flags=re.S)
+    body = render(md_text)
     body = inline_svgs(body, os.path.dirname(os.path.abspath(src)))
     tag_html = "".join(f'<span class="tag">{html.escape(t)}</span>' for t in tags)
     page = f"""<!DOCTYPE html>

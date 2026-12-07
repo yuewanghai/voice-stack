@@ -1,13 +1,15 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: v5.0.0-alpha.1
+verified_commit: 1b8c3a5
 scope: product
 ---
 
 # voice-stack 5.0 输入法产品文档
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
+
+**当前状态**：UI 骨架（Controller + Mock 后端 + QML HUD + 契约测试）已提交 `1b8c3a5`；Fcitx5 target broker、真实 target ticket 和 AT-SPI/libei/剪贴板交付通道尚未实现。因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -17,7 +19,7 @@ scope: product
 
 - ASR 会话核心可用，含租约与收尾兜底。
 - PipeWire 采集层可用，能把真实麦克风音频稳定送到 ASR。
-- UI 设计锁定，controller/HUD/Workbench 的边界明确。
+- UI 骨架可用：controller/HUD 边界、Mock 后端、契约测试；Fcitx5 target broker 与真实交付通道待接。
 - 三份主文档与契约、ADR、术语、构建诊断页齐全。
 - 测试基线可复跑；产品级指标有目标、有历史实测、有复测计划。
 
@@ -25,8 +27,23 @@ scope: product
 
 - 离线识别；当前依赖 DashScope 云端。
 - 多说话人分离、会议转写、长文听写。
-- Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证。
+- Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证，Wayland 作为后续立项。
 - 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
+- 现在就能替代 Fcitx5 的完整文本交付；当前只有 MockTextDelivery，真实 commit 未接。
+
+## 1.1 当前实现状态（1b8c3a5）
+
+| 部件 | 状态 | 说明 |
+| --- | --- | --- |
+| ASR | 可用 | ABI 4，9 符号；租约/收尾/错误码已有 |
+| capture | 可用 | ABI 1，8 符号；`begin/end`、`feed_pcm`、stats |
+| UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重 |
+| HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Error |
+| Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
+| 真实 ASR/capture 适配 | 已编译 | `--real` 可创建句柄；未做真机端到端验收 |
+| Fcitx5 addon / target ticket | 未实现 | 当前用 mock target |
+| AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |
+| Workbench | 未实现 | 诊断面板留到 V1 |
 
 ## 2. 模块如何串起来
 
@@ -56,26 +73,28 @@ sequenceDiagram
   C->>A: dispatch stop
   D-->>A: task-finished
   A-->>C: snapshot state=idle
-  C-->>U: 提交文本
+  C-->>U: 提交文本（真实 addon 接入后；当前是 MockTextDelivery）
 ```
 
-装配顺序（UI 启动）：
+装配顺序（当前 UI 测试壳）：
 
-1. 读 `config/local.env`，校验 key/endpoint。
-2. `qwen_asr_create`，注册快照回调；`qwen_capture_create`。
-3. `qwen_capture_bind(asr)`。
-4. `qwen_asr_dispatch({"cmd":"sync"})` 拿首帧快照；进入 `Idle`。
-5. 注册热键、lease 定时器、焦点监听。
+1. `VoiceSessionController::initialize()` 调 `backend->initialize()`；失败进入 `Disabled`。
+2. Mock 模式不创建真实句柄；`--real` 模式创建 ASR/capture 并 `qwen_capture_bind(asr)`。
+3. `setMockTarget("mock-editor")` 模拟 addon 捕获的 ticket；真实 addon 接入后换成 `setTargetTicket()`。
+4. QML 加载 `Main.qml`，通过 context property `voiceController` 读状态。
+5. 按下热键后启动 UI tick（100 ms）与 lease（1 s）；松开后启动 finalize（6 s）。
 
-拆卸顺序（退出）：
+真实 addon 接入后，第 3 步必须换成 addon 发来的 `TargetTicket`；在它之前，UI 没有权限向真实应用提交文本。
+
+拆卸顺序：
 
 1. 停热键与 lease 定时器。
 2. `dispatch("cancel")`。
-3. 后台线程 `qwen_asr_destroy`（等 T1/看门狗）。
-4. `qwen_capture_destroy`。
+3. `qwen_capture_end()`。
+4. `qwen_asr_destroy()` + `qwen_capture_destroy()`。
 5. 释放 controller。
 
-**不要**在 UI 线程直接 destroy：它会 join 工作线程，最长约 1.5 s，界面会卡。
+当前 `AsrCaptureBackend::shutdown()` 仍在 UI 线程同步执行第 3–4 步，退出时可能卡约 1.5 s；这是测试壳的已知缺口。正式接入必须把 `qwen_asr_destroy` 移到后台线程，再释放 controller。
 
 ## 3. 关键设计约束
 
@@ -95,11 +114,11 @@ sequenceDiagram
 
 | 指标 | 5.0 目标 | 历史实测（4.x，14 样本） | 状态 |
 | --- | --- | --- | --- |
-| 首字延迟 P50 | ≤ 450 ms | 405 ms | 待 UI 接入后复测 |
+| 首字延迟 P50 | ≤ 450 ms | 405 ms | 待真实 Fcitx5 交付后复测 |
 | 首字延迟 P95 | ≤ 700 ms | 645 ms | 待复测；样本偏少 |
-| 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待复测 |
+| 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待真实交付后复测 |
 | 本地 RTF | ≤ 2.0% | ≤ 1.7% | 待复测 |
-| 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | 故障注入已验证 4.5 s 硬到期 + 1.5 s 宽限 |
+| 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | ASR 侧已验证；UI 侧待注入 |
 | 单次录音上限 | 300 s | 300 s | 代码默认值，待 UI 验收 |
 | dispatch p99 | ≤ 20 µs | 未测 | 设计目标，需压测 |
 | 快照合并窗口 | 20 ms | 20 ms | 代码默认值 |
@@ -118,7 +137,7 @@ sequenceDiagram
 
 | 场景 | 期望行为 |
 | --- | --- |
-| UI 崩溃/事件循环卡死 | 3 s 软告警；4.5 s 硬收尾；6 s 内关链、关麦 |
+| UI 崩溃/事件循环卡死 | 3 s 软告警；4.5 s 硬收尾；6 s 内关链、关麦；当前契约已具备，真实注入待做 |
 | 网络断开 | 库内重连最多 3 次；失败推 1007；UI 提示重试 |
 | 密钥失效 | 1006；不重试；UI 打开设置 |
 | 麦克风拔出 | 1014；采集层关麦；UI 提示重按 |
@@ -135,6 +154,9 @@ sequenceDiagram
 - `cd src/capture && cargo test`：7 passed；C 头/ABI 冒烟单独编译。
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
+- `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
+- `./build/ui/voice-ui-tests`：9 passed（7 个契约用例）。
+- `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo`：QML 加载无绑定错误。
 
 ### 6.2 产品级
 
@@ -145,6 +167,9 @@ sequenceDiagram
 5. 切焦点/锁屏：恢复后旧音频不混入新句。
 6. 300 s 长录音：到点 1013，提示分段。
 7. 弱网/断网：1007 可重试；不出现“永远收尾中”。
+8. focus-out：ticket 作废，本次取消，不把文字送错窗口。
+9. 密码框：`SensitiveBlocked`，不复制、不重试。
+10. 目标不支持 commit：`Unsupported` 可见，用户可显式复制。
 
 ### 6.3 文档级
 
@@ -157,16 +182,18 @@ sequenceDiagram
 
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
-| UI 未实现 | 产品指标无法端到端复测 | 先做 Workbench + 全局热键测试壳 |
-| Wayland 限制 | 悬浮窗/抓键不可用 | 5.0 先 X11；Wayland 作为 beta |
+| UI 骨架已落地，但 Fcitx5 交付未接 | 产品指标仍无法端到端复测 | 先做 target broker，再接 HUD |
+| Wayland 限制 | 悬浮窗/抓键不可用 | 5.0 先 X11；Wayland 单独立项 |
 | pre-roll 缺口 | 首字前音频丢失 | 评估 capture `arm`，或明确不承诺 |
 | 真云样本少 | 指标波动大 | 固定语料 + 多次重复 + 记录网络 |
+| UI 线程同步 destroy | 退出可能卡 1.5 s | 正式接入时把 destroy 移到后台线程 |
 | 密钥泄露 | 账号风险 | `config/local.env` 隔离；轮换历史密钥 |
 | 旧文档误用 | 接口对不上 | `status` 头 + `archive/` 只读 |
 
 ## 8. 版本与发布
 
-- `v5.0.0-alpha.1`：目录、文档、测试收口；UI 未接入。
-- `v5.0.0`：UI 接入且产品级验收通过。
+- `v5.0.0-alpha.1`：目录、文档、测试收口；不含 UI 代码。
+- `1b8c3a5`：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。
+- `v5.0.0`：Fcitx5 交付通道接入且产品级验收通过后才打。
 
 发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。
