@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 56732b4
+verified_commit: 1cd2c99
 scope: product
 ---
 
@@ -197,6 +197,7 @@ sequenceDiagram
 | addon 的 `app_id` 是占位值 | HUD 的“目标应用”不可信 | 从 `InputContext` frontend 信息补；否则不展示 |
 | ticket 无 nonce | 同 uid 进程理论上可伪造消息 | uid 校验已做；后续加每会话随机 nonce |
 | Wayland 限制 | 悬浮窗/抓键不可用 | 5.0 先 X11；Wayland 单独立项 |
+| HUD mask 只在 X11 验证 | Wayland 下 `setMask`/输入区域行为未知，可能重新挡住鼠标 | Wayland 用 layer-shell 的 input region 单独立项；5.0 不承诺 Wayland |
 | pre-roll 缺口 | 首字前音频丢失 | 评估 capture `arm`，或明确不承诺 |
 | 真云样本少 | 指标波动大 | 固定语料 + 多次重复 + 记录网络 |
 | UI 线程同步 destroy | 退出可能卡 1.5 s | 正式接入时把 destroy 移到后台线程 |
@@ -212,6 +213,7 @@ sequenceDiagram
 - `29c957a`：Fcitx5 target broker + addon + 真实 `commitString` 主路径；本机 X11/GTK 验证通过，未打新 tag。
 - `d30711e`：Arming 8 s 看门狗 + 400 ms 焦点宽限；真实组合下 150 ms 失焦继续、700 ms 失焦取消，未打新 tag。
 - `56732b4`：采集层 1.2 s 无帧 -> 1014；Controller 错误复位 cancel + F8 重试。真实注入已验证 1014 与重试 begin，物理 DM30 待验，未打新 tag。
+- `1cd2c99`：HUD 动态 mask 输入穿透、UI 单实例锁、`failSession` 统一错误收口、交付防重入、胶囊取消入口；ticket TTL 330 s。契约测试 14 个通过；X11 mask/单实例已实测。
 - `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
 发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。
