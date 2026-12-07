@@ -1,0 +1,23 @@
+{"case": "soak_01", "ok": true, "note": "lag=4 drop=0 rss=25612KB finished"}
+{"case": "soak_02", "ok": true, "note": "lag=4 drop=0 rss=25776KB finished"}
+{"case": "soak_03", "ok": true, "note": "lag=4 drop=0 rss=25856KB finished"}
+{"case": "soak_04", "ok": true, "note": "lag=4 drop=0 rss=25844KB finished"}
+{"case": "soak_05", "ok": true, "note": "lag=4 drop=0 rss=25860KB finished"}
+{"case": "soak_06", "ok": true, "note": "lag=4 drop=0 rss=25876KB finished"}
+{"case": "soak_07", "ok": true, "note": "lag=4 drop=0 rss=25888KB finished"}
+{"case": "soak_08", "ok": true, "note": "lag=4 drop=0 rss=25888KB finished"}
+{"case": "soak_09", "ok": true, "note": "lag=4 drop=0 rss=25916KB finished"}
+{"case": "soak_10", "ok": true, "note": "lag=4 drop=0 rss=25936KB finished"}
+{"case": "soak_11", "ok": true, "note": "lag=4 drop=0 rss=25908KB finished"}
+{"case": "soak_12", "ok": true, "note": "lag=4 drop=0 rss=25900KB finished"}
+{"case": "soak_13", "ok": true, "note": "lag=4 drop=0 rss=25908KB finished"}
+{"case": "soak_14", "ok": true, "note": "lag=4 drop=0 rss=25900KB finished"}
+{"case": "soak_15", "ok": true, "note": "lag=4 drop=0 rss=25912KB finished"}
+{"case": "soak_16", "ok": true, "note": "lag=4 drop=0 rss=25924KB finished"}
+{"case": "soak_17", "ok": true, "note": "lag=4 drop=0 rss=25920KB finished"}
+{"case": "soak_18", "ok": true, "note": "lag=4 drop=0 rss=25928KB finished"}
+{"case": "soak_19", "ok": true, "note": "lag=4 drop=0 rss=25940KB finished"}
+{"case": "soak_20", "ok": true, "note": "lag=4 drop=0 rss=25940KB finished"}
+{"case": "soak_21", "ok": true, "note": "lag=4 drop=0 rss=25944KB finished"}
+{"case": "soak_22", "ok": true, "note": "lag=4 drop=0 rss=25940KB finished"}
+{"case": "soak_trend", "ok": false, "note": "22 任务 / RSS 21812→25940KB（Δ4128KB）/ lag 峰值 4"}

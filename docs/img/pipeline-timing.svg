@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1050" viewBox="0 0 1700 1050">
+<rect width="1700" height="1050" fill="#ffffff"/>
+<text x="36" y="44" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="24" fill="#1f2733" text-anchor="start" font-weight="bold" opacity="1">图 2  一次按键的时序与延迟口径</text>
+<text x="36" y="70" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="15" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">T1 / T2 从按键起算，T3 / T4 从松手起算；四段不能相加成一个“延迟”</text>
+<rect x="210" y="96" width="180" height="52" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#3f6ea8" stroke-width="1.6"/>
+<text x="300" y="128.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="17" fill="#1f2733" text-anchor="middle" font-weight="bold" opacity="1">宿主</text>
+<line x1="300" y1="148" x2="300" y2="900" stroke="#c8d0da" stroke-width="1.4" stroke-dasharray="5 5"/>
+<rect x="760" y="96" width="180" height="52" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#b8873f" stroke-width="1.6"/>
+<text x="850" y="128.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="17" fill="#1f2733" text-anchor="middle" font-weight="bold" opacity="1">库内</text>
+<line x1="850" y1="148" x2="850" y2="900" stroke="#c8d0da" stroke-width="1.4" stroke-dasharray="5 5"/>
+<rect x="1310" y="96" width="180" height="52" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#3f8a6a" stroke-width="1.6"/>
+<text x="1400" y="128.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="17" fill="#1f2733" text-anchor="middle" font-weight="bold" opacity="1">云端</text>
+<line x1="1400" y1="148" x2="1400" y2="900" stroke="#c8d0da" stroke-width="1.4" stroke-dasharray="5 5"/>
+<line x1="300" y1="190" x2="841" y2="190" stroke="#3f6ea8" stroke-width="1.8"/><polygon points="850,190 841,185 841,195" fill="#3f6ea8"/><text x="575.0" y="180" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f6ea8" text-anchor="middle" font-weight="normal" opacity="1">按键按下 → start_task()</text>
+<line x1="850" y1="236" x2="1391" y2="236" stroke="#b8873f" stroke-width="1.8"/><polygon points="1400,236 1391,231 1391,241" fill="#b8873f"/><text x="1125.0" y="226" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">建链 + run-task</text>
+<line x1="1400" y1="282" x2="859" y2="282" stroke="#3f8a6a" stroke-width="1.8"/><polygon points="850,282 859,277 859,287" fill="#3f8a6a"/><text x="1125.0" y="272" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f8a6a" text-anchor="middle" font-weight="normal" opacity="1">task-started（握手完成）</text>
+<line x1="850" y1="328" x2="309" y2="328" stroke="#b8873f" stroke-width="1.8"/><polygon points="300,328 309,323 309,333" fill="#b8873f"/><text x="575.0" y="318" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">TASK_STARTED 事件</text>
+<line x1="300" y1="430" x2="841" y2="430" stroke="#3f6ea8" stroke-width="1.8"/><polygon points="850,430 841,425 841,435" fill="#3f6ea8"/><text x="575.0" y="420" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f6ea8" text-anchor="middle" font-weight="normal" opacity="1">feed_pcm_ex() 每 20 ms 一块</text>
+<line x1="850" y1="476" x2="1391" y2="476" stroke="#b8873f" stroke-width="1.8"/><polygon points="1400,476 1391,471 1391,481" fill="#b8873f"/><text x="1125.0" y="466" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">整帧上行（每 audio_frame_ms 一帧）</text>
+<line x1="1400" y1="542" x2="859" y2="542" stroke="#3f8a6a" stroke-width="1.8"/><polygon points="850,542 859,537 859,547" fill="#3f8a6a"/><text x="1125.0" y="532" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f8a6a" text-anchor="middle" font-weight="normal" opacity="1">partial #1（非空文本）</text>
+<line x1="850" y1="588" x2="309" y2="588" stroke="#b8873f" stroke-width="1.8"/><polygon points="300,588 309,583 309,593" fill="#b8873f"/><text x="575.0" y="578" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">Intermediate 事件 → 上屏首字</text>
+<line x1="300" y1="650" x2="841" y2="650" stroke="#3f6ea8" stroke-width="1.8"/><polygon points="850,650 841,645 841,655" fill="#3f6ea8"/><text x="575.0" y="640" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f6ea8" text-anchor="middle" font-weight="normal" opacity="1">按键松开 → flush_and_finish()</text>
+<line x1="850" y1="696" x2="1391" y2="696" stroke="#b8873f" stroke-width="1.8"/><polygon points="1400,696 1391,691 1391,701" fill="#b8873f"/><text x="1125.0" y="686" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">残块 + finish-task</text>
+<line x1="1400" y1="742" x2="859" y2="742" stroke="#3f8a6a" stroke-width="1.8"/><polygon points="850,742 859,737 859,747" fill="#3f8a6a"/><text x="1125.0" y="732" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#3f8a6a" text-anchor="middle" font-weight="normal" opacity="1">sentence-final / task-finished</text>
+<line x1="850" y1="788" x2="309" y2="788" stroke="#b8873f" stroke-width="1.8"/><polygon points="300,788 309,783 309,793" fill="#b8873f"/><text x="575.0" y="778" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">SentenceFinal / TASK_FINISHED</text>
+<rect x="500" y="334" width="770" height="60" rx="8" ry="8" fill="#F3F7FC" fill-opacity="1" stroke="#dbe6f4" stroke-width="1.2"/>
+<text x="520" y="358" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">① 首个整帧未凑满（≤ 1 个 audio_frame_ms）：这段音频进 Starting 缓冲，不丢</text>
+<text x="520" y="382" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">② 库内聚帧后才上行；宿主始终不切帧</text>
+<rect x="104" y="190" width="10" height="398" rx="5" fill="#b8873f" fill-opacity="0.30"/>
+<text x="109" y="606" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#b8873f" text-anchor="middle" font-weight="normal" opacity="1">T2 首字</text>
+<rect x="128" y="190" width="10" height="138" rx="5" fill="#3f6ea8" fill-opacity="0.30"/>
+<text x="133" y="180" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#3f6ea8" text-anchor="middle" font-weight="normal" opacity="1">T1 握手</text>
+<rect x="128" y="650" width="10" height="138" rx="5" fill="#3f8a6a" fill-opacity="0.30"/>
+<text x="133" y="640" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#3f8a6a" text-anchor="middle" font-weight="normal" opacity="1">T3 收尾</text>
+<rect x="64" y="928" width="1572" height="82" rx="12" ry="12" fill="#FAFAFA" fill-opacity="1" stroke="#d6dbe2" stroke-width="1.2"/>
+<text x="88" y="956" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="15" fill="#1f2733" text-anchor="start" font-weight="bold" opacity="1">口径：</text>
+<text x="88" y="984" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="start" font-weight="normal" opacity="1">T1 = TASK_STARTED − 按键　｜　T2 = 首个非空 partial − 按键　｜　T3 = final 上屏 − 松手　｜　T4 = TASK_FINISHED − 松手（比 T3 多一次 finish-task 往返）</text>
+<text x="88" y="1004" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="12" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">T3 不能取 TASK_FINISHED；T1、T2 也不含上一次按键残留的状态。</text>
+</svg>

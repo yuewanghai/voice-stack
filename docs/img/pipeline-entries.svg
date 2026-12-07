@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="700" viewBox="0 0 1700 700">
+<rect width="1700" height="700" fill="#ffffff"/>
+<text x="36" y="44" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="24" fill="#1f2733" text-anchor="start" font-weight="bold" opacity="1">图 3  两条入口的职责划分</text>
+<text x="36" y="70" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="15" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">同一件事只做一次：走 feed_pcm_ex 时宿主再切帧，等于把库内的活重做一遍</text>
+<rect x="48" y="104" width="1604" height="226" rx="14" ry="14" fill="#F4FAF6" fill-opacity="1" stroke="#cde5d5" stroke-width="1.2"/>
+<text x="72" y="138" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="18" fill="#2f6b47" text-anchor="start" font-weight="bold" opacity="1">A. feed_pcm_ex（3.0 推荐）</text>
+<rect x="72" y="158" width="300" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#3f8a6a" stroke-width="1.6"/>
+<text x="222" y="189.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">宿主：采集回调</text><text x="222" y="211.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">48 kHz · N 声道 · 任意块长</text>
+<line x1="372" y1="200" x2="461" y2="200" stroke="#3f8a6a" stroke-width="1.8"/><polygon points="470,200 461,195 461,205" fill="#3f8a6a"/>
+<text x="421" y="190" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#5b6775" text-anchor="middle" font-weight="normal" opacity="1">原样传</text>
+<rect x="470" y="158" width="700" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#3f8a6a" stroke-width="1.6" stroke-dasharray="5 4"/>
+<text x="500" y="184" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="15" fill="#1f2733" text-anchor="start" font-weight="normal" opacity="1">库内：下混 → 重采样 16 kHz → 累积 → 切整帧 → 启动缓冲/队列</text>
+<text x="500" y="214" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">宿主不参与任何一格；切帧粒度由 audio_frame_ms 决定，宿主只声明采样率与声道</text>
+<line x1="1170" y1="200" x2="1259" y2="200" stroke="#3f8a6a" stroke-width="1.8"/><polygon points="1268,200 1259,195 1259,205" fill="#3f8a6a"/>
+<rect x="1268" y="158" width="360" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#3f8a6a" stroke-width="1.6"/>
+<text x="1448" y="189.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">WS 上行 → 云端</text><text x="1448" y="211.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">整帧，长度恒定 = frame_ms × 32 B</text>
+<text x="72" y="296" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#2f6b47" text-anchor="start" font-weight="normal" opacity="1">宿主零校验负担；采样率中途变化（48k → 44.1k）由库重建重采样器。</text>
+<rect x="48" y="348" width="1604" height="226" rx="14" ry="14" fill="#FDF7F2" fill-opacity="1" stroke="#ecd6bf" stroke-width="1.2"/>
+<text x="72" y="382" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="18" fill="#8a5a2a" text-anchor="start" font-weight="bold" opacity="1">B. feed_pcm_frame（旧契约，仅兼容已适配宿主）</text>
+<rect x="72" y="402" width="300" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#d09a5f" stroke-width="1.6"/>
+<text x="222" y="433.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">宿主：下混 + 重采样</text><text x="222" y="455.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">+ 切整帧（16 kHz s16le）</text>
+<line x1="372" y1="444" x2="461" y2="444" stroke="#d09a5f" stroke-width="1.8"/><polygon points="470,444 461,439 461,449" fill="#d09a5f"/>
+<text x="421" y="434" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#5b6775" text-anchor="middle" font-weight="normal" opacity="1">整帧</text>
+<rect x="470" y="402" width="380" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#d09a5f" stroke-width="1.6"/>
+<text x="660" y="433.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">库：只校验长度</text><text x="660" y="455.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">len ≠ frame_ms × 32 → 1002</text>
+<line x1="850" y1="444" x2="959" y2="444" stroke="#d09a5f" stroke-width="1.8"/><polygon points="968,444 959,439 959,449" fill="#d09a5f"/>
+<rect x="968" y="402" width="220" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#d09a5f" stroke-width="1.6"/>
+<text x="1078" y="433.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">入队</text><text x="1078" y="455.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">（不再加工）</text>
+<line x1="1188" y1="444" x2="1259" y2="444" stroke="#d09a5f" stroke-width="1.8"/><polygon points="1268,444 1259,439 1259,449" fill="#d09a5f"/>
+<rect x="1268" y="402" width="360" height="84" rx="10" ry="10" fill="#ffffff" fill-opacity="1" stroke="#d09a5f" stroke-width="1.6"/>
+<text x="1448" y="433.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">WS 上行 → 云端</text><text x="1448" y="455.0" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="middle" font-weight="normal" opacity="1">同一条链路</text>
+<text x="72" y="540" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="13" fill="#8a5a2a" text-anchor="start" font-weight="normal" opacity="1">非整帧、或漏了重采样，都在这一跳被 1002 挡下；调用方自负错位风险。</text>
+<rect x="48" y="596" width="1604" height="80" rx="12" ry="12" fill="#FAFAFA" fill-opacity="1" stroke="#d6dbe2" stroke-width="1.2"/>
+<text x="72" y="624" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="15" fill="#1f2733" text-anchor="start" font-weight="bold" opacity="1">选型判据：</text>
+<text x="72" y="650" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="14" fill="#1f2733" text-anchor="start" font-weight="normal" opacity="1">宿主能拿到原生采样率与声道 → 走 A。只有宿主已把音频规整成 16 kHz 整帧（例如自带重采样链）时，才走 B。</text>
+<text x="72" y="668" font-family="国标黑体, Source Han Mono SC, sans-serif" font-size="12" fill="#5b6775" text-anchor="start" font-weight="normal" opacity="1">两条路径共用同一个会话状态机与同一条 WS 链路，差别只在“谁负责把音频变成整帧”。</text>
+</svg>

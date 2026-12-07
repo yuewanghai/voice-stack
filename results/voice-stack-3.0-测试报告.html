@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0 测试报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0 测试报告</h1>
+  <div class="sub">第一轮 · 2026-12-05 · 真实端点 10 次运行</div>
+  <div class="tags"><span class="tag">测试</span><span class="tag">报告</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-30-2026-12-05">voice-stack 3.0 测试报告（第一轮，2026-12-05）</h1>
+<p>被测物：<code>libqwen_asr.so.3</code>（3.0 中间态，ABI 1，18 个 <code>qwen_asr_*</code> 符号）。
+配套脚本：<code>tests/run_tests.py</code>；C 时序探针：<code>src/qwen-asr-core/examples/cloud_probe.c</code>；素材：<code>tests/data/speech_16k.raw</code>（17.29 s）、<code>speech_6s_16k.raw</code>（6 s）。
+真实端点：<code>wss://dashscope.aliyuncs.com/api-ws/v1/inference</code>，模型 <code>qwen-audio-3.1-asr-flash-message</code>。</p>
+<hr>
+<h2 id="1">1. 结论摘要</h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>实测</th>
+<th>判据</th>
+<th>判定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本地单元/集成测试</td>
+<td>59 passed / 0 failed / 3 ignored</td>
+<td>全绿</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>首字延迟 FTL（1× 实时，17 s 素材）</td>
+<td>457 / 838 / 575 / 578 / 596 ms，中位 575.7</td>
+<td>≤ 900 ms</td>
+<td>PASS（但抖动 2×，见 §4）</td>
+</tr>
+<tr>
+<td>首字延迟 FTL（2×、3× 压频）</td>
+<td>431 / 450 ms</td>
+<td>≤ 900 ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>末字延迟 EUL</td>
+<td>333–426 ms</td>
+<td>≤ 550 ms</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>本地处理开销 RTF</td>
+<td>0.0001–0.0002（10 s 音频 1.3–1.9 ms）</td>
+<td>≤ 0.05</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>链路完整性</td>
+<td><code>frames_lost=0</code>、<code>queue_dropped=0</code>、9/9 运行</td>
+<td>0 丢弃</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>文本完整性（含尾句）</td>
+<td>17 s 素材全部转出 78–80 字，尾句“记得带上自己的笔记本”齐</td>
+<td>全文对齐</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>文本开头（压频场景）</td>
+<td>2× 缺“今天”、3× 缺“今天下午”</td>
+<td>0 缺字</td>
+<td><strong>FAIL</strong></td>
+</tr>
+<tr>
+<td>T0 门禁矩阵</td>
+<td>5 PASS / 4 BLOCKED</td>
+<td>9/9</td>
+<td>受阻（M1/M3 未并入）</td>
+</tr>
+</tbody>
+</table>
+<p>一句话：<strong>时延与吞吐全项达标，唯一实质缺陷是“任务启动握手期喂入的音频被拒收”（错误码 1003），导致压频场景丢开头 2–3 个字。</strong></p>
+<hr>
+<h2 id="2-t0">2. 本地门禁（T0）</h2>
+<ul>
+<li>59 passed / 0 failed / 3 ignored（3 条 ignored 为块长基准、滞后探针、长时保活）。</li>
+<li>T0 矩阵：T0-01/03/06/07/09 PASS；T0-02/04/05/08 BLOCKED。
+  BLOCKED 的四条全部依赖尚未并入会话的输入层（<code>feed_pcm_ex</code>、事件 8–12、ABI v3 的 22 符号），不属于缺陷，属于版本进度。</li>
+<li>本轮修复的保活缺陷已验证：<code>keepalive_ping_fires_under_continuous_traffic</code> 通过；用相对 <code>sleep</code> 复现时 200 ms 流量下 0 次 Ping，改为绝对时刻排期后 ≥3 次。</li>
+</ul>
+<hr>
+<h2 id="3-100-ms-vs-128-ms48k441k16k-16002048">3. 块长 100 ms vs 128 ms（本地基准，48k/44.1k/16k × 1600/2048 样本）</h2>
+<table>
+<thead>
+<tr>
+<th>采样率</th>
+<th>块 1600 (100 ms) P50 / P99</th>
+<th>块 2048 (128 ms) P50 / P99</th>
+<th>10 s 素材总耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>48 kHz</td>
+<td>17.0 / 26.4 µs</td>
+<td>22.8 / 35.4 µs</td>
+<td>1.9 ms</td>
+</tr>
+<tr>
+<td>44.1 kHz</td>
+<td>13.0 / 37.9 µs</td>
+<td>17.3 / 22.8 µs</td>
+<td>1.34–1.46 ms</td>
+</tr>
+<tr>
+<td>16 kHz</td>
+<td>2.7 / 2.7 µs</td>
+<td>3.5 / 3.5 µs</td>
+<td>0.28 ms</td>
+</tr>
+</tbody>
+</table>
+<p><strong>结论：块长对 CPU 的影响可忽略（每块十几到二十几 µs，RTF ≈ 1e-4）。100 vs 128 的真实差别只有首块晚到 28 ms。</strong> 默认 128 ms 是合理取舍：省 20% 唤醒次数，代价 28 ms 首块。</p>
+<p>云端侧无法复现这个 28 ms 差异：100 ms 档 FTL 575/578 ms，128 ms 档 457/838 ms，差异被服务端抖动淹没（§4）。</p>
+<hr>
+<h2 id="4-2026-12-05-cloud-v4">4. 云端时延（2026-12-05-cloud-v4，每行一次真实运行）</h2>
+<table>
+<thead>
+<tr>
+<th>标签</th>
+<th>握手</th>
+<th>FTL</th>
+<th>EUL</th>
+<th>RTF(wall/audio)</th>
+<th>字数</th>
+<th>开头</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>full-128-1x#1</td>
+<td>—</td>
+<td>457</td>
+<td>362</td>
+<td>1.14</td>
+<td>80</td>
+<td>今天下午 ✓</td>
+</tr>
+<tr>
+<td>full-128-1x#2</td>
+<td>—</td>
+<td>838</td>
+<td>368</td>
+<td>1.14</td>
+<td>78</td>
+<td>下午3点 ✗ 缺“今天”</td>
+</tr>
+<tr>
+<td>full-100-1x#1</td>
+<td>—</td>
+<td>575</td>
+<td>426</td>
+<td>1.14</td>
+<td>80</td>
+<td>今天下午 ✓</td>
+</tr>
+<tr>
+<td>full-100-1x#2</td>
+<td>—</td>
+<td>578</td>
+<td>366</td>
+<td>1.14</td>
+<td>80</td>
+<td>今天下午 ✓</td>
+</tr>
+<tr>
+<td>full-128-1x-f10</td>
+<td>—</td>
+<td>596</td>
+<td>365</td>
+<td>1.14</td>
+<td>80</td>
+<td>今天下午 ✓</td>
+</tr>
+<tr>
+<td>full-128-2x</td>
+<td>281</td>
+<td>431</td>
+<td>360</td>
+<td>0.62</td>
+<td>78</td>
+<td>下午3点 ✗</td>
+</tr>
+<tr>
+<td>short-128-3x</td>
+<td>289</td>
+<td>450</td>
+<td>342</td>
+<td>0.66</td>
+<td>23</td>
+<td>3点我们 ✗</td>
+</tr>
+<tr>
+<td>6 s 基准 ×2</td>
+<td>289–338</td>
+<td>462 / 576</td>
+<td>333–343</td>
+<td>1.37</td>
+<td>27</td>
+<td>✓</td>
+</tr>
+</tbody>
+</table>
+<p>握手 275–347 ms，服务端计费用量恒定 17000 ms（17.29 s 素材），与发送帧数严格对齐。</p>
+<p><strong>FTL 的构成</strong>：握手 ≈ 0.3 s + 服务端“攒够约 0.4–0.5 s 有效语音才出首字”。因此 FTL ≈ 0.43–0.60 s 是常态；838 ms 那次是服务端排队抖动。压频时音频到得更快，FTL 反而更短（431/450 ms），说明<strong>块长与本地处理都不是瓶颈，瓶颈在握手 + 服务端首字判定</strong>。</p>
+<p>EUL（末字延迟，末帧发出到 <code>TASK_FINISHED</code>）333–426 ms，稳定优于 550 ms 判据。</p>
+<hr>
+<h2 id="5">5. 两个实质缺陷（都已定位到代码行为，不是猜测）</h2>
+<h3 id="51-1003">5.1 启动握手期喂入的音频被 1003 拒收（丢开头字）</h3>
+<p>探针统计：<code>code_hist_1003</code> 在 2× 运行 = 4，3× 运行 = 6，1× 运行 = 2–3，而 <code>frames_lost=0</code>。
+含义：这些帧根本没进队列，直接被 <code>InvalidState</code>(1003) 打回，宿主的 USB/麦克风回调只能在收到 <code>TaskStarted</code> 之后才开始喂；中间的 0.26–0.77 s 音频无处可去。</p>
+<p>对应现象就是开头缺字：
+- 1×–128 那次丢 2 帧（0.26 s）→ 缺“今”；
+- 2× 丢 4 帧 → 缺“今天”；
+- 3× 丢 6 帧 → 缺“今天下午”。</p>
+<p><strong>这是 3.0 输入层必须解决的第一条硬需求</strong>：<code>feed_pcm_ex</code> 在 <code>STARTING</code> 态应把音频进启动环缓冲（与 <code>gate</code> 前的预卷共用同一块），而不是返回错误让宿主自己丢。当前 3.0 draft 里 IN-07/IN-08 已写了“启动期缓存”，本轮实测证明它不是可选优化，而是<strong>默认路径的正确性要求</strong>。</p>
+<h3 id="52-finish_task-final">5.2 <code>finish_task</code> 之后的迟到 final（差点被误判为“服务端截断”）</h3>
+<p>排查过程值得记录：早期 v1/v2 数据里 17 s 素材只出 45 字，看起来像服务端把后半段吃了。实际原因是两层叠加：
+1. 探针对 1004 只等 20 ms 就吞帧（v1，<code>frames_lost</code> 24–86）；
+2. 喂完最后一帧立刻 <code>finish_task</code>，服务端在它自己的推理流水线里还没走完尾句，<code>TASK_FINISHED</code> 先到，宿主若此时就回收会话，尾句 final 就永久丢失。</p>
+<p>对照实验（同一素材、同一配置，只改收尾方式）：</p>
+<table>
+<thead>
+<tr>
+<th>收尾方式</th>
+<th>文本字数</th>
+<th>尾句</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>立刻 finish，随后等 600 ms</td>
+<td>45–80（不稳定）</td>
+<td>有时落空</td>
+</tr>
+<tr>
+<td>立刻 finish，随后等 1.5 s</td>
+<td>80</td>
+<td>齐</td>
+</tr>
+<tr>
+<td>喂完先静置 1.0 s 再 finish（drain）</td>
+<td>80 / 80 / 78</td>
+<td>齐，且稳定</td>
+</tr>
+</tbody>
+</table>
+<p><strong>结论</strong>：库侧需要把“收尾”定义清楚——<code>flush_and_finish</code> 应保证在返回 <code>TASK_FINISHED</code> 之前已派发全部 final，或明确暴露“迟到 final 窗口”（本轮实测 1.0–1.5 s）。宿主不该靠 sleep 猜。</p>
+<hr>
+<h2 id="6-latency_samples">6. 滞后（<code>latency_samples()</code>）的口径问题</h2>
+<p><code>probe_lag_vs_duration</code> 实测：48 kHz 在 0.5 s→170、2 s→193、10 s→477、30 s→453、60 s→417、120 s→345 样本；44.1 kHz 在 10 s→202、30 s→602、60 s→124、120 s→245 样本。</p>
+<ul>
+<li>与回调粒度无关（10/20/100 ms 回调给同一数值），只随时间相位变化；</li>
+<li>因此设计规范 §4.3.2 里“48 kHz 12 ms / 193 样本”是<strong>单点快照</strong>，真实上界约 600 样本 ≈ 37 ms；</li>
+<li>128 ms 块的首块实际时刻应表述为 ≈ 165–175 ms 区间，而不是文档写的 ≈ 140 ms。</li>
+</ul>
+<p>这一条要回改文档，否则验收时会拿一个不可能达到的数字当基线。</p>
+<hr>
+<h2 id="7">7. 尚未覆盖 / 下一轮</h2>
+<ol>
+<li>T0-02/04/05/08 依赖 M1（删 VAD、段机）、M3（输出域计数 + 格式热切换）、M4（ABI v3），未并入前无法判定。</li>
+<li>2×/3× 的开头丢字要等 5.1 的启动环缓冲落地后复测，预期归零。</li>
+<li>抖动（FTL 457 vs 838）需要至少 10 次重复才能给 P50/P90；本轮每格 1–2 次，只够定性。</li>
+<li>40 s 以上长会话、服务端 61–66 s 空闲断开、心跳保活在线上的实际表现，本轮未测（需要长素材）。</li>
+<li>44.1 kHz 的滞后上界（602 样本）是否接受，仍待定；soxr 落地后需重测这一组。</li>
+</ol>
+<hr>
+<h2 id="8">8. 产物</h2>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>results/20261205-031617/</code></td>
+<td><code>local_tests.json</code>、<code>t0_matrix.json</code>、<code>bench_blocks.json</code>（6 组块长 + 24 组滞后）</td>
+</tr>
+<tr>
+<td><code>results/20261205-cloud-v4/</code></td>
+<td>本轮 10 次真实运行 <code>cloud_runs.jsonl</code> + <code>summary.csv</code></td>
+</tr>
+<tr>
+<td><code>results/20261205-cloud-drain/</code></td>
+<td>drain 对照 3 次</td>
+</tr>
+<tr>
+<td><code>results/20261205-cloud-v2/</code>、<code>-cloud/</code></td>
+<td>前两轮（含丢帧现象，留作对照）</td>
+</tr>
+<tr>
+<td><code>tests/run_tests.py</code></td>
+<td><code>--local / --bench / --cloud</code> 执行器</td>
+</tr>
+<tr>
+<td><code>src/qwen-asr-core/examples/cloud_probe.c</code></td>
+<td>真端点探针（<code>--post-ms</code>、<code>PROBE_DRAIN_MS</code>、<code>frames_lost</code>/<code>retry_wait_ms</code>）</td>
+</tr>
+</tbody>
+</table>
+</section></main></body></html>

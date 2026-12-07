@@ -1,0 +1,6 @@
+product_version=2.0.4
+release_date=2026-12-05
+abi.audio_preprocessor=1
+abi.qwen_asr_core=1
+soname.audio_preprocessor=libaudio_preprocessor.so.1
+soname.qwen_asr_core=libqwen_asr.so.1

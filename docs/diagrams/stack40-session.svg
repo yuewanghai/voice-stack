@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="760" viewBox="0 0 1240 760" role="img" aria-label="4.0 会话状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .st { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:16px; font-weight:700; fill:#111827; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="760" fill="#ffffff"/>
+<text x="40" y="44" class="tb" text-anchor="start" font-size="21">图 2　4.0 会话状态机（含成功完成、租约收尾、多次失败终止）</text>
+<text x="40" y="70" class="s" text-anchor="start" font-size="13">五个状态、三条上界；租约到期走 FINISHING，不直接落 FAILED</text>
+<rect x="60" y="300" width="180" height="104" rx="10" fill="#f7f9fc" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="150.0" y="327" class="tb" text-anchor="middle">IDLE</text>
+<text x="150.0" y="349" class="s" text-anchor="middle">未建任务</text>
+<text x="150.0" y="368" class="s" text-anchor="middle">ring 在写但不出门</text>
+<rect x="360" y="150" width="200" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460.0" y="177" class="tb" text-anchor="middle">STARTING</text>
+<text x="460.0" y="199" class="s" text-anchor="middle">建链 + run-task</text>
+<text x="460.0" y="218" class="s" text-anchor="middle">音频入启动缓冲</text>
+<rect x="660" y="150" width="210" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="765.0" y="177" class="tb" text-anchor="middle">STREAMING</text>
+<text x="765.0" y="199" class="s" text-anchor="middle">上行 / 收到 partial</text>
+<text x="765.0" y="218" class="s" text-anchor="middle">租约生效</text>
+<rect x="910" y="290" width="220" height="118" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1020.0" y="317" class="tb" text-anchor="middle">FINISHING</text>
+<text x="1020.0" y="339" class="s" text-anchor="middle">flush_and_finish</text>
+<text x="1020.0" y="358" class="s" text-anchor="middle">尾帧窗口 ≤3 s</text>
+<text x="1020.0" y="377" class="s" text-anchor="middle">租约到期也从这里收尾</text>
+<rect x="560" y="470" width="210" height="110" rx="10" fill="#fdf3f3" stroke="#f0c1bb" stroke-width="1.4"/>
+<text x="665.0" y="497" class="tb" text-anchor="middle">FAILED</text>
+<text x="665.0" y="519" class="s" text-anchor="middle">已判死 / 已放弃</text>
+<text x="665.0" y="538" class="s" text-anchor="middle">等 reset 或下次 start</text>
+<path d="M 240,332 L 356,242" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="252" y="306" class="lbl" text-anchor="start">start</text>
+<path d="M 560,205 L 660,205" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="610" y="193" class="lbl" text-anchor="middle">TaskStarted</text>
+<path d="M 870,240 L 908,310" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="905" y="279" class="lbl" text-anchor="end">stop（松手）</text>
+<path d="M 910,352 L 240,352" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="560" y="342" class="lbl" text-anchor="middle">finished → 上屏提交</text>
+<path d="M 400,260 L 400,430 L 556,505" fill="none" stroke="#b42318" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahr)"/>
+<text x="412" y="416" class="warn" text-anchor="start">鉴权失败 / close 致命</text>
+<path d="M 700,260 L 664,468" fill="none" stroke="#b42318" stroke-width="1.6" marker-end="url(#ahr)"/>
+<text x="718" y="372" class="warn" text-anchor="start">idle 2× / send 超时</text>
+<text x="718" y="388" class="warn" text-anchor="start">重连用尽 → FAILED</text>
+<path d="M 960,408 L 770,505" fill="none" stroke="#b42318" stroke-width="1.6" marker-end="url(#ahr)"/>
+<text x="800" y="436" class="warn" text-anchor="start">tail 超时</text>
+<path d="M 560,540 L 150,540 L 150,404" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+<text x="350" y="532" class="s" text-anchor="middle">reset / 下一次 start（清空态）</text>
+<rect x="890" y="470" width="310" height="150" rx="12" fill="#f7f9fc" stroke="#dfe5f0" stroke-width="1.2"/>
+<text x="906" y="492" class="tb" text-anchor="start">重试与终止</text>
+<text x="906" y="514" class="s" text-anchor="start">建链重连 ≤3 次</text>
+<text x="906" y="533" class="s" text-anchor="start">超限 → FAILED(reconnect_exhausted)</text>
+<text x="906" y="552" class="s" text-anchor="start">close 1008/1009/1011/4xxx 一次即终止</text>
+<text x="906" y="571" class="s" text-anchor="start">同一 task 3 次失败 → 终止</text>
+<text x="906" y="590" class="s" text-anchor="start">租约到期只走 FINISHING</text>
+</svg>

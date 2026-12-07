@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>声流 4.0 现状：流水线与状态机</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>声流 4.0 现状：流水线与状态机</h1>
+  <div class="sub">按 2026-12-06 工作树代码核对：五段链路、三段已落地、ASR 五态与采集二态的实际行为</div>
+  <div class="tags"><span class="tag">现状快照</span><span class="tag">代码口径</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="40">声流 4.0 现状：流水线与状态机</h1>
+<p><strong>口径</strong>：本文按 2026-12-06 的工作树代码核对（<code>abi_v4.rs</code>、<code>qwen-capture/lib.rs</code>、<code>ring.rs</code>、<code>pw_shim.c</code>、<code>state.rs</code>），描述的是<strong>代码实际行为</strong>，不是文档设想。与 v1.6 文档不一致的地方单列在最后一节。</p>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1310" viewBox="0 0 1680 1310" font-family="-apple-system,PingFang SC,Noto Sans CJK SC,sans-serif">
+<defs><marker id="ah" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#334155"/></marker><marker id="ahd" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" fill="#64748b"/></marker></defs>
+<rect x="0" y="0" width="1680" height="1310" fill="#ffffff"/>
+<text x="40" y="32" font-size="17" font-weight="700" fill="#1f3a6e">① 运行时流水线（代码实况，非文档设想）</text>
+<text x="1640" y="32" font-size="11" fill="#64748b" text-anchor="end">实线=数据面　　虚线=控制面 / 快照</text>
+<rect x="40" y="170" width="200" height="250" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="53" y="192" font-size="12.5" font-weight="700" fill="#334155">UI / 宿主进程</text>
+<text x="53" y="213.0" font-size="11.2" fill="#334155">本仓库无代码，只有契约</text>
+<text x="53" y="228.5" font-size="11.2" fill="#334155"></text>
+<text x="53" y="244.0" font-size="11.2" fill="#334155">dispatch：start stop cancel</text>
+<text x="53" y="259.5" font-size="11.2" fill="#334155">  lease sync config</text>
+<text x="53" y="275.0" font-size="11.2" fill="#334155">订阅 snapshot（当前 1 回调）</text>
+<text x="53" y="290.5" font-size="11.2" fill="#334155">capture：begin / end /</text>
+<text x="53" y="306.0" font-size="11.2" fill="#334155">  set_active</text>
+<rect x="300" y="86" width="420" height="430" rx="10" fill="#ecfeff" stroke="#0e7490" stroke-width="1.6"/>
+<text x="313" y="108" font-size="12.5" font-weight="700" fill="#0f172a">libqwen_capture.so.1（8 符号）　← 设备原生率 F32 入口</text>
+<rect x="312" y="118" width="396" height="78" rx="10" fill="#ffffff" stroke="#67e8f9" stroke-width="1.6"/>
+<text x="325" y="140" font-size="12.5" font-weight="700" fill="#0f172a">pw_shim.c（C 垫片）</text>
+<text x="325" y="161.0" font-size="11.2" fill="#334155">pw_thread_loop + pw_stream：F32 / mono / rate=0</text>
+<text x="325" y="176.5" font-size="11.2" fill="#334155">on_process：dequeue → 校验 → 回调 → queue</text>
+<text x="325" y="192.0" font-size="11.2" fill="#334155">协商率写 atomic，begin 侧等它</text>
+<rect x="312" y="204" width="396" height="60" rx="10" fill="#ffffff" stroke="#67e8f9" stroke-width="1.6"/>
+<text x="325" y="226" font-size="12.5" font-weight="700" fill="#0f172a">pw.rs</text>
+<text x="325" y="247.0" font-size="11.2" fill="#334155">soxr HQ(4)，换率重建；f32→i16 饱和</text>
+<text x="325" y="262.5" font-size="11.2" fill="#334155">写 ring；diag：rc_err / zero_out / clipped</text>
+<rect x="312" y="272" width="396" height="60" rx="10" fill="#ffffff" stroke="#67e8f9" stroke-width="1.6"/>
+<text x="325" y="294" font-size="12.5" font-weight="700" fill="#0f172a">ring.rs（SPSC）</text>
+<text x="325" y="315.0" font-size="11.2" fill="#334155">16384 i16 = 32768 B = 1024 ms</text>
+<text x="325" y="330.5" font-size="11.2" fill="#334155">w / r 单调 u64；溢出 CAS 推进 r；preroll 320 ms</text>
+<rect x="312" y="340" width="396" height="166" rx="10" fill="#ffffff" stroke="#67e8f9" stroke-width="1.6"/>
+<text x="325" y="362" font-size="12.5" font-weight="700" fill="#0f172a">lib.rs（drain 线程也在 lib.rs）</text>
+<text x="325" y="383.0" font-size="11.2" fill="#334155">create / bind / begin / end / set_active / stats</text>
+<text x="325" y="398.5" font-size="11.2" fill="#334155">begin：dlsym feed → 开麦 → 等协商 ≤300 ms</text>
+<text x="325" y="414.0" font-size="11.2" fill="#334155">→ seek_preroll(320 ms) → 起 drain 线程</text>
+<text x="325" y="429.5" font-size="11.2" fill="#334155">drain：peek(2048) → feed_pcm → rc==0 才 commit</text>
+<text x="325" y="445.0" font-size="11.2" fill="#334155">rc∈{1003,1012,1014} 已喂过帧 → 止损关麦</text>
+<rect x="780" y="86" width="420" height="430" rx="10" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="793" y="108" font-size="12.5" font-weight="700" fill="#0f172a">libqwen_asr.so.4（7 符号）</text>
+<rect x="792" y="118" width="396" height="96" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.6"/>
+<text x="805" y="140" font-size="12.5" font-weight="700" fill="#0f172a">abi_v4（ABI 层 / 状态机）</text>
+<text x="805" y="161.0" font-size="11.2" fill="#334155">version / abi_version / create / destroy /</text>
+<text x="805" y="176.5" font-size="11.2" fill="#334155">dispatch / feed_pcm / stats</text>
+<text x="805" y="192.0" font-size="11.2" fill="#334155">命令：start stop cancel lease sync config</text>
+<text x="805" y="207.5" font-size="11.2" fill="#334155">五态快照；租约/墙钟入口判定；feed 偶数 2–65536</text>
+<rect x="792" y="222" width="396" height="54" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.6"/>
+<text x="805" y="244" font-size="12.5" font-weight="700" fill="#0f172a">agg.rs</text>
+<text x="805" y="265.0" font-size="11.2" fill="#334155">100/128/160/192 ms → ms×32 B</text>
+<text x="805" y="280.5" font-size="11.2" fill="#334155">跨调用累积；take_tail 残尾直发</text>
+<rect x="792" y="284" width="396" height="80" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.6"/>
+<text x="805" y="306" font-size="12.5" font-weight="700" fill="#0f172a">Sink + pusher 线程</text>
+<text x="805" y="327.0" font-size="11.2" fill="#334155">快照 ≤2 KB；seq 单调；单锁一次组装</text>
+<text x="805" y="342.5" font-size="11.2" fill="#334155">10 ms 轮询 / 20 ms 合并 / 500 ms 心跳</text>
+<text x="805" y="358.0" font-size="11.2" fill="#334155">level 仅在状态帧与心跳帧</text>
+<rect x="792" y="372" width="396" height="136" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.6"/>
+<text x="805" y="394" font-size="12.5" font-weight="700" fill="#0f172a">session/ + protocol + connection</text>
+<text x="805" y="415.0" font-size="11.2" fill="#334155">全局 tokio multi-thread（默认核数）</text>
+<text x="805" y="430.5" font-size="11.2" fill="#334155">connect / task / audio / inbound /</text>
+<text x="805" y="446.0" font-size="11.2" fill="#334155">keepalive / fault</text>
+<text x="805" y="461.5" font-size="11.2" fill="#334155">上行队列 64 + pump_outbound</text>
+<text x="805" y="477.0" font-size="11.2" fill="#334155">protocol / connection：run·finish 报文 + wss</text>
+<rect x="1280" y="186" width="340" height="196" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+<text x="1293" y="208" font-size="12.5" font-weight="700" fill="#4c1d95">DashScope 云端 ASR</text>
+<text x="1293" y="229.0" font-size="11.2" fill="#334155">wss://.../api-ws/v1/inference</text>
+<text x="1293" y="244.5" font-size="11.2" fill="#334155">qwen-audio-3.1-asr-flash-message</text>
+<text x="1293" y="260.0" font-size="11.2" fill="#334155">task-started</text>
+<text x="1293" y="275.5" font-size="11.2" fill="#334155">result-generated（增量 / 终句）</text>
+<text x="1293" y="291.0" font-size="11.2" fill="#334155">task-finished / task-failed</text>
+<polyline points="720,300 780,300" fill="none" stroke="#0e7490" stroke-width="2.6" marker-end="url(#ah)"/>
+<text x="750" y="290" font-size="10" fill="#0e7490" text-anchor="middle">s16le 16k</text>
+<text x="750" y="314" font-size="10" fill="#0e7490" text-anchor="middle">偶数字节</text>
+<polyline points="1200,232 1280,232" fill="none" stroke="#1d4ed8" stroke-width="2.6" marker-end="url(#ah)"/>
+<text x="1240" y="220" font-size="10" fill="#1d4ed8" text-anchor="middle">音频二进制</text>
+<polyline points="1280,330 1200,330" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<text x="1240" y="350" font-size="10" fill="#7c3aed" text-anchor="middle">事件 JSON</text>
+<polyline points="240,300 300,300" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<text x="270" y="288" font-size="10" fill="#64748b" text-anchor="middle">begin/end</text>
+<polyline points="140,170 140,58 985,58 985,86" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<text x="560" y="50" font-size="10.8" fill="#64748b" text-anchor="middle">dispatch(cmd)：start / stop / cancel / lease / sync / config　（feed_pcm 由采集 drain 线程代为调用）</text>
+<polyline points="985,516 985,552 140,552 140,420" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<text x="560" y="545" font-size="10.8" fill="#64748b" text-anchor="middle">snapshot JSON ≤ 2 KB（seq / state / composing / committed_tail / level）</text>
+<line x1="40" y1="578" x2="1640" y2="578" stroke="#e2e8f0" stroke-width="1"/>
+<text x="40" y="612" font-size="17" font-weight="700" fill="#1f3a6e">② ASR 快照状态机（snapshot.state 五态）</text>
+<rect x="70" y="720" width="170" height="62" rx="31" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.8"/>
+<text x="155.0" y="745" font-size="13.5" font-weight="700" text-anchor="middle" fill="#334155">idle</text>
+<text x="155.0" y="764" font-size="10.2" text-anchor="middle" fill="#475569">无任务，可 start</text>
+<rect x="330" y="650" width="170" height="62" rx="31" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.8"/>
+<text x="415.0" y="675" font-size="13.5" font-weight="700" text-anchor="middle" fill="#92400e">starting</text>
+<text x="415.0" y="694" font-size="10.2" text-anchor="middle" fill="#475569">StartTask 已投，等握手</text>
+<rect x="600" y="650" width="170" height="62" rx="31" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+<text x="685.0" y="675" font-size="13.5" font-weight="700" text-anchor="middle" fill="#065f46">streaming</text>
+<text x="685.0" y="694" font-size="10.2" text-anchor="middle" fill="#475569">AudioBlock 有序上行</text>
+<rect x="600" y="850" width="170" height="62" rx="31" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+<text x="685.0" y="875" font-size="13.5" font-weight="700" text-anchor="middle" fill="#1e3a8a">finishing</text>
+<text x="685.0" y="894" font-size="10.2" text-anchor="middle" fill="#475569">stop 后只收尾，不取新帧</text>
+<rect x="330" y="860" width="170" height="62" rx="31" fill="#fef2f2" stroke="#ef4444" stroke-width="1.8"/>
+<text x="415.0" y="885" font-size="13.5" font-weight="700" text-anchor="middle" fill="#991b1b">failed</text>
+<text x="415.0" y="904" font-size="10.2" text-anchor="middle" fill="#475569">task-failed / 1007，可再 start</text>
+<polyline points="240,730 340,700" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="243" y="640" font-size="10.2" fill="#475569" text-anchor="start">start（idle | failed 可入）</text>
+<polyline points="500,681 600,681" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="550" y="672" font-size="10.2" fill="#475569" text-anchor="middle">task-started</text>
+<polyline points="685,712 685,850" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="697" y="786" font-size="10.2" fill="#475569" text-anchor="start">stop（先发残尾）</text>
+<polyline points="685,912 685,982 155,982 155,782" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="420" y="1002" font-size="10.2" fill="#475569" text-anchor="middle">task-finished → ended_seq = 本帧 seq</text>
+<polyline points="405,712 405,860" fill="none" stroke="#ef4444" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="398" y="792" font-size="10.2" fill="#b91c1c" text-anchor="end">task-failed /</text>
+<text x="398" y="808" font-size="10.2" fill="#b91c1c" text-anchor="end">connection-lost 1007</text>
+<polyline points="465,860 465,712" fill="none" stroke="#10b981" stroke-width="1.8" marker-end="url(#ah)"/>
+<polyline points="600,700 505,860" fill="none" stroke="#ef4444" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="566" y="782" font-size="10.2" fill="#b91c1c" text-anchor="start">task-failed</text>
+<polyline points="330,700 200,740" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<rect x="900" y="700" width="260" height="112" rx="10" fill="#fff7ed" stroke="#fb923c" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="913" y="724" font-size="12.5" font-weight="700" fill="#9a3412">租约 / 墙钟看门狗</text>
+<text x="913" y="745" font-size="10.5" fill="#7c2d12">lease 3 s（续 1 s）/ max_task 60 s</text>
+<text x="913" y="764" font-size="10.5" fill="#7c2d12">只在 dispatch 与 feed_pcm 入口判定</text>
+<text x="913" y="783" font-size="10.5" fill="#7c2d12">命中：post(Reset) → 回 idle → 补一帧</text>
+<text x="913" y="802" font-size="10.5" fill="#7c2d12">带 last_error 1012 / 1013，不改 failed</text>
+<rect x="1210" y="650" width="430" height="220" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+<text x="1224" y="676" font-size="12.5" font-weight="700" fill="#0f172a">读法（避免和内部状态混淆）</text>
+<text x="1224" y="700" font-size="10.6" fill="#334155">• 五态是快照对外口径，UI 只认它</text>
+<text x="1224" y="720" font-size="10.6" fill="#334155">• session 内部另有两维：</text>
+<text x="1224" y="740" font-size="10.6" fill="#334155">•    ConnState 4：Disconnected / Connecting /</text>
+<text x="1224" y="760" font-size="10.6" fill="#334155">•    Connected / Failed</text>
+<text x="1224" y="780" font-size="10.6" fill="#334155">•    TaskState 5：Idle / Starting / Streaming /</text>
+<text x="1224" y="800" font-size="10.6" fill="#334155">•    Finishing / Failed</text>
+<text x="1224" y="820" font-size="10.6" fill="#334155">• start 仅 idle | failed 可入；streaming 再 start → 1003</text>
+<text x="1224" y="840" font-size="10.6" fill="#334155">• cancel 走 Reset；stop 在 starting 也接受</text>
+<text x="1224" y="860" font-size="10.6" fill="#334155">• 1012/1013 直接回 idle 但带 last_error，不进 failed</text>
+<line x1="40" y1="1028" x2="1640" y2="1028" stroke="#e2e8f0" stroke-width="1"/>
+<text x="40" y="1062" font-size="17" font-weight="700" fill="#1f3a6e">③ 采集层运行时（二态 + 门控）</text>
+<rect x="60" y="1120" width="190" height="60" rx="30" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.8"/>
+<text x="155.0" y="1145" font-size="13" font-weight="700" text-anchor="middle" fill="#334155">idle（state=0）</text>
+<text x="155.0" y="1164" font-size="10.2" text-anchor="middle" fill="#475569">未开麦，ring 不写</text>
+<rect x="340" y="1120" width="190" height="60" rx="30" fill="#ecfeff" stroke="#0891b2" stroke-width="1.8"/>
+<text x="435.0" y="1145" font-size="13" font-weight="700" text-anchor="middle" fill="#155e75">running（state=1）</text>
+<text x="435.0" y="1164" font-size="10.2" text-anchor="middle" fill="#475569">开麦，drain 在跑</text>
+<polyline points="250,1138 340,1138" fill="none" stroke="#0891b2" stroke-width="2" marker-end="url(#ah)"/>
+<text x="295" y="1126" font-size="10.2" fill="#0e7490" text-anchor="middle">begin ok</text>
+<polyline points="340,1164 250,1164" fill="none" stroke="#64748b" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#ahd)"/>
+<text x="295" y="1186" font-size="10" fill="#475569" text-anchor="middle">end / 喂帧超时 / 1014 止损</text>
+<rect x="570" y="1088" width="620" height="200" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+<text x="584" y="1112" font-size="12.5" font-weight="700" fill="#0f172a">门控与退出条件（代码口径）</text>
+<text x="584" y="1134" font-size="10.8" fill="#334155">• active=0：回调立即丢，帧计入 dropped_bytes</text>
+<text x="584" y="1156" font-size="10.8" fill="#334155">• active=1：F32 → soxr → i16 → ring</text>
+<text x="584" y="1178" font-size="10.8" fill="#334155">• recording 与 active 独立：可先开门控再 begin</text>
+<text x="584" y="1200" font-size="10.8" fill="#334155">• stats.active 只表示 UI 门控，不代表正在录音</text>
+<text x="584" y="1222" font-size="10.8" fill="#334155">• 录音状态看 stream_state（只有 running / idle 两值）</text>
+<text x="584" y="1244" font-size="10.8" fill="#334155">• begin 前置：bound=1、resampler=sw、feed 可解析（否则 1011）</text>
+<text x="584" y="1266" font-size="10.8" fill="#334155">• begin 内部：等协商 ≤300 ms → preroll → running → 起 drain</text>
+<text x="40" y="1298" font-size="11" fill="#64748b">图注：按 2026-12-06 工作树核对（abi_v4.rs / qwen-capture lib.rs / ring.rs / pw_shim.c / state.rs）。快照五态见 abi_v4::State；内部二维见 state.rs。</text>
+</svg></figure></p>
+<h2 id="1">1. 五段链路，本仓库占三段</h2>
+<table>
+<thead>
+<tr>
+<th>段</th>
+<th>实体</th>
+<th>当前状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T0 UI / 宿主</td>
+<td>宿主进程（另一套代码）</td>
+<td>本仓库<strong>没有实现</strong>，只有 <code>qwen_asr.h</code> / <code>qwen_capture.h</code> 两份契约</td>
+</tr>
+<tr>
+<td>采集层</td>
+<td><code>libqwen_capture.so.1</code>（8 符号）+ <code>.a</code></td>
+<td>已落地，真机 Pipeline 跑通（48k mono、<code>xruns=0</code>）</td>
+</tr>
+<tr>
+<td>ASR 核心</td>
+<td><code>libqwen_asr.so.4</code>（7 符号）</td>
+<td>已落地，mock 25 项 + 真云端端到端通过</td>
+</tr>
+<tr>
+<td>会话层</td>
+<td><code>session/</code>（tokio）</td>
+<td>复用 3.0.6，已接 4.0 ABI</td>
+</tr>
+<tr>
+<td>云端</td>
+<td><code>qwen-audio-3.1-asr-flash-message</code></td>
+<td>外部依赖，协议已对齐</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2">2. 模块内部组成</h2>
+<h3 id="4-1">采集层（4 个部件 + 1 个线程）</h3>
+<table>
+<thead>
+<tr>
+<th>部件</th>
+<th>职责</th>
+<th>关键事实</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pw/pw_shim.c</code></td>
+<td>自建 <code>pw_thread_loop</code> + <code>pw_stream</code>；<code>on_process</code> 里 dequeue → 校验 F32 → 回调 → queue</td>
+<td>请求 <code>F32 / mono / rate=0</code>；协商率写 atomic，<code>begin</code> 侧轮询等它</td>
+</tr>
+<tr>
+<td><code>src/pw.rs</code></td>
+<td>首次回调或换采样率时建 soxr（HQ=4），f32→i16 饱和截断，写 ring</td>
+<td><code>diag</code>：<code>rc_err / zero_out / clipped / cb / frames_in / frames_max</code>；<code>zero_out</code> 是 HQ 成簇吐出的固有节律，不是错误</td>
+</tr>
+<tr>
+<td><code>src/ring.rs</code></td>
+<td>16384 个 i16 = 32768 B = 1024 ms，SPSC</td>
+<td><code>w</code>、<code>r</code> 两个 u64 同轴单调，<code>mod N</code> 只在取址最后一步；溢出由生产者 CAS 推进 <code>r</code></td>
+</tr>
+<tr>
+<td><code>src/lib.rs</code></td>
+<td>8 个导出；<code>begin</code> 编排；drain 线程</td>
+<td><code>begin</code>：<code>dlsym feed</code> → 开麦 → 等协商 ≤300 ms → <code>seek_preroll(320 ms)</code> → <code>state=1</code> → 起 drain</td>
+</tr>
+<tr>
+<td>drain 线程</td>
+<td><code>peek(2048)</code> → <code>feed_pcm</code> → <code>rc==0</code> 才 <code>commit</code></td>
+<td><code>rc∈{1003,1012,1014}</code> 且已喂过帧 → 止损关麦；<code>ring_ms</code> 内无成功喂帧也关麦</td>
+</tr>
+</tbody>
+</table>
+<h3 id="asr-4-2">ASR 核心（4 个部件 + 2 类线程）</h3>
+<table>
+<thead>
+<tr>
+<th>部件</th>
+<th>职责</th>
+<th>关键事实</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>abi_v4</code></td>
+<td>7 个导出；命令分发；快照状态机；租约与墙钟</td>
+<td><code>dispatch</code> 六命令：<code>start / stop / cancel / lease / sync / config</code>；<code>feed_pcm</code> 校验偶数字节 2–65536</td>
+</tr>
+<tr>
+<td><code>agg.rs</code></td>
+<td>把任意偶数字节切成 <code>uplink_frame_ms</code> 整帧</td>
+<td><code>frame_bytes_for_ms(ms) = ms*32</code>，合法 <code>{100,128,160,192}</code>；<code>take_tail</code> 返回残尾</td>
+</tr>
+<tr>
+<td><code>Sink</code> + pusher 线程</td>
+<td>快照组装与推送</td>
+<td>≤2 KB 预算；<code>seq</code> 单调；10 ms 轮询 / 20 ms 合并 / 500 ms 心跳；<code>level</code> 只在状态帧与心跳帧</td>
+</tr>
+<tr>
+<td><code>session/</code></td>
+<td>握手、任务迁移、上行队列、下行解析、ping/pong、重连</td>
+<td>全局 tokio multi-thread（<strong>默认核数</strong>）；上行队列 64</td>
+</tr>
+<tr>
+<td><code>protocol.rs</code> / <code>connection.rs</code></td>
+<td>报文与传输</td>
+<td><code>run-task / continue-task / finish-task</code>；wss + Bearer；401/403 不重连</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-asr">3. ASR 快照状态机（五态）</h2>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; idle
+    idle --&gt; starting: start（idle/failed 可入）
+    starting --&gt; streaming: task-started
+    starting --&gt; failed: task-failed / 1007
+    streaming --&gt; finishing: stop（先发残尾）
+    streaming --&gt; failed: task-failed
+    finishing --&gt; idle: task-finished
+    failed --&gt; starting: 再 start
+    starting --&gt; idle: cancel
+    streaming --&gt; idle: cancel / 1012 / 1013
+    finishing --&gt; idle: cancel / 1012 / 1013
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>迁移</th>
+<th>触发</th>
+<th>来源</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>idle → starting</td>
+<td><code>dispatch start</code></td>
+<td>仅 <code>idle</code> / <code>failed</code> 可入</td>
+<td>其它状态返 1003</td>
+</tr>
+<tr>
+<td>starting → streaming</td>
+<td><code>AsrEvent::TaskStarted</code></td>
+<td>云端</td>
+<td><code>state_seq+1</code></td>
+</tr>
+<tr>
+<td>streaming → finishing</td>
+<td><code>dispatch stop</code></td>
+<td>UI</td>
+<td>先 <code>Agg.take_tail()</code> 发残尾，再投 <code>FinishTask</code></td>
+</tr>
+<tr>
+<td>finishing → idle</td>
+<td><code>TaskFinished</code></td>
+<td>云端</td>
+<td><code>ended_seq = 本帧 seq</code>，UI 只认领一次</td>
+</tr>
+<tr>
+<td>starting/streaming → failed</td>
+<td><code>TaskFailed</code> / <code>ConnectionLost</code></td>
+<td>云端 / 网络</td>
+<td>1007 = 连接丢失</td>
+</tr>
+<tr>
+<td>failed → starting</td>
+<td><code>dispatch start</code></td>
+<td>UI</td>
+<td>允许失败后重试</td>
+</tr>
+<tr>
+<td>任意活跃态 → idle</td>
+<td>租约 1012 / 墙钟 1013</td>
+<td>看门狗</td>
+<td>先 <code>post(Reset)</code>，再改本地态，<strong>补一帧快照</strong>；<code>last_error</code> 保留</td>
+</tr>
+<tr>
+<td>任意活跃态 → idle</td>
+<td><code>cancel</code></td>
+<td>UI</td>
+<td>走 <code>Reset</code>；<code>cancel</code> 清 <code>last_error</code></td>
+</tr>
+<tr>
+<td>starting/streaming → starting</td>
+<td><code>Reconnected</code></td>
+<td>网络</td>
+<td>重连后重新握手</td>
+</tr>
+</tbody>
+</table>
+<p>看门狗的两个细节，决定了“UI 挂了会不会一直计费”：</p>
+<ol>
+<li><strong>是懒判定，不是定时器</strong>。只在 <code>dispatch</code> 与 <code>feed_pcm</code> 入口各查一次，没有独立巡检线程。</li>
+<li>因此真正兜底的是采集层的 drain 线程——它每 2–5 ms 调一次 <code>feed_pcm</code>，UI 死了租约仍会在 TTL 到点时被打掉。若采集层也死了，就没有音频上行，费用随之停止。</li>
+</ol>
+<h2 id="4">4. 采集层运行时（二态 + 三个门控）</h2>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>进入条件</th>
+<th>退出条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>state=0</code>（idle）</td>
+<td><code>create</code> 后默认；<code>end</code></td>
+<td><code>begin</code> 全流程走通</td>
+</tr>
+<tr>
+<td><code>state=1</code>（running）</td>
+<td>协商拿到 rate、<code>preroll</code> 定位完、drain 已起</td>
+<td><code>end</code>；drain 止损（1014 / 喂帧超 <code>ring_ms</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>独立于状态的三个标记：</p>
+<ul>
+<li><code>recording</code>：是否正在开麦，<code>begin</code> 末尾置 true，<code>end</code> 开头置 false；</li>
+<li><code>active</code>：UI 门控，<code>set_active(0/1)</code>。为 0 时回调直接丢并计入 <code>dropped_bytes</code>；</li>
+<li><code>task</code>：当前任务名（<code>begin</code> 传入，空串等价 <code>default</code>，截断 63 字节）。</li>
+</ul>
+<p><code>stats.active</code> 只表示门控，不代表在录音；录音看 <code>stream_state</code>，而它只有 <code>running / idle</code> 两个值。</p>
+<h2 id="5-7">5. 一次按键的 7 步</h2>
+<ol>
+<li>UI <code>dispatch{"cmd":"start","task":{"name":"t7"},"lease_ms":3000}</code>；</li>
+<li>UI <code>capture.begin("t7")</code>：<code>dlsym</code> 解析 <code>feed</code> → 开麦 → 等协商 → preroll → <code>state=1</code> → 起 drain；</li>
+<li>设备按原生率吐 F32 → soxr 降 16k → i16 → 写 ring；</li>
+<li>drain：<code>peek(2048)</code> → <code>feed_pcm</code> → <code>rc==0</code> 才 <code>commit</code>；</li>
+<li><code>Agg</code> 攒够 128 ms 投一帧进会话队列（容量 64）→ 二进制发云端；</li>
+<li><code>result-generated</code> → <code>AsrEvent</code> → <code>Sink</code> 更新 <code>composing</code> / <code>committed_tail</code> → pusher 每 20 ms 合并推快照；</li>
+<li>松键：UI <code>stop</code>（残尾直发 + <code>FinishTask</code>）与 <code>capture.end()</code>（停 drain + 关麦）各自独立下发，互不等待。</li>
+</ol>
+<h2 id="6">6. 三处“文档比代码严”，以及尚未落地项</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>文档</th>
+<th>代码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tokio 线程数</td>
+<td>钉死 <code>worker_threads=2</code></td>
+<td><code>new_multi_thread()</code>，默认核数</td>
+</tr>
+<tr>
+<td>快照组装线程</td>
+<td>T1 单点组装</td>
+<td>独立 pusher 线程（<code>seq</code> 仍单锁递增，正确性无碍）</td>
+</tr>
+<tr>
+<td>采集 <code>stream_state</code></td>
+<td>曾按多态描述</td>
+<td>实际只有 <code>running / idle</code></td>
+</tr>
+</tbody>
+</table>
+<p>未落地清单（安全边界、可配参数、多订阅、<code>stats</code> 假字段、1014/2002、热插拔、1002 明细）见上一轮审计，此处不重复。</p>
+</section></main></body></html>

@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 4.0 开发指导（v1.8）</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 4.0 开发指导（v1.8）</h1>
+  <div class="sub">两个库的 C 接口、跨模块契约、里程碑与验收命令</div>
+  <div class="tags"><span class="tag">开发指导</span><span class="tag">v1.8</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-40">voice-stack 4.0 开发指导</h1>
+<ul>
+<li>文档版本：<strong>v1.8</strong>（与《voice-stack 4.0 定稿方案》v1.8 配套）</li>
+<li>日期：2026-12-06</li>
+<li>读者：实现 <code>qwen-asr-core</code>、<code>qwen-capture</code> 的开发者，以及接入这两个库的宿主（输入法）开发者</li>
+<li>分工：定稿方案定“是什么”（契约与取舍），本文定“怎么实现”（模块、接口、时序、验收）</li>
+</ul>
+<blockquote>
+<p>v1.8 落收尾语义：<code>max_task_ms</code> 默认 300 s（60–600 s，全局或任务级 <code>cfg</code> 均可设，非法回落 300 s）；命中先发残尾+<code>finish-task</code>，进入 <code>finishing</code> 后 1500 ms 宽限，超时才 <code>1013</code>；<code>finishing</code> 期不判租约。</p>
+<p>v1.7 只动描述，不动接口：§0 加“现状以《voice-stack 4.0 现状：流水线与状态机》为准”的指向；§7.4 标注 <code>worker_threads</code> 键当前不被读取（<code>runtime.rs</code> 用默认核数）。</p>
+<p>v1.6 对照 v1.5 的改动：会话层接进 ABI。<code>abi_v4</code> 现在真的建链、上行、收结果、推快照；命令键按头文件统一为 <code>cmd</code>，补 <code>sync</code>；新增 §12.6 三条端到端跑法（mock 冒烟 / 文件喂真云端 / 真设备链路）。</p>
+<p>v1.5 对照 v1.4 的改动：把已落地的实现写回文档。① §12.1 补 4.0 骨架的实编命令（<code>--features abi-v4</code> 与独立 target 目录、<code>soname .so.4</code>）；② §12.2 的 P1 门禁改按事实写——<strong>旧符号不是内部转发，而是 feature 互斥编译</strong>；③ 新增 §12.5，记 ASR 侧聚合 9 项单测、24 项 C 冒烟与协议实测结论；④ 定稿方案 §13.2 的半帧直发由“暂定”改“已决”，本文不再重复论证。</p>
+<p>v1.4 对照 v1.3 的改动：接入真实 PipeWire 设备后回填四处。① <code>feed_pcm</code> 从白名单放开为任意偶数字节，聚合改为跨调用累积；② 采集层 <code>stats</code> 改字节/毫秒口径（<code>fed_bytes</code>/<code>rejected_bytes</code>/<code>dropped_bytes</code>/<code>preroll_ms</code>）并补 <code>neg_channels</code>/<code>task</code>/<code>last_error</code>/<code>diag</code>；③ §10.4 补 soxr 输出成簇的实测数据与「不攒整块」的理由；④ §12.3 单测表仍为 16 项，另记 <code>pw_probe</code> 不进 CI。</p>
+</blockquote>
+<h2 id="0">0. 这份文档管什么</h2>
+<p>三件事：</p>
+<ol>
+<li><strong>两个库的 C 接口全文</strong>——照着抄就能编译。</li>
+<li><strong>跨模块契约</strong>——采集层与 ASR 库之间只靠这 9 条约定耦合，任何一方私改都会导致对方静默出错。</li>
+<li><strong>里程碑与验收命令</strong>——每阶段结束跑什么、看什么数字。</li>
+</ol>
+<p>不覆盖：协议字段语义（见定稿方案 §5）、租约与墙钟的参数依据（§6）、状态机迁移表（§7）。</p>
+<p><strong>现状与描述的差异以《voice-stack 4.0 现状：流水线与状态机》为准</strong>（2026-12-06 代码核对）。已知三处：tokio 未钉死 2 线程（默认核数）、soxr 在采集 RT 回调而非 ASR 线程、快照组装在独立 pusher 线程。</p>
+<h2 id="1">1. 模块划分与依赖</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1240" height="640" viewBox="0 0 1240 640" role="img" aria-label="4.0 模块划分与依赖">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:11.5px; fill:#33415c; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="640" fill="#ffffff"/>
+<rect x="40" y="196" width="268" height="148" rx="9" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="55" y="222" class="tb">宿主进程 / T0 主线程</text>
+<text x="55" y="243" class="s">Qt 事件循环</text>
+<text x="55" y="260" class="s">按键语义 · 渲染快照</text>
+<text x="55" y="277" class="s">租约定时器</text>
+<text x="55" y="294" class="m">调 dispatch / create / stats</text><rect x="420" y="196" width="320" height="148" rx="9" fill="#e8effc" stroke="#2563d8"/>
+<text x="435" y="222" class="tb">libqwen_asr.so.4</text>
+<text x="435" y="243" class="s">会话内核 · 五状态机</text>
+<text x="435" y="260" class="s">快照组装 · WS 收发</text>
+<text x="435" y="277" class="m">7 符号，DT_NEEDED 无 pipewire</text>
+<text x="435" y="294" class="m">tokio worker_threads = 2</text><rect x="420" y="424" width="320" height="148" rx="9" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="435" y="450" class="tb">libqwen_capture.so.1 / .a</text>
+<text x="435" y="471" class="s">ring 512ms · pre-roll 320ms</text>
+<text x="435" y="488" class="s">整帧对齐 · 焦点联动</text>
+<text x="435" y="505" class="m">7 符号，可选件</text>
+<text x="435" y="522" class="m">链 libpipewire-0.3</text><rect x="860" y="424" width="320" height="148" rx="9" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="875" y="450" class="tb">PipeWire</text>
+<text x="875" y="471" class="s">麦克风 capture 流</text>
+<text x="875" y="488" class="s">quantum 5.33 ms</text>
+<text x="875" y="505" class="m">data-loop 线程调 process 回调</text><rect x="860" y="196" width="320" height="148" rx="9" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="875" y="222" class="tb">云 DashScope</text>
+<text x="875" y="243" class="m">wss://dashscope.aliyuncs.com</text>
+<text x="875" y="260" class="m">/api-ws/v1/inference</text>
+<text x="875" y="277" class="s">qwen-audio-3.1-asr-flash-message</text><path d="M308,250 L416,250" fill="none" stroke="#2563d8" stroke-width="1.7" marker-end="url(#ah)"/><text x="316" y="240" class="lbl" text-anchor="start">dispatch</text><text x="316" y="272" class="s" text-anchor="start">同步返回码</text><path d="M308,300 L366,300 L366,490 L416,490" fill="none" stroke="#2563d8" stroke-width="1.7" marker-end="url(#ah)"/><text x="376" y="404" class="lbl" text-anchor="start">attach / detach</text><path d="M580,422 L580,346" fill="none" stroke="#2563d8" stroke-width="1.7" marker-end="url(#ah)"/><text x="590" y="390" class="lbl" text-anchor="start">feed_pcm</text><text x="590" y="408" class="s" text-anchor="start">单向依赖</text><path d="M742,498 L856,498" fill="none" stroke="#2563d8" stroke-width="1.7" marker-end="url(#ah)"/><text x="752" y="488" class="lbl" text-anchor="start">音频</text><path d="M742,250 L856,250" fill="none" stroke="#2563d8" stroke-width="1.7" marker-end="url(#ah)"/><text x="752" y="240" class="lbl" text-anchor="start">wss</text><text x="40" y="96" class="cap" text-anchor="start">依赖方向只有一条：capture → asr，ASR 库完全不知道采集层存在。</text><text x="40" y="124" class="warn" text-anchor="start">硬要求：libqwen_asr.so.4 的 DT_NEEDED 不得出现 libpipewire，</text><text x="40" y="148" class="s" text-anchor="start">否则无 PipeWire 的云主机与 CI 容器无法 dlopen——3.0.6 的 82 项 CI 正是在这种环境跑的。</text><text x="40" y="604" class="s" text-anchor="start">宿主不用采集层时：只拷 libqwen_asr.so.4 + qwen_asr.h，自己调 feed_pcm，一切照旧。</text><text x="40" y="626" class="s" text-anchor="start">采集层同时出 .so 与 .a：想省一个动态库就把 .a 静态链进自己的可执行文件。</text></svg>
+</figure></p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>产物</th>
+<th>依赖</th>
+<th>是否必需</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/qwen-asr-core</code></td>
+<td><code>libqwen_asr.so.4</code></td>
+<td>无系统音频库</td>
+<td><strong>必需</strong></td>
+</tr>
+<tr>
+<td><code>src/qwen-capture</code></td>
+<td><code>libqwen_capture.so.1</code> + <code>libqwen_capture.a</code></td>
+<td><code>libpipewire-0.3</code>、<code>qwen_asr.h</code></td>
+<td>可选</td>
+</tr>
+<tr>
+<td><code>include/</code></td>
+<td><code>qwen_asr.h</code>、<code>qwen_capture.h</code></td>
+<td>—</td>
+<td>必需</td>
+</tr>
+</tbody>
+</table>
+<p><strong>三条硬要求：</strong></p>
+<ol>
+<li><code>libqwen_asr.so.4</code> 的 <code>DT_NEEDED</code> 里<strong>不得出现 <code>libpipewire</code></strong>。验证命令见 §12.1。</li>
+<li>依赖方向只有 <code>capture → asr</code>，单向。ASR 库不知道采集层存在，<code>qwen_asr.h</code> 里不出现 <code>qwen_capture</code> 任何符号。</li>
+<li>两个库都不得引用 Qt。Qt 只允许出现在宿主的适配层。</li>
+</ol>
+<p>第 1 条的理由是部署现实：3.0.6 的 82 项 CI 跑在无 PipeWire 的云主机上，一旦硬链，<code>dlopen</code> 直接失败，整个测试矩阵失效。</p>
+<p>注意第 2 条说的是<strong>编译期头文件引用方向</strong>，不是“运行时互不相识”。采集层持有 <code>qwen_asr*</code> 句柄，当然知道 ASR；不知道采集层的是 ASR。</p>
+<h2 id="2">2. 产物、构建与目录</h2>
+<pre><code>work/vs300/
+  Cargo.toml                  # workspace
+  include/
+    qwen_asr.h
+    qwen_capture.h
+  src/
+    qwen-asr-core/
+      Cargo.toml              # crate-type = [&quot;cdylib&quot;,&quot;staticlib&quot;]
+      src/...
+    qwen-capture/
+      Cargo.toml              # crate-type = [&quot;cdylib&quot;,&quot;staticlib&quot;]
+      src/
+        lib.rs                # C ABI
+        ring.rs               # 1024ms 定容环（单调计数器）
+        pw.rs                 # PipeWire 最小 FFI 绑定
+        fmt.rs                # negotiate_format() + 可选重采样
+  examples/
+    pw_demo.c                 # 采集层 + ASR 最小可跑组合
+  pkgconfig/
+    qwen-asr.pc
+    qwen-capture.pc
+</code></pre>
+<p><strong>构建命令</strong>（工具链必须显式指定，系统 cargo 1.81 会报 <code>feature edition2024 is required</code>）：</p>
+<pre><code class="language-bash">export PATH=/home/yuewanghai/.cargo/bin:$PATH \
+       RUSTUP_HOME=/home/yuewanghai/.rustup \
+       CARGO_HOME=/home/yuewanghai/.cargo \
+       RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu
+
+cargo build --release -p qwen-asr-core          # 单独构建 ASR 库
+cargo build --release -p qwen-capture           # 需要系统已装 libpipewire-0.3-dev
+</code></pre>
+<p><strong>PipeWire 绑定方式</strong>：自己写最小 FFI（约 300 行，只覆盖 <code>pw_init</code> / <code>pw_main_loop</code> / <code>pw_context</code> / <code>pw_stream</code> / <code>pw_stream_connect</code> 与 <code>process</code> 回调），不引入第三方 <code>pipewire</code> crate。理由是 crate 版本滞后于 0.3.x 的 API 变动，且我们要的只是一个 capture stream，不值得为它背一个语义漂移的依赖。</p>
+<p><strong>pkg-config</strong>：<code>qwen-capture.pc</code> 的 <code>Requires.private</code> 里写 <code>libpipewire-0.3</code>，<code>Requires</code> 里写 <code>qwen-asr</code>。这样静态链接时宿主能自动带上 PipeWire，动态链接时不会把 PipeWire 传给不需要它的程序。</p>
+<h2 id="3-qwen_asrh7">3. <code>qwen_asr.h</code>：7 个符号</h2>
+<pre><code class="language-c">#ifndef QWEN_ASR_H
+#define QWEN_ASR_H
+
+#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+
+#ifdef __cplusplus
+extern &quot;C&quot; {
+#endif
+
+#define QWEN_ASR_ABI_VERSION 4
+#define QWEN_ASR_VERSION &quot;4.0.0&quot;
+
+typedef struct qwen_asr qwen_asr;
+typedef qwen_asr QwenAsrSession;   /* 3.0.6 类型名兼容别名 */
+
+/* 快照回调：在 T1 工作线程触发。
+ * snapshot 是 UTF-8 JSON，不以 NUL 结尾，长度由 len 给出。
+ * 宿主必须在返回前把内容拷贝走，不得保存指针。 */
+typedef void (*qwen_asr_snapshot_cb)(void *ud, const char *snapshot, size_t len);
+
+/* 日志回调：可能在任意线程触发，level 见 §9.2。 */
+typedef void (*qwen_asr_log_cb)(void *ud, int level, const char *msg, size_t len);
+
+const char *qwen_asr_version(void);
+int         qwen_asr_abi_version(void);
+
+/* 返回 0 或错误码；成功时 *out 被赋值。
+ * cfg_json 可为 NULL（读全局配置）。
+ * snapshot_cb 必须非 NULL；log_cb 可为 NULL。 */
+int  qwen_asr_create(const char *cfg_json,
+                     qwen_asr_snapshot_cb snapshot_cb,
+                     qwen_asr_log_cb log_cb,
+                     void *ud,
+                     qwen_asr **out);
+
+void qwen_asr_destroy(qwen_asr *h);
+
+/* 唯一控制入口。json 不以 NUL 结尾，长度由 len 给出。
+ * 只在 T0 主线程调用；内部只做本地校验与投递，不等锁、不等网络。 */
+int  qwen_asr_dispatch(qwen_asr *h, const char *json, size_t len);
+
+/* 唯一数据入口。只在 T1 工作线程调用。
+ * bytes 为任意偶数字节，2 &lt;= bytes &lt;= 65536；否则 1002。
+ * 不要求对齐上行帧长：库内部跨调用累积，攒满 uplink_frame_ms 才上行。
+ * 数据格式由 create 时的 sample_rate/channels 决定，默认 16k/mono/S16。 */
+int  qwen_asr_feed_pcm(qwen_asr *h, const void *pcm, size_t bytes);
+
+/* 诊断面。buf 容量由 *len 入参给出，出参为实际写入长度（不含 NUL）。 */
+int  qwen_asr_stats(qwen_asr *h, char *buf, size_t *len);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+</code></pre>
+<p><strong><code>feed_pcm</code> 为什么没有 <code>frame_ms</code> 参数</strong>：帧长不是采集层的事。上行帧长只决定 ASR→云端的发包节奏，采集层只负责把 16k/mono/S16 交出来。把 <code>frame_ms</code> 放进参数，等于让两个角色共享一个它们本不必共享的数值。</p>
+<p><strong>为什么从“白名单整块”改成“任意偶数字节”</strong>（v1.4 的事后修正）：v1.3 的白名单（<code>{3200,4096,5120,6144}</code> 及整数倍）是错的，它把云端发包节奏漏到了采集层，代价有两笔：</p>
+<ol>
+<li><strong>时延</strong>：采集层必须攒满一整块才敢喂。实测 soxr 在 48k→16k HQ 下输出按 ~490 样本成簇，攒 128 ms 相当于白加最多一个帧长的等待；改后同一段 2.5 s 采样的 <code>ring_fill_ms</code> 从 77 降到 0，多喂进 160 ms 尾巴。</li>
+<li><strong>校验假象</strong>：白名单拦住的只是“采集层没按帧长切”，而采集层本来就不该知道帧长；真正该拦的（服务端拒绝变长 chunk）它拦不住。放开后保留的唯一校验是偶数——半样本无法解释。</li>
+</ol>
+<p>代价是把 100 ms 当 128 ms 这类帧级错误不再立刻报错，只能从 <code>stats</code> 的 <code>fed_bytes</code>/<code>sent_frames</code> 比值发现。这是有意的取舍。</p>
+<p><strong><code>cfg_json</code> 是唯一以 NUL 结尾的字符串参数</strong>：<code>dispatch</code> 与 <code>feed_pcm</code> 都用 <code>(buf, len)</code> 显式给长度，只有 <code>create</code> 例外——它只调一次，配置通常来自配置文件，多一个长度参数收益为零。这条不对称必须在文档里明说，否则接入方会反复确认"到底要不要 <code>strlen</code>"。规则：<code>cfg_json</code> 传 <code>NULL</code> 表示全默认；传非 <code>NULL</code> 时<strong>必须</strong>以 NUL 结尾。</p>
+<p><strong>为什么 <code>create</code> 用出参而不是返回指针</strong>：<code>create</code> 可能因配置非法失败，需要同时给出 handle 和错误码。返回 <code>NULL</code> 无法携带原因，出参方案让 7 个符号仍然是 7 个。</p>
+<p><strong>为什么 <code>snapshot_cb</code> 在 <code>create</code> 时注册</strong>：4.0 一个 handle 一个会话，没有“运行中换回调”的需求。3.0.6 的 <code>set_callback</code> / <code>set_log_callback</code> 因此退场，把符号位让给了 <code>stats</code>。</p>
+<p><strong>线程契约（违反即未定义行为）</strong></p>
+<table>
+<thead>
+<tr>
+<th>函数</th>
+<th>允许调用线程</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>create</code> / <code>destroy</code></td>
+<td>任意单一线程，但同一 handle 的 create/destroy 不得并发</td>
+</tr>
+<tr>
+<td><code>dispatch</code></td>
+<td>T0 主线程</td>
+</tr>
+<tr>
+<td><code>feed_pcm</code></td>
+<td>T1 工作线程</td>
+</tr>
+<tr>
+<td><code>stats</code></td>
+<td>任意线程（内部加锁）</td>
+</tr>
+<tr>
+<td><code>snapshot_cb</code></td>
+<td>T1 工作线程（由库调用）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>帧长归属与聚合（P2 生效）</strong></p>
+<p><code>feed_pcm</code> 接受任意偶数字节。ASR 内部维护一个聚合缓冲：每来一块就追加，攒够 <code>uplink_frame_ms</code>（默认 128，放在 <code>debug</code> 子对象里，见 §7.4）就切一帧上行，不足一帧的残留<strong>跨调用保留</strong>，不清零、不丢弃。</p>
+<p><strong>任务的第一块音频不聚合，来多少发多少</strong>，否则首字会多等一个帧长。任务结束时残留按 §13.2 处置（暂定直发）。</p>
+<p>聚合层的可测不变量：<code>sum(收到字节) = sum(上行字节) + tail_bytes</code>。任何一次调用后这条不成立，说明有块被静默吞掉。</p>
+<p><code>aggregate</code> 是运行时开关（默认 <code>true</code>）：置 <code>false</code> 时回到“一帧一上行”的老路径，用于 A/B 对比与现场降级。</p>
+<h2 id="4-qwen_captureh8">4. <code>qwen_capture.h</code>：8 个符号</h2>
+<pre><code class="language-c">#ifndef QWEN_CAPTURE_H
+#define QWEN_CAPTURE_H
+
+#include &lt;stddef.h&gt;
+#include &quot;qwen_asr.h&quot;
+
+#ifdef __cplusplus
+extern &quot;C&quot; {
+#endif
+
+#define QWEN_CAPTURE_ABI_VERSION 1
+
+/* 运行时版本查询：宏只在编译期有效，防不住&quot;加载了别的 .so&quot;。 */
+int  qwen_capture_abi_version(void);
+typedef struct qwen_capture qwen_capture;
+
+/* cfg_json 省略时的默认值：
+ *   {&quot;ring_ms&quot;:1024, &quot;preroll_ms&quot;:320, &quot;resampler&quot;:&quot;sw&quot;}
+ * 返回 0 / 2001 CAPTURE_UNAVAILABLE / 2002 CAPTURE_PERMISSION_DENIED。 */
+int  qwen_capture_create(const char *cfg_json, qwen_capture **out);
+void qwen_capture_destroy(qwen_capture *cap);
+
+/* 绑定目标会话。必须在 begin 之前调用；换 handle 只允许在未录音时，
+ * 录音中调用返回 1003（要求宿主先 end、再 bind、再 begin）。 */
+int  qwen_capture_bind(qwen_capture *cap, qwen_asr *asr);
+
+/* 按键按下：开麦、定位 pre-roll、开始喂。
+ * 可早于 dispatch(start) 调用——被 1003 拒的帧留在 ring 里，不推进读指针。 */
+int  qwen_capture_begin(qwen_capture *cap, const char *task);
+
+/* 按键松开：关麦、停喂、清 ring。 */
+int  qwen_capture_end(qwen_capture *cap);
+
+/* active=1 恢复（内部先清 ring 再恢复写入）；active=0 失焦暂停写入。
+ * 默认创建后即为 active=1。 */
+int  qwen_capture_set_active(qwen_capture *cap, int active);
+
+/* 诊断面，字段见 §9.3。 */
+int  qwen_capture_stats(qwen_capture *cap, char *buf, size_t *len);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+</code></pre>
+<p><strong><code>begin/end</code> 而不是 <code>attach/detach</code></strong>：这组函数控制的是麦克风开合，不是“挂到某个对象上”。<code>attach</code> 容易被理解成“把采集层接到 ASR 上”，而 <code>bind</code> 才是那件事。</p>
+<p><strong><code>set_active</code> 为什么把 suspend/resume 合成一个</strong>：两个动作共享同一份状态，合成一个可以保证“恢复必先清 ring”这个顺序不可能被宿主写错。这是把一个易错的两步操作收成一个不变量。</p>
+<p><strong><code>begin</code> 早于 <code>dispatch(start)</code> 是合法的</strong>：见 §5 第 7 条与 §6。</p>
+<p><strong><code>begin</code> 的 <code>task</code> 参数</strong>（v1.2 补定义）：UTF-8、NUL 结尾、≤63 字节，只用于日志与 <code>stats.task</code>，不参与任何路由；传 <code>NULL</code> 等价于 <code>"default"</code>。它不是任务类型枚举，也不是 JSON——如果要表达"听写/指令/翻译"这类业务场景，那是 UI 的事，采集层不需要知道。</p>
+<p><strong><code>bind</code> 在录音中调用返回 1003</strong>（v1.2 定）：v1.1 原稿写"可重复绑定"，没说正在录音时怎么办。当时的草案是"内部 end → 换 → 恢复 begin"，但这条隐式路径会让宿主以为是无缝的，实际丢了 200 ms 音频加一次 pre-roll，而宿主完全不知道自己该重发 <code>dispatch(start)</code>。改成显式拒绝：宿主必须先 <code>end</code>、再 <code>bind</code>、再 <code>begin</code>。多一次调用，少一个只在重建会话时出现的丢音 bug。</p>
+<p><strong><code>qwen_capture_create</code> 的 <code>ring_ms</code> 默认 1024</strong>（不是 v1.1 的 640）：640 ms 在 16k/mono/s16 下是 20480 B，不是 2 的幂，无法用 <code>&amp; (N-1)</code> 寻址。取 1024 ms（16384 个 i16 样本）既满足 2 的幂，又留出 704 ms 余量覆盖宿主调度延迟。详见定稿方案 §4.1。</p>
+<h2 id="5-9">5. 跨模块契约（9 条）</h2>
+<p>采集层硬依赖这些行为，ASR 侧不得私改。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>契约</th>
+<th>违反后的症状</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>feed_pcm</code> 接受任意偶数字节（2–65536），0/奇数/超限返回 <code>1002</code></td>
+<td>返回 <code>1002</code> 说明实现仍在按旧白名单校验，或采集层传出半样本</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>state=starting</code> 时接受 <code>feed_pcm</code>，第一帧触发建链</td>
+<td>首帧被拒，pre-roll 白排</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>state=idle</code> 时 <code>feed_pcm</code> 返回 <code>1003</code></td>
+<td>采集层会以为喂成功，实际全丢</td>
+</tr>
+<tr>
+<td>4</td>
+<td>快照 <code>state</code> 是采集层判断读指针的唯一依据</td>
+<td>读指针与状态脱节，<code>idle</code> 期继续排空</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>cancel</code> 之后立即拒绝 <code>feed_pcm</code></td>
+<td>取消后半句仍被上行，产生计费与脏文本</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>feed_pcm</code> 可从单一线程反复调用，同一 handle 必须串行</td>
+<td>并发喂帧导致帧序错乱</td>
+</tr>
+<tr>
+<td>7</td>
+<td><strong><code>feed_pcm</code> 返回非 0 时，ASR 侧不得消费该段数据</strong></td>
+<td>采集层若推进了读指针，pre-roll 就永久丢了</td>
+</tr>
+<tr>
+<td>8</td>
+<td><strong><code>state=starting</code> 不参与 <code>idle_timeout</code> 计时</strong></td>
+<td>先建任务后开麦时，空等几十毫秒会被误判超时</td>
+</tr>
+<tr>
+<td>9</td>
+<td><strong><code>state=finishing</code> 之后到达的帧直接拒收，且不影响已攒 tail</strong></td>
+<td>先 stop 后关麦会把松手后的音频灌进 tail</td>
+</tr>
+</tbody>
+</table>
+<p>第 7 条是这几轮讨论的核心结论：读指针只在 <code>feed_pcm</code> 返回 0 时推进。ASR 侧要保证“返回非 0 时确实没吃这段数据”——不能先塞进聚合缓冲再发现状态不对返回错误。</p>
+<p><strong>第 3 条的双重含义，采集层必须区分</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>时机</th>
+<th><code>1003</code> 的含义</th>
+<th>采集层动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首次成功喂帧<strong>之前</strong></td>
+<td>任务还没 start，正常等待</td>
+<td>不关麦，继续重试</td>
+</tr>
+<tr>
+<td>首次成功喂帧<strong>之后</strong></td>
+<td>任务已结束（stop / 超时 / 租约到期）</td>
+<td>立即关麦、清 ring</td>
+</tr>
+</tbody>
+</table>
+<p>采集层内部要有 <code>has_fed_successfully</code> 标志。缺了它，先开麦的路径会在第一帧就被自己的止损逻辑掐死——只在“按键极快、dispatch 还没处理完就已经喂了第一帧”时出现，非常难查。</p>
+<h2 id="6">6. 三条调用时序</h2>
+<p><strong>正常路径</strong></p>
+<pre><code>T0: dispatch({&quot;op&quot;:&quot;start&quot;,&quot;task&quot;:&quot;t7&quot;,&quot;cfg&quot;:{...}})   → 0，state 变 starting
+T0: capture_begin(cap, &quot;t7&quot;)                           → 开麦、定位 pre-roll、开始喂
+T1: feed_pcm × N                                       （128ms 节拍或聚合块）
+T1: snapshot_seq=2 streaming → 回调 → T0 渲染
+T0: capture_end(cap)                                   → 关麦、r = w
+T0: dispatch({&quot;op&quot;:&quot;stop&quot;,&quot;task&quot;:&quot;t7&quot;})                → state 变 finishing → idle
+T1: snapshot idle ended_seq=1 → T0 提交文本
+</code></pre>
+<p><code>dispatch(start)</code> 与 <code>capture_begin</code>、<code>capture_end</code> 与 <code>dispatch(stop)</code> 的先后<strong>任意</strong>都等价，见 §5 第 7/8/9 条。宿主按“先命令后采集”或反过来都不会出错。</p>
+<p><strong>失焦</strong></p>
+<pre><code>T0: capture_set_active(cap, 0)     → RT callback 停
+... 200 ms 后（若仍未回焦）
+T0: capture_set_active(cap, 1)     → 先清 ring，再恢复写入
+</code></pre>
+<p>失焦期间若任务仍在跑，租约照常续（UI 进程活着），<code>feed_pcm</code> 停 → 若超过 <code>idle_timeout_ms×2</code> 则 ASR 侧判定超时。这是既有行为，不因采集层变化。</p>
+<p><strong>租约到期</strong></p>
+<pre><code>（T0 停止续约 3 s）
+T1: flush_and_finish → finish-task → close → 停止接受 feed_pcm
+T1: snapshot{state:idle, last_error:{code:1012}, ended_seq}
+</code></pre>
+<p>第三步是<strong>库内部</strong>动作，不是宿主调 <code>capture_end</code>。宿主若用了采集层，它会因为下一次 <code>feed_pcm</code> 拿到 <code>1003</code>/<code>1012</code> 而自我止损（见 §8.3）——止血延迟约一个喂帧周期。</p>
+<h2 id="7">7. 配置校验规则</h2>
+<h3 id="71">7.1 三层优先级</h3>
+<pre><code>任务级 dispatch(start).cfg  →  会话级 create.cfg  →  编译期默认
+        （最高）                                        （最低）
+</code></pre>
+<p><code>start.cfg</code> 是<strong>增量合并</strong>，只覆盖它给出的键，其它字段保持会话级的值。如果按“整体替换”实现，某个任务只写了 <code>language</code>，就会把 <code>uplink_frame_ms</code>、<code>endpoint</code> 全部打回默认——这类 bug 表现为“某些任务莫名变慢”，且只在特定调用路径下出现。</p>
+<h3 id="72">7.2 五条拒绝条件</h3>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>键存在、值合法</td>
+<td>用该值</td>
+</tr>
+<tr>
+<td>键不存在</td>
+<td>按优先级链回落</td>
+</tr>
+<tr>
+<td>值不在允许集合 / 类型错 / 越界</td>
+<td><code>1002</code>，不启动，状态留在 <code>idle</code></td>
+</tr>
+<tr>
+<td>出现未知键</td>
+<td><code>1002</code>（防拼写错误被静默忽略）</td>
+</tr>
+<tr>
+<td><code>starting</code> 之后带 <code>sample_rate</code> / <code>uplink_frame_ms</code> / <code>aggregate</code></td>
+<td><code>1003</code>（帧长相关字段冻结）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>非法值不做静默降级。</strong> 反例推演：宿主写了 <code>"uplink_frame_ms":120</code>，被静默改成 128。宿主自己按 120 去算延迟预算、去算 <code>sent_frames</code> 的期望值，而库里按 128 发包——两边对不上 6.7 %，且<strong>没有任何一处报错指向真正原因</strong>。v1.3 版本这里还能靠白名单兜一层（3840 B 会被 1002 拒），v1.4 放开为任意偶数字节后这层兜底不存在了，所以配置校验必须在这一层做严。</p>
+<p><strong>失败不能改状态。</strong> 返回 <code>1002</code> 时状态必须仍在 <code>idle</code>，聚合缓冲、ring 读指针一律不动。如果实现成“先切状态再校验”，失败后会留下一个 <code>starting</code> 的半死状态，等第一帧来触发建链，然后连不上。</p>
+<p><strong>错误消息必须带键名和合法集合</strong>：</p>
+<pre><code class="language-json">{&quot;code&quot;:1002,&quot;msg&quot;:&quot;cfg.uplink_frame_ms=120 not in {100,128,160,192}&quot;}
+</code></pre>
+<h3 id="73">7.3 必需字段</h3>
+<p><code>model</code>、<code>endpoint</code>、<code>api_key</code> 没有合理默认值，缺了就在 <code>create</code> 阶段返回 <code>1002</code>。不要拖到 <code>start</code>——<code>create</code> 失败时宿主还没开始按键，用户什么都感知不到。</p>
+<h3 id="74-debug">7.4 <code>debug</code> 子对象</h3>
+<p>以下参数不影响契约，但调试时需要改，统一放 <code>debug</code>：</p>
+<pre><code class="language-json">{&quot;debug&quot;:{&quot;uplink_frame_ms&quot;:128, &quot;aggregate&quot;:true, &quot;worker_threads&quot;:2}}
+</code></pre>
+<p>标注为非契约：将来可以删、可以改语义，不视为破坏兼容。</p>
+<p><strong>实现现状</strong>：<code>worker_threads</code> 这个键目前<strong>不被读取</strong>，<code>runtime.rs</code> 用 <code>new_multi_thread()</code> 默认核数；<code>uplink_frame_ms</code> 生效（非法值回落 128）；<code>aggregate</code> 生效。</p>
+<h2 id="8">8. 采集层实现要点</h2>
+<h3 id="81-ring-2">8.1 ring：单调计数器 + 2 的幂</h3>
+<pre><code class="language-c">struct ring {
+    _Alignas(64) uint64_t w;             /* 生产者独占：RT 线程 */
+    char _pad1[56];
+    _Alignas(64) uint64_t r;             /* 消费者独占；唯一例外见&quot;溢出&quot; */
+    char _pad2[56];
+    _Alignas(64) int16_t  buf[16384];    /* 16384 样本 = 32768 B = 1024 ms @ 16k/mono/S16 */
+};
+</code></pre>
+<ul>
+<li><code>w</code> 只增，由 PipeWire 5.33 ms 回调推进；<code>r</code> 只增，由 §8.2 的四个事件推进。</li>
+<li><strong>单位是样本，不是字节。</strong> 索引 = <code>counter &amp; 16383</code>，少一次 <code>/2</code>；写指针按样本走，缓冲区按 <code>i16</code> 索引。之前文档写"16384 B = 640 ms"是算错的（16384 B 只有 512 ms）。</li>
+<li>差值 <code>w - r</code> 直接就是未读样本数，不需要判空满。</li>
+<li><code>w</code> 与 <code>r</code> 必须在不同 cache line。否则 RT 线程每次更新 <code>w</code> 都会让 drain 线程那侧失效，表现为偶发几十微秒尖峰。</li>
+</ul>
+<p><strong>溢出时谁推进 <code>r</code></strong>（实现时定下的，必须写进代码注释）：维持不变量 <code>w - r &lt;= 16384</code> 的责任落在<strong>生产者</strong>——当 <code>w_new - r &gt; cap</code> 时，生产者用 CAS 把 <code>r</code> 单向推到 <code>w_new - cap</code>，绝不后退。这是"生产者唯一一次碰 <code>r</code>" 的例外；正常路径 <code>r</code> 完全由消费者掌管。不这么做的话，消费者下一次 <code>peek</code> 会读到已被覆盖的旧数据，而 <code>available()</code> 还报着超过容量的数字。</p>
+<p><strong><code>dropped_bytes</code> 怎么算</strong>（这里踩过一次坑）：不能写成 <code>n - available</code>。生产追上消费时（<code>n=256, cap=16384, r=0, w=16384</code>），那个式子算出 0，恰好把真实的 256 个丢音藏起来。正确算法分成两类相加（实现按样本算，对外报字节时 ×2）：</p>
+<pre><code>covered_old   = min( max(0, w + n - cap - r_before), w - r_before )   /* 覆盖掉的未消费旧样本 */
+self_overflow = max(0, n - cap)                                        /* 单次写入自身超容量 */
+dropped       = covered_old + self_overflow
+</code></pre>
+<p><code>r_before</code> 必须是<strong>推进前</strong>的值。用推进后的 <code>r</code> 算，<code>covered_old</code> 恒为 0。</p>
+<h3 id="82">8.2 读指针的四个事件</h3>
+<table>
+<thead>
+<tr>
+<th>事件</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>capture_begin</code></td>
+<td><code>target = (w &gt; 320ms) ? w - 320ms : 0; if (target &gt; r) r = target;</code></td>
+</tr>
+<tr>
+<td><code>feed_pcm</code> 返回 0</td>
+<td><code>r += n</code></td>
+</tr>
+<tr>
+<td><code>feed_pcm</code> 返回非 0</td>
+<td>不动，退避 5–10 ms 后重试同一段</td>
+</tr>
+<tr>
+<td><code>capture_end</code></td>
+<td><code>r = w</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>if (target &gt; r)</code> 是“不倒退”的保护：ring 里有上一轮残留时，直接赋值会把已消费区重新读一遍，症状是“偶尔重复上一句结尾”。</p>
+<p><code>w &gt; 320ms</code> 的判断防下溢：<code>uint64</code> 相减得到负数会变成一个巨大的数，直接越界。</p>
+<p><strong>drain 循环</strong>：</p>
+<pre><code>n = ring_peek(ring, buf, 2048);         // 只读内存，r 不变（2048 样本 = 128 ms）
+if (n == 0) { wait(5ms); continue; }     // ring 空
+rc = qwen_asr_feed_pcm(h, buf, n);
+if (rc == 0) ring_commit(ring, n);       // 只有这里 r 才动
+else         wait(5ms);                  // 失败：不推进，稍后重试同一段
+</code></pre>
+<p><code>peek</code> 不消费，所以失败时不需要“回退指针”——根本没前进过。这比“先取走再看结果、失败回滚”稳，后者容易写出 off-by-one。</p>
+<h3 id="83">8.3 从错误码自我止损</h3>
+<p>采集层必须在每次 <code>feed_pcm</code> 失败时检查返回码：</p>
+<table>
+<thead>
+<tr>
+<th>返回码</th>
+<th>含义</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>1003</code>（已成功喂过帧）</td>
+<td>任务已结束</td>
+<td>关麦、<code>r = w</code>、置 stopped</td>
+</tr>
+<tr>
+<td><code>1012</code></td>
+<td>租约到期，ASR 已自毁</td>
+<td>关麦、<code>r = w</code></td>
+</tr>
+<tr>
+<td><code>1014</code></td>
+<td>采集侧异常（设备丢失）</td>
+<td>关麦、上报</td>
+</tr>
+</tbody>
+</table>
+<p>这是 UI 崩溃场景的保底：UI 死 → 没人续租 → 3 s 后 ASR 自毁 → 采集层下一个喂帧周期拿到 <code>1003</code>/<code>1012</code> → 关麦。止血延迟约 128 ms（一个喂帧周期），全程不需要 ASR 知道采集层存在。</p>
+<h3 id="84-begin">8.4 <code>begin</code> 超时保护</h3>
+<p><code>capture_begin</code> 之后超过 <code>ring_ms</code>（默认 1024 ms）仍未收到任何成功的 <code>feed_pcm</code> → 自动关麦、置 stopped，日志 <code>WARN begin without successful feed in 1024ms</code>。</p>
+<p>兜住两种：UI 漏发 <code>dispatch(start)</code>；UI 卡在 <code>begin</code> 和 <code>start</code> 之间。没有这条，ring 会绕一圈把 pre-roll 冲掉，最后表现成“pre-roll 有时候是空的”。</p>
+<h3 id="85">8.5 设备与格式</h3>
+<ul>
+<li><strong>当前设备消失</strong>：任务进行中 → <code>1014</code>；<code>idle</code> → 静默重连到默认设备。</li>
+<li><strong>出现新设备但当前设备还在</strong>：不动。蓝牙耳机突然连上不应该抢走正在用的麦。</li>
+<li><strong>输出契约</strong>：对 ASR 交出的永远是 16 kHz / mono / S16_LE，不管转换是谁做的。</li>
+</ul>
+<h3 id="86-2026-12step-12">8.6 已落地的代码（2026-12，step 1–2）</h3>
+<pre><code>src/qwen-capture/
+├── Cargo.toml                  # 4.0.0，cdylib + staticlib + rlib，唯一依赖 serde_json
+├── include/qwen_capture.h      # 8 符号，冻结
+├── src/lib.rs                  # 8 个 extern &quot;C&quot; + Cfg 严格校验 + Capture 状态机
+├── src/ring.rs                 # 定容环：w/r 单调计数器 + peek/commit + seek_preroll
+└── tests/
+    ├── fake_source.rs          # 伪造源：帧守恒、pre-roll、焦点切换、溢出
+    ├── abi_smoke.c             # C 侧 ABI 冒烟
+    ├── header_smoke.c          # 14 符号引用，仅语法检查
+    └── symbol_probe.c          # 空实现，验导出符号面
+</code></pre>
+<p>当前构建的<strong>诚实状态</strong>：PipeWire 后端未接，<code>qwen_capture_begin</code> 一律返回 <code>2001</code>
+（<code>CAPTURE_UNAVAILABLE</code>），而不是假装成功再让宿主在"没声音也不报错"里查。
+<code>lib.rs</code> 里 <code>begin_impl</code> 留了 <code>TODO(step 3)</code>。</p>
+<p><code>cargo build --release</code> 产物与符号面：</p>
+<pre><code class="language-bash">export PATH=/home/yuewanghai/.cargo/bin:$PATH RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu
+cd src/qwen-capture &amp;&amp; cargo build --release
+nm -D --defined-only target/release/libqwen_capture.so | grep -c ' T qwen_capture_'   # 必须 8
+</code></pre>
+<p>注意 <code>staticlib</code> 产物 <code>libqwen_capture.a</code> 约 21 MB（静态链接了 Rust std）。若宿主只需要 <code>.so</code>，
+分发时不必带 <code>.a</code>；确实要给静态链接宿主时再单独裁剪。</p>
+<h2 id="9">9. 错误传播与日志</h2>
+<h3 id="91">9.1 三个通道，别混</h3>
+<table>
+<thead>
+<tr>
+<th>通道</th>
+<th>载体</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同步返回码</td>
+<td><code>dispatch</code> / <code>create</code> / <code>feed_pcm</code> 返回值</td>
+<td>命令级错误，当场可知</td>
+</tr>
+<tr>
+<td>快照 <code>last_error</code></td>
+<td><code>snapshot.last_error{code,msg,at_seq}</code></td>
+<td>任务级失败，异步</td>
+</tr>
+<tr>
+<td>采集层返回码</td>
+<td><code>qwen_capture_*</code> 返回值（2001/2002）</td>
+<td>设备与权限问题</td>
+</tr>
+</tbody>
+</table>
+<p><code>feed_pcm</code> 的 <code>1003</code>（状态不允许）属于第一类，采集层看到它应当暂停喂，而不是无脑重试。</p>
+<h3 id="92">9.2 日志级别</h3>
+<table>
+<thead>
+<tr>
+<th>level</th>
+<th>含义</th>
+<th>生产环境</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>ERROR</td>
+<td>必开</td>
+</tr>
+<tr>
+<td>1</td>
+<td>WARN</td>
+<td>必开</td>
+</tr>
+<tr>
+<td>2</td>
+<td>INFO</td>
+<td>默认开</td>
+</tr>
+<tr>
+<td>3</td>
+<td>DEBUG</td>
+<td>默认关</td>
+</tr>
+</tbody>
+</table>
+<p>日志必须带 <code>task</code> 与 <code>seq</code>（若适用），否则跨端排查时对不上。禁止在日志里输出 API key、完整 endpoint 凭证、音频内容。</p>
+<h3 id="93">9.3 统计字段</h3>
+<p><code>qwen_asr_stats</code>：</p>
+<pre><code class="language-json">{&quot;lag_ms&quot;:42,&quot;sent_frames&quot;:312,&quot;fed_frames&quot;:312,&quot;dropped_frames&quot;:0,
+ &quot;in_ring_frames&quot;:0,&quot;rtt_ms&quot;:38,&quot;preroll_frames&quot;:2,
+ &quot;queue_dropped&quot;:0,&quot;tasks_done&quot;:1,&quot;tasks_failed&quot;:0}
+</code></pre>
+<p><code>lag_frames</code> 改成 <code>lag_ms</code>：帧长不再固定后，按帧数算的真实时长会失真。</p>
+<p><code>qwen_capture_stats</code>：</p>
+<pre><code class="language-json">{&quot;ring_fill_ms&quot;:0,&quot;preroll_ms&quot;:320,&quot;fed_bytes&quot;:66550,&quot;rejected_bytes&quot;:0,
+ &quot;dropped_bytes&quot;:19200,&quot;xruns&quot;:0,&quot;active&quot;:1,&quot;stream_state&quot;:&quot;running&quot;,
+ &quot;neg_rate&quot;:48000,&quot;neg_channels&quot;:1,&quot;resampler&quot;:&quot;sw&quot;,&quot;task&quot;:&quot;probe&quot;,&quot;last_error&quot;:&quot;&quot;,
+ &quot;diag&quot;:{&quot;rc_err&quot;:0,&quot;zero_out&quot;:324,&quot;clipped&quot;:0,&quot;cb&quot;:467,&quot;frames_in&quot;:119552,&quot;frames_max&quot;:256}}
+</code></pre>
+<p>采集层口径说明（v1.4 起，取代 v1.3 的帧口径）：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ring_fill_ms</code></td>
+<td>ring 当前未读时长（<code>w - r</code> 换算）</td>
+</tr>
+<tr>
+<td><code>preroll_ms</code></td>
+<td><code>begin</code> 时实际排空的 pre-roll 时长，不足 320 ms 时如实报小值</td>
+</tr>
+<tr>
+<td><code>fed_bytes</code></td>
+<td><code>feed_pcm</code> 返回 0 承认的字节数</td>
+</tr>
+<tr>
+<td><code>rejected_bytes</code></td>
+<td>被拒（1002/1003/1004）的字节数</td>
+</tr>
+<tr>
+<td><code>dropped_bytes</code></td>
+<td>ring 溢出 + <code>end</code> 清空丢掉的字节数</td>
+</tr>
+<tr>
+<td><code>xruns</code></td>
+<td><strong>只统计真失败</strong>（soxr 返回错误）。<code>diag.zero_out</code> 是 soxr 本次没吐样本的正常现象，不计入</td>
+</tr>
+<tr>
+<td><code>neg_rate</code> / <code>neg_channels</code></td>
+<td>设备侧协商结果，不是输出侧</td>
+</tr>
+<tr>
+<td><code>diag</code></td>
+<td>诊断字段，不进契约，可缺席也可增减</td>
+</tr>
+</tbody>
+</table>
+<p><code>diag.zero_out</code> 的来历值得记一笔：48k→16k HQ 下 soxr 每 5–6 次回调才吐一批 ~490 样本（滤波器长度决定，与块长无关；LQ 则逐次吐 85 个）。第一次接真机看到 324 次“零输出”以为是错误，其实这是 HQ 的正常节律——所以它进 <code>diag</code> 不进 <code>xruns</code>。</p>
+<p><strong><code>neg_rate</code> 报的是设备侧协商结果，不是输出侧。</strong> v1.1 的示例是 <code>16000 + "pw"</code>，只有 <code>pw</code> 路径才自洽；换成默认的 <code>sw</code> 后，我们跟设备要的是 48000、自己在回调里降到 16000，此字段应为 48000。调试时想看的是"设备到底给了我什么"——如果它其实只有 44100 而我们按 48000 算，混叠会立刻暴露。示例已改成 sw 的真实取值，两种路径各给一行。</p>
+<p><code>xruns</code> 与 <code>dropped_bytes</code> 任一非零就要查 RT 线程里是不是做了不该做的事（分配、锁、重采样）。</p>
+<p><strong>两个 <code>stats</code> 函数的 <code>buf == NULL</code> 语义</strong>：返回 0，不写字节，只把 <code>*len</code> 回填为完整所需长度。宿主可以"先探长度、再分配、再取"，不必猜。<code>len == NULL</code> 才返回 1001。这条对 <code>qwen_asr_stats</code> 与 <code>qwen_capture_stats</code> 一致。</p>
+<h2 id="10">10. 格式转换：结论与复现</h2>
+<p>定稿方案 §13.1 的待决项<strong>已决</strong>：默认 <code>sw</code>（vendored soxr，<code>SOXR_HQ</code>）。完整数据见《重采样基准测试报告》。本节保留"怎么测"的可复现路径，以及结论落地后的实现约束。</p>
+<h3 id="101">10.1 结论</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>soxr HQ</th>
+<th>PipeWire（<code>resample.quality=4</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>THD（1 kHz，幅度 0.5）</td>
+<td>0.0023 %（−92.6 dBc）</td>
+<td>0.0080 %（−82.0 dBc）</td>
+</tr>
+<tr>
+<td>9 kHz 输入的 7 kHz 镜像</td>
+<td>零</td>
+<td>零</td>
+</tr>
+<tr>
+<td>14 kHz 输入的 2 kHz 镜像</td>
+<td>零</td>
+<td>零</td>
+</tr>
+<tr>
+<td>CPU（45 s 音频）</td>
+<td>5.09 ms / 0.011 % 单核</td>
+<td>298.9 ms / 0.66 % 单核</td>
+</tr>
+<tr>
+<td>RTF</td>
+<td>0.000113</td>
+<td>0.00664</td>
+</tr>
+</tbody>
+</table>
+<p>质量打平、性能差 59 倍但都可忽略。<strong>取 <code>sw</code> 的理由不是性能，是确定性</strong>：</p>
+<ol>
+<li><code>pw</code> 的质量取决于系统级 <code>resample.quality</code>（<code>pw-dump</code> 里 <code>default: 4</code>，范围 <code>0–14</code>），该值在 <code>~/.config/pipewire/</code> 可被改，PipeWire 升级也可能改变映射。</li>
+<li>转换发生在 <code>pipewire-pulse</code> 进程内——本次测试中 <code>pw-top</code> 全程<strong>未出现 <code>audioresample</code> 节点</strong>，48k sink 与 16k stream 直连。这条路径我们观测不到、单测不了、无法按任务设参。</li>
+<li><code>resample.prefill</code> 默认 <code>true</code>，启动预填静音抹平瞬态，这段静默直接计入首帧延迟。</li>
+</ol>
+<h3 id="102">10.2 复现路径</h3>
+<pre><code class="language-bash"># A 组：soxr
+cd tools/resample_bench &amp;&amp; sh build.sh
+./../../../../../tmp/rbench/bench_soxr 4 out.raw src48.raw
+
+# B 组：必须真实 ALSA 设备，禁用 module-null-sink
+export XDG_RUNTIME_DIR=/run/user/1000
+pactl set-default-sink &lt;真实 sink&gt;
+parec --device=@DEFAULT_MONITOR@ --rate=16000 --channels=1 --format=s16le --raw &gt; out.raw &amp;
+pacat --playback --rate=48000 --channels=1 --format=s16le --raw src48.raw
+</code></pre>
+<p><strong>陷阱（写进流程，避免复用旧脚本时踩）</strong>：<code>pactl load-module module-null-sink</code> 建出来的虚拟 sink 没有硬件时钟，<code>pw-top</code> 显示 <code>QUANT=0 RATE=0</code>，靠 Freewheel 驱动一次吞 32000 样本。该模式测出的 CPU 偏小、时间轴不真实、首帧延迟完全失真。<strong>任何重采样基准必须挂在真实 ALSA 设备上。</strong></p>
+<p>激励信号三分段设计（1 kHz 测 THD / 9 kHz 测 7k 镜像 / 14 kHz 测 2k 镜像 + 单样本冲激测对齐）保留在 <code>tools/resample_bench/analyze.py</code>，可直接复用。</p>
+<h3 id="103">10.3 实现约束（结论落地）</h3>
+<pre><code class="language-c">int negotiate_format(struct stream_fmt *fmt, const struct capture_cfg *cfg);
+</code></pre>
+<p>返回一组 <code>SPA_PARAM_*</code>。默认走 <code>sw</code>：<code>Rate = 48000</code> 从 PipeWire 拿原始数据，在 process 回调后接 soxr 抽取，输出 16 kHz。<code>cfg-&gt;format_convert == "pw"</code> 时 <code>Rate = 16000</code>，直接让 <code>pipewire-pulse</code> 转。</p>
+<p><strong><code>16000</code> 这个常量不得出现在 <code>pw_stream_connect</code> 的调用点</strong>，否则将来切换要翻遍调用链。</p>
+<p><code>soxr</code> 已 vendored 在 <code>third_party/soxr</code>，采集层直接链静态库，无需新增外部依赖；<code>DT_NEEDED</code> 里仍然不得出现 <code>libpipewire</code> 以外的意外项（见 §1）。</p>
+<p>性能参考（实测，非估算）：<code>SOXR_HQ</code> 每 quantum（256 样本）约 <strong>0.58 µs 均值 / 3.64 µs p99 / 7.36 µs 最大</strong>，占 5.33 ms 预算的 0.14 %（p99）。<code>SOXR_VHQ</code> 的 p99 升到 35.21 µs，质量却测不出差异，<strong>不要用 VHQ 作默认</strong>。</p>
+<p>非整数比（44.1k → 16k）走 soxr 的通用多相路径，成本高于 3:1 整数抽取但仍远低于 quantum 预算。本档已补测 CPU 与比例：<code>in=432000 → out=156735</code>（比例正确），<code>wall_us=2260.7</code>、<code>rtf_local=0.000231</code>，每输入样本 <strong>5.23 ns vs 48k 的 2.36 ns，约 2.2 倍</strong>；质量未测（激励按 48k 生成，按 44.1k 解释会整体降调 0.919 倍，Goertzel 频率对不上），要测质量需要按 44.1k 重新生成激励。</p>
+<h3 id="104-soxr-v14">10.4 soxr 的输出节律（v1.4 新增，实测）</h3>
+<p>接真机后第一次看到 <code>diag.zero_out=324</code>，以为是故障，拆开计数后发现是 HQ 滤波器的固有节律：<strong>输出不是每次回调都给，而是攒够一批一起吐</strong>。隔离实验（绕开 PipeWire，直接喂 256 样本块，500 次）：</p>
+<table>
+<thead>
+<tr>
+<th>质量</th>
+<th>每次吐出的样本数</th>
+<th>出现节律</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>HQ</code>(4)</td>
+<td>489–490</td>
+<td>每 5–6 次回调吐一批</td>
+</tr>
+<tr>
+<td><code>MQ</code>(2)</td>
+<td>525–526</td>
+<td>每 6–7 次</td>
+</tr>
+<tr>
+<td>(1)</td>
+<td>300</td>
+<td>每 3.6 次</td>
+</tr>
+<tr>
+<td><code>LQ</code>(0)</td>
+<td>85–86</td>
+<td><strong>每次回调都吐</strong></td>
+</tr>
+</tbody>
+</table>
+<p>换块长（64 / 160 / 256 / 480 / 960 / 1600）结果不变——<strong>成簇粒度与输入块大小无关，只由质量档位决定</strong>。HQ 的 490 样本 ≈ 30.6 ms（16 kHz 域），这就是 HQ 给采集链带来的固有抖动粒度。</p>
+<p>由此得出两条落地规则：</p>
+<ol>
+<li><strong>不要为了让输出变整齐而攒整块</strong>：攒到 128 ms 只会把 30.6 ms 的抖动变成 128 ms 的固定等待，实测 <code>ring_fill_ms</code> 从 0 涨到 77，尾部还少喂 160 ms。</li>
+<li><strong>不要把 <code>zero_out</code> 计成错误</strong>：它进 <code>diag</code>，不进 <code>xruns</code>。真正的错误只有 <code>qasr_soxr_process</code> 返回非 0（<code>soxr_error_t</code> 非空），实测 2.5 s 内为 0 次。</li>
+</ol>
+<p>如果将来要求更细的输出粒度（比如做逐帧 AEC 对齐），可降到 <code>LQ</code>，代价是 THD 从 −92.6 dBc 掉到未知档位——这一条没测，不做承诺。</p>
+<h2 id="11">11. 编码约定</h2>
+<table>
+<thead>
+<tr>
+<th>约定</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JSON 序列化</td>
+<td>手写生成，不引入 serde 到 cdylib（二进制体积 + 启动时间）；解析用 <code>serde_json</code> 但限制递归深度</td>
+</tr>
+<tr>
+<td><code>seq</code> 分配</td>
+<td>只在快照组装的单一函数里 <code>fetch_add</code>，其它任何地方不得改</td>
+</tr>
+<tr>
+<td>锁顺序</td>
+<td>会话锁 → 文本缓冲锁，反向持有即死锁；快照组装只拿前者</td>
+</tr>
+<tr>
+<td>时间</td>
+<td>一律 <code>CLOCK_MONOTONIC</code>；墙钟只用于日志时间戳</td>
+</tr>
+<tr>
+<td>错误码</td>
+<td>只用附录 C 表内编号，不新增临时码</td>
+</tr>
+<tr>
+<td>文本截断</td>
+<td>按 UTF-8 字符边界，禁止切半个汉字；截断即置 <code>truncated=true</code></td>
+</tr>
+<tr>
+<td>内存</td>
+<td>库不返回需要宿主释放的堆指针（<code>snapshot</code> 除外，且要求当场拷贝）</td>
+</tr>
+<tr>
+<td>RT 线程</td>
+<td>只允许 memcpy 进 ring；不许分配、加锁、重采样、日志</td>
+</tr>
+</tbody>
+</table>
+<h2 id="12">12. 里程碑与验收</h2>
+<h3 id="121">12.1 每个阶段都要跑的三条命令</h3>
+<pre><code class="language-bash"># 0. 构建 4.0：必须独立 target 目录 + feature，否则覆盖 3.0.6 的 .so
+cd src/qwen-asr-core
+CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
+ln -sf libqwen_asr.so target/abi4/release/libqwen_asr.so.4
+
+# 1. ABI 符号数必须是 7
+nm -D --defined-only target/abi4/release/libqwen_asr.so.4 | grep -c ' T qwen_asr_'
+
+# 2. 不得链接 PipeWire（输出必须为 0）
+ldd target/abi4/release/libqwen_asr.so.4 | grep -c pipewire
+
+# 3. 行为等价（3.0.6 的 82 项）
+cd src/qwen-asr-core &amp;&amp; ./tools/ci.sh
+
+# 4. 采集层符号数必须是 8，且必须链 PipeWire（与上面 ASR 那条正好相反）
+cd src/qwen-capture &amp;&amp; cargo build --release
+nm -D --defined-only target/release/libqwen_capture.so | grep -c ' T qwen_capture_'
+
+# 5. 采集层单测 + C 侧 ABI 冒烟
+cargo test
+gcc -std=c11 -Wall -Wextra tests/abi_smoke.c -I include -I ../qwen-asr-core/include \
+    -L target/release -lqwen_capture -o /tmp/cap_smoke
+LD_LIBRARY_PATH=target/release /tmp/cap_smoke
+</code></pre>
+<h3 id="122">12.2 阶段门禁</h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>交付</th>
+<th>门禁</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P1 契约层</strong></td>
+<td>7 符号上线；<code>dispatch</code> / <code>snapshot</code> 可用；<strong>旧符号不转发，与 <code>abi-v4</code> feature 互斥编译</strong>（同名 <code>extern "C"</code> 无法共存，因此 <code>.so.3</code> 只能由不带该 feature 的构建产出）；<code>feed_pcm</code> 三参数、偶数校验（帧长仍只由 ASR 侧 <code>uplink_frame_ms</code> 决定）</td>
+<td>三条命令全过；schema 单测；<code>create</code> 出参语义用例；<code>abi4_smoke</code> 24 项</td>
+</tr>
+<tr>
+<td><strong>P2 数据面</strong></td>
+<td>ring 迁到采集层；<strong>帧长归 ASR</strong>（聚合 + 首帧直发 + <code>aggregate</code> 开关）；<code>feed_pcm</code> 放开为任意偶数字节</td>
+<td>字节守恒恒等；聚合前后 A/B 数据；首字 p50 ≤ 410 ms</td>
+</tr>
+<tr>
+<td><strong>P3 三层锁</strong></td>
+<td>租约、墙钟、松开下沉、错误码止损</td>
+<td>四个注入用例全过（定稿方案 §11）</td>
+</tr>
+<tr>
+<td><strong>P4 清理</strong></td>
+<td>删旧符号、删 <code>struct_size</code>、出包</td>
+<td><code>verify.sh</code> 通过；<code>.so.3</code> 保留作回滚</td>
+</tr>
+</tbody>
+</table>
+<p><strong>P1 刻意不改数据面行为</strong>：聚合是新代码路径，混在“ABI 收敛”里，一旦首字变了，分不清是 ABI 改动带的还是聚合带的。所以 P1 只动签名，P2 才动行为。</p>
+<h3 id="123">12.3 采集层单测（不依赖真麦克风）</h3>
+<p>用假 callback 直接驱动 ring，任何 CI 机器都能跑。</p>
+<p>已落地（<code>src/qwen-capture/tests/</code>，<code>cargo test</code> 16 项全绿）：</p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>位置</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>write_then_read_roundtrip</code></td>
+<td><code>ring.rs</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>peek_does_not_advance_without_commit</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 喂帧失败三次，读到同一段</td>
+</tr>
+<tr>
+<td><code>overflow_drops_oldest_and_counts</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 丢最旧且计数准确</td>
+</tr>
+<tr>
+<td><code>write_larger_than_capacity_keeps_tail</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 单次写入超容量只留尾部</td>
+</tr>
+<tr>
+<td><code>preroll_cold_start_gives_what_it_has</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 不足 320 ms 按实际长度</td>
+</tr>
+<tr>
+<td><code>preroll_exact_320ms</code></td>
+<td><code>ring.rs</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>preroll_never_moves_backward</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 只前不退</td>
+</tr>
+<tr>
+<td><code>preroll_clamped_by_capacity</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ preroll &gt; 容量时夹到 <code>w-cap</code></td>
+</tr>
+<tr>
+<td><code>wrap_around_preserves_order</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 50 圈绕回，顺序不变</td>
+</tr>
+<tr>
+<td><code>peek_across_boundary_splits_correctly</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ 跨 <code>mod N</code> 边界分两段拷</td>
+</tr>
+<tr>
+<td><code>counters_on_separate_cache_lines</code></td>
+<td><code>ring.rs</code></td>
+<td>✅ <code>align_of == 64</code> 且距离 ≥64</td>
+</tr>
+<tr>
+<td><code>frame_conservation_with_rejections</code></td>
+<td><code>fake_source.rs</code></td>
+<td>✅ 563 quantum、前 20 个喂帧全被 1003 拒</td>
+</tr>
+<tr>
+<td><code>preroll_cold_and_warm</code></td>
+<td><code>fake_source.rs</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><code>inactive_drops_instead_of_buffering</code></td>
+<td><code>fake_source.rs</code></td>
+<td>✅ <code>active=0</code> 直接丢，恢复先清 ring</td>
+</tr>
+<tr>
+<td><code>overflow_never_loses_more_than_capacity</code></td>
+<td><code>fake_source.rs</code></td>
+<td>✅ 丢弃数 = 写入 − 留存</td>
+</tr>
+<tr>
+<td><code>abi_smoke</code>（C 程序）</td>
+<td><code>tests/abi_smoke.c</code></td>
+<td>✅ 8 符号全调、ABI 版本自检、非法配置 1002、未绑 1003、无后端 2001、stats 探长度</td>
+</tr>
+</tbody>
+</table>
+<p>尚未覆盖（要等 PipeWire 后端或 ASR 侧实现）：</p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>卡在哪</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>begin_before_start</code>（端到端）</td>
+<td>需要真 ASR 的 <code>feed_pcm</code> 返回 1003</td>
+</tr>
+<tr>
+<td><code>resume_clears_ring</code>（端到端）</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>end_without_stop</code></td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>begin_timeout</code></td>
+<td>超时监控在后端线程里，<code>begin</code> 目前不启动任何线程</td>
+</tr>
+</tbody>
+</table>
+<h3 id="124">12.4 性能门槛</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>3.0.6</th>
+<th>4.0 目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首字 p50</td>
+<td>397.1 ms</td>
+<td>≤ 410 ms</td>
+</tr>
+<tr>
+<td><code>RTF(local)</code></td>
+<td>0.00035–0.00039</td>
+<td>≤ 0.0005</td>
+</tr>
+<tr>
+<td>单帧 <code>feed</code> p99</td>
+<td>96.9–115.0 µs</td>
+<td>≤ 120 µs</td>
+</tr>
+</tbody>
+</table>
+<h3 id="125-asr">12.5 ASR 侧单测与协议实测（已落地）</h3>
+<p><strong>聚合层 <code>src/qwen-asr-core/src/agg.rs</code>（9 项，<code>cargo test</code> 全绿）</strong></p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>验什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frame_bytes_arithmetic</code></td>
+<td><code>ms*32</code>；100→3200、128→4096、160→5120、192→6144。曾把公式写成 <code>ms*16*2/1000</code>，整数除法把 100 ms 算成 3 字节，此用例即挡这个</td>
+</tr>
+<tr>
+<td><code>allowed_set</code></td>
+<td><code>{100,128,160,192}</code> 之外拒绝</td>
+</tr>
+<tr>
+<td><code>push_partial_no_take</code></td>
+<td>不足一帧不出块</td>
+</tr>
+<tr>
+<td><code>push_exact_take</code></td>
+<td>恰好一帧出块，残余为 0</td>
+</tr>
+<tr>
+<td><code>push_two_frames</code></td>
+<td>一次推两帧的量，出两块</td>
+</tr>
+<tr>
+<td><code>take_tail_partial</code></td>
+<td>残尾按实际字节返回</td>
+</tr>
+<tr>
+<td><code>reset_drops_backlog</code></td>
+<td>新任务清空，不把上句尾巴混进下句</td>
+</tr>
+<tr>
+<td><code>queued_ms</code></td>
+<td>排队毫秒数换算</td>
+</tr>
+<tr>
+<td><code>drop_tail_counts</code></td>
+<td>丢弃尾巴时计数准确</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>tests/abi4_smoke.c</code>（24 项断言，<code>gcc -std=gnu11</code>）</strong></p>
+<p>覆盖：<code>version=="4.0.0"</code>、<code>abi_version==4</code>、<code>create</code> 空 cfg 成功 / 非法 cfg 1002 / <code>cfg_json</code> NUL 结尾、<code>start</code>→<code>stop</code>→<code>cancel</code> 状态机、非录音态 <code>feed_pcm</code> 1003、奇数与 &gt;65536 字节 1002、<strong>4800 字节（150 ms）非整帧块被接受</strong>、940 字节零散块被接受、<code>stats</code> 探长度只回填不写、租约到期 1012 且<strong>快照必须推 <code>state=idle</code> + <code>last_error</code></strong>、<code>destroy</code> 后调用 1001。</p>
+<blockquote>
+<p>那个"看门狗杀任务必须补快照"是被冒烟逮出来的：第一版只返回 1012、状态在锁里改成 idle 却不推快照，宿主 UI 会一直显示"录音中"。</p>
+</blockquote>
+<p><strong>协议实测 <code>tools/proto_probe/proto_probe.py</code>（结论已回填定稿方案 §13.2）</strong></p>
+<pre><code class="language-bash">K=$(sed -n 's/.*QWEN_ASR_API_KEY=&quot;\([^&quot;]*\)&quot;.*/\1/p' demo/run.sh | head -1)
+QWEN_ASR_API_KEY=&quot;$K&quot; python3 tools/proto_probe/proto_probe.py --seconds 5
+# 单组：--single --chunk-ms 61 --body-ms 4800 --tail-ms 200
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>上行</th>
+<th>文本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>100 ms 整块，无尾</td>
+<td>…新版本的上线。</td>
+</tr>
+<tr>
+<td>B</td>
+<td>61 ms 块 + 59 ms 残尾</td>
+<td>与 A 逐字一致</td>
+</tr>
+<tr>
+<td>D</td>
+<td>4800 ms 正文 + 200 ms 尾</td>
+<td>…新版本的上线。</td>
+</tr>
+<tr>
+<td>E</td>
+<td>4800 ms 正文，丢尾</td>
+<td>…新版本的上。</td>
+</tr>
+</tbody>
+</table>
+<p>两条都成立：变长块被接受（B≡A），残尾真实进识别（D 有"线"、E 没有）。所以上行侧不做任何攒块，首帧到末帧一律"有多少发多少"。</p>
+<h3 id="126">12.6 端到端怎么跑</h3>
+<p>三条命令，覆盖从"不联网"到"真麦克风"：</p>
+<pre><code class="language-bash"># 1. mock WS + C 冒烟（无网络、无密钥，验 ABI/状态机/租约/sync）
+tools/proto_probe/run_smoke.sh
+
+# 2. 文件喂真云端（验线协议 + 会话层 + 快照组装）
+K=$(sed -n 's/.*QWEN_ASR_API_KEY=&quot;\([^&quot;]*\)&quot;.*/\1/p' demo/run.sh | head -1)
+gcc -std=gnu11 -O2 -I src/qwen-asr-core/include \
+    src/qwen-asr-core/tests/e2e_cloud.c \
+    -L src/qwen-asr-core/target/abi4/release -lqwen_asr -o /tmp/e2e_cloud
+QASR_SNAP_OUT=/tmp/e2e_snaps.jsonl QWEN_ASR_API_KEY=&quot;$K&quot; \
+LD_LIBRARY_PATH=src/qwen-asr-core/target/abi4/release \
+    /tmp/e2e_cloud tests/data/speech_16k.raw 5 e2e1
+
+# 3. 真设备链路（麦克风 → 采集层 → ASR → 云端）
+gcc -std=gnu11 -O2 -I src/qwen-capture/include -I src/qwen-asr-core/include \
+    src/qwen-capture/tests/e2e_device.c \
+    -L src/qwen-capture/target/release -lqwen_capture \
+    -L src/qwen-asr-core/target/abi4/release -lqwen_asr -o /tmp/e2e_device
+XDG_RUNTIME_DIR=/run/user/1000 QASR_SNAP_OUT=/tmp/dev_snaps.jsonl \
+QWEN_ASR_API_KEY=&quot;$K&quot; \
+LD_LIBRARY_PATH=src/qwen-capture/target/release:src/qwen-asr-core/target/abi4/release \
+    /tmp/e2e_device 8 dev1
+</code></pre>
+<p>结果（2026-12-06）：mock 冒烟 25 项全过、7 帧快照；文件端到端 14 帧、末句与探针逐字一致、最大帧 269 B；真设备链路 <code>fed_bytes=255432</code>、<code>dropped_bytes=0</code>、<code>xruns=0</code>、25 帧、状态序列正确，<strong>文本为空</strong>——麦克风 RMS 5.9–24，属于无声，链路本身无错。</p>
+<p>采集层 <code>stats.active</code> 的语义是"UI 门控是否打开"，不是"是否在录音"。<code>end</code> 之后它仍是 1 是正常的；要看录音状态读 <code>stream_state</code>。</p>
+<h2 id="a21-7">附录 A：21 → 7 符号映射</h2>
+<table>
+<thead>
+<tr>
+<th>3.0.6</th>
+<th>4.0</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qwen_asr_version</code></td>
+<td><code>qwen_asr_version</code></td>
+<td>返回值改 <code>"4.0.0"</code></td>
+</tr>
+<tr>
+<td><code>qwen_asr_abi_version</code></td>
+<td><code>qwen_asr_abi_version</code></td>
+<td>返回 4</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_new</code></td>
+<td><code>qwen_asr_create</code></td>
+<td>改为出参 + 返回码</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_free</code></td>
+<td><code>qwen_asr_destroy</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_set_callback</code></td>
+<td><code>qwen_asr_create</code></td>
+<td>并入参数</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_set_log_callback</code></td>
+<td><code>qwen_asr_create</code></td>
+<td>并入参数</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_configure</code></td>
+<td><code>dispatch{op:"start",cfg}</code></td>
+<td>不再有独立配置入口</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_update_config</code></td>
+<td><code>dispatch{op:"start",cfg}</code></td>
+<td>增量合并</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_update_context</code></td>
+<td><code>dispatch{op:"start",cfg}</code></td>
+<td>归入 cfg</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_start_task</code></td>
+<td><code>dispatch{op:"start"}</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_finish_task</code></td>
+<td><code>dispatch{op:"stop"}</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_cancel</code></td>
+<td><code>dispatch{op:"cancel"}</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_reset</code></td>
+<td><code>dispatch{op:"cancel"}</code></td>
+<td><strong>有损</strong>：reset 原意“清空不断链”，cancel 会断链，多付 280–380 ms 建链</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_feed_pcm_frame</code></td>
+<td><code>qwen_asr_feed_pcm</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_feed_pcm_ex</code></td>
+<td><code>qwen_asr_feed_pcm</code></td>
+<td>吸收</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_flush_and_finish</code></td>
+<td><code>dispatch{op:"stop"}</code></td>
+<td>内部等价</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_get_states</code></td>
+<td><code>snapshot</code> 回调</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_get_state_text</code></td>
+<td><code>snapshot.state</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_last_error</code></td>
+<td><code>snapshot.last_error</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_get_stats</code></td>
+<td><code>qwen_asr_stats</code></td>
+<td>出 JSON</td>
+</tr>
+<tr>
+<td><code>qwen_asr_session_get_input_info</code></td>
+<td><code>qwen_asr_stats</code></td>
+<td>字段并入</td>
+</tr>
+</tbody>
+</table>
+<h2 id="b">附录 B：宿主迁移步骤</h2>
+<ol>
+<li>换头文件：<code>#include "qwen_asr.h"</code>，<code>QwenAsrSession*</code> 可直接沿用（别名）。</li>
+<li><code>session_new()</code> → <code>create(NULL, cb, log, ud, &amp;h)</code>，注意返回值判错。</li>
+<li>删掉 <code>set_callback</code> / <code>set_log_callback</code> 两处调用，回调改到 <code>create</code>。</li>
+<li><code>configure</code> + <code>start_task</code> 合成一条 <code>dispatch(start)</code>，<code>cfg</code> 只写要改的字段。</li>
+<li><code>finish_task</code> / <code>flush_and_finish</code> → <code>dispatch(stop)</code>。</li>
+<li><code>cancel</code> → <code>dispatch(cancel)</code>；删掉 <code>reset</code> 调用（注意附录 A 那条有损映射）。</li>
+<li>事件回调改为消费 <code>snapshot</code>：删掉 8 类事件的 switch，改成“读 state / 比对三个计数”。</li>
+<li><code>feed_pcm</code> 去掉 <code>frame_ms</code> 参数，改传 <code>(pcm, bytes)</code>，字节数只需为偶数。</li>
+<li><code>get_stats</code> → <code>qwen_asr_stats</code>，按需调用，不要放进渲染循环。</li>
+<li>若用采集层：<code>create</code> → <code>bind</code> → 按键 <code>dispatch(start)</code> + <code>capture_begin</code>（顺序任意）→ 松手 <code>capture_end</code> + <code>dispatch(stop)</code>。</li>
+</ol>
+<p>第 7、8 步是需要留心的地方，其余是机械替换。</p>
+<h2 id="c">附录 C：错误码与统计字段</h2>
+<p>错误码见《定稿方案》§9 表（0、1001–1014、2001–2002）。本文不重复，避免两处不同步。</p>
+<h2 id="d">附录 D：术语</h2>
+<table>
+<thead>
+<tr>
+<th>术语</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pre-roll</td>
+<td>按键之前的那段音频，用于避免吞掉句首</td>
+</tr>
+<tr>
+<td>双 pre-roll</td>
+<td>内核启动缓冲与前端 ring 各存一份，导致 <code>begin_ms</code> 与续跑帧数算错</td>
+</tr>
+<tr>
+<td>帧守恒</td>
+<td><code>w - r</code> 与 <code>fed/drained/dropped</code> 这一组恒等式</td>
+</tr>
+<tr>
+<td>阀门</td>
+<td>是否把 ring 里的数据喂给会话，与“关闭流”不是一回事</td>
+</tr>
+<tr>
+<td>快照</td>
+<td>一条 <code>snapshot</code> 消息，含 UI 需要的全部状态</td>
+</tr>
+<tr>
+<td>单调计数</td>
+<td><code>state_seq</code> / <code>last_error.at_seq</code> / <code>ended_seq</code>，用于在快照模型里恢复边沿语义</td>
+</tr>
+<tr>
+<td>首帧直发</td>
+<td>任务的第一个音频块不参与聚合，来多少发多少，避免首字多等一个帧长</td>
+</tr>
+</tbody>
+</table>
+</section></main></body></html>

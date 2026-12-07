@@ -1,0 +1,39 @@
+[package]
+name = "qwen-asr-core"
+version = "3.0.6"
+edition = "2021"
+rust-version = "1.85"
+description = "voice-stack 3.0 单库：音频输入层（下混/soxr 重采样/分块/RMS/门控）+ Qwen-Audio ASR 会话核心（Rust 内核 + C ABI）"
+license = "Proprietary"
+
+[features]
+# 4.0 的 7 符号面。打开时编译 abi_v4、关闭旧 abi（同名符号不能共存）。
+abi-v4 = []
+
+[lib]
+# 对外只发布 cdylib；rlib 仅供 Rust 侧测试与内部复用，不对外分发静态库。
+crate-type = ["cdylib", "rlib"]
+name = "qwen_asr"
+
+[build-dependencies]
+# 只用来编 vendored soxr，不引入 cmake。
+cc = "1"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+# 锁死 rustls + webpki-roots 静态根证书，不动态链接系统 OpenSSL / libcrypto。
+# `ring` 为静态加密后端：rustls 0.23 必须显式启用一个后端，否则 TLS 握手时无法
+# 自动确定 CryptoProvider 而 panic（本地 ws:// 不经过 TLS，此前未暴露）。
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["rustls-tls-webpki-roots", "tokio-rustls", "connect", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+webpki-roots = "0.26"
+serde_json = "1"
+thiserror = "1"
+async-trait = "0.1"
+uuid = { version = "1", features = ["v4"] }
+futures-util = "0.3"
+
+[profile.release]
+# 保留 unwind：FFI 入口依靠 catch_unwind 捕获 Rust panic 并转为错误码，
+# 不能使用 panic = "abort"，否则 panic 会直接终止宿主进程。
+panic = "unwind"

@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="620" viewBox="0 0 1320 620">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#5b8cff"/></marker></defs>
+<rect width="1320" height="620" fill="#0f1115"/>
+<text x="26" y="34" fill="#e6e8ee" font-size="19" font-weight="700">ask 任务状态机（页面态 + 任务态合一）</text>
+<text x="26" y="56" fill="#9aa0ab" font-size="12.5">任何一条路径都必须产出唯一答案：显式提交、默认回落、取消、失败</text>
+<rect x="60" y="120" width="190" height="74" rx="10" fill="#171a21" stroke="#e0a33e" stroke-width="1.6"/>
+<text x="74" y="144" fill="#e6e8ee" font-size="14" font-weight="600">pending</text>
+<text x="74" y="166" fill="#9aa0ab" font-size="12.5">已送达，未渲染完</text>
+<rect x="330" y="110" width="210" height="88" rx="10" fill="#171a21" stroke="#5b8cff" stroke-width="1.6"/>
+<text x="344" y="134" fill="#e6e8ee" font-size="14" font-weight="600">awaiting</text>
+<text x="344" y="156" fill="#9aa0ab" font-size="12.5">页面可见、可操作</text>
+<text x="344" y="173" fill="#9aa0ab" font-size="12.5">倒计时开始</text>
+<rect x="620" y="110" width="210" height="96" rx="10" fill="#171a21" stroke="#5b8cff" stroke-width="1.6"/>
+<text x="634" y="134" fill="#e6e8ee" font-size="14" font-weight="600">answering</text>
+<text x="634" y="156" fill="#9aa0ab" font-size="12.5">录音中 / 已改文本</text>
+<text x="634" y="173" fill="#9aa0ab" font-size="12.5">可多次往返</text>
+<rect x="920" y="96" width="220" height="92" rx="10" fill="#171a21" stroke="#2bb673" stroke-width="1.6"/>
+<text x="934" y="120" fill="#e6e8ee" font-size="14" font-weight="600">submitted</text>
+<text x="934" y="142" fill="#9aa0ab" font-size="12.5">answer.json 已落盘</text>
+<text x="934" y="159" fill="#9aa0ab" font-size="12.5">askctl 返回 0</text>
+<rect x="920" y="330" width="220" height="78" rx="10" fill="#171a21" stroke="#3a4152" stroke-width="1.6"/>
+<text x="934" y="354" fill="#e6e8ee" font-size="14" font-weight="600">closed</text>
+<text x="934" y="376" fill="#9aa0ab" font-size="12.5">窗口销毁、留档</text>
+<rect x="620" y="340" width="210" height="80" rx="10" fill="#171a21" stroke="#e05a5a" stroke-width="1.6"/>
+<text x="634" y="364" fill="#e6e8ee" font-size="14" font-weight="600">aborted</text>
+<text x="634" y="386" fill="#9aa0ab" font-size="12.5">用户取消 / 关窗</text>
+<text x="634" y="403" fill="#9aa0ab" font-size="12.5">退出码 2</text>
+<rect x="330" y="340" width="210" height="80" rx="10" fill="#171a21" stroke="#e05a5a" stroke-width="1.6"/>
+<text x="344" y="364" fill="#e6e8ee" font-size="14" font-weight="600">failed</text>
+<text x="344" y="386" fill="#9aa0ab" font-size="12.5">宿主崩溃 / 无 WebEngine</text>
+<text x="344" y="403" fill="#9aa0ab" font-size="12.5">降级 tkinter 重试</text>
+<line x1="250" y1="157" x2="328" y2="155" stroke="#5b8cff" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="289.0" y="150.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">渲染完成</text>
+<line x1="540" y1="155" x2="618" y2="155" stroke="#5b8cff" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="579.0" y="149.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">开始说话/编辑</text>
+<line x1="830" y1="155" x2="918" y2="145" stroke="#5b8cff" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="874.0" y="144.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">提交</text>
+<line x1="830" y1="190" x2="918" y2="370" stroke="#e05a5a" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="874.0" y="274.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">取消</text>
+<line x1="330" y1="290" x2="430" y2="338" stroke="#e05a5a" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ah)"/>
+<text x="380.0" y="308.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">页面加载失败</text>
+<line x1="1030" y1="190" x2="1030" y2="328" stroke="#5b8cff" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="1030.0" y="253.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">1.5 s 回执后</text>
+<line x1="620" y1="300" x2="330" y2="300" stroke="#e0a33e" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ah)"/>
+<text x="475.0" y="294.0" fill="#9aa0ab" font-size="11.5" text-anchor="middle">重试一次（tkinter）</text>
+<rect x="60" y="470" width="560" height="96" rx="10" fill="#171a21" stroke="#e0a33e" stroke-width="1.6"/>
+<text x="74" y="494" fill="#e6e8ee" font-size="13.5" font-weight="600">自动回落（超时）</text>
+<text x="74" y="516" fill="#9aa0ab" font-size="12.5">设了 default：超时即按 default 提交，via=auto</text>
+<text x="74" y="533" fill="#9aa0ab" font-size="12.5">没设 default：超时→aborted(rc=3)，不替用户决定</text>
+<rect x="680" y="470" width="560" height="96" rx="10" fill="#171a21" stroke="#e0a33e" stroke-width="1.6"/>
+<text x="694" y="494" fill="#e6e8ee" font-size="13.5" font-weight="600">强制提醒（gate=ack）</text>
+<text x="694" y="516" fill="#9aa0ab" font-size="12.5">必须勾选已读 + 按住 1.2 s 才能点确认</text>
+<text x="694" y="533" fill="#9aa0ab" font-size="12.5">ack 时间写入 answer，可审计</text>
+</svg>

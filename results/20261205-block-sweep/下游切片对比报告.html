@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>下游切片 100/128/160/192 ms 在线对比</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>下游切片 100/128/160/192 ms 在线对比</h1>
+  <div class="sub">14 条真实录音 · 26 次/档 · 配对统计</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="100-128-160-192-ms">下游切片 100 / 128 / 160 / 192 ms 在线对比</h1>
+<p>日期：2026-12-05　端点：<code>wss://dashscope.aliyuncs.com/api-ws/v1/inference</code>　模型：<code>qwen-audio-3.1-asr-flash-message</code>
+库：<code>libqwen_asr.so.3</code>（3.0.0）　采集器：<code>examples/cloud_probe.c</code></p>
+<h2 id="1">1. 测法</h2>
+<ul>
+<li><strong>语料</strong>：今天 14 条 OpenLess 录音（16 kHz 单声道 16 bit）。其中 8 条电平足够、时长 ≥1.6 s，能稳定出字；另外 6 条是近静音（RMS 6–100）或极短（0.75/1.05 s），四档都不出字，作为覆盖率的对照保留。控制样本用项目里的 <code>tests/data/speech_16k.raw</code>（17.3 s）。</li>
+<li><strong>每档样本量</strong>：26 次有效运行 = 首轮 8 条各 1 次 + 第二轮（8 条各 2 次 + 控制素材 2 次）。四档同素材、同轮次配对。</li>
+<li><strong>运行形态</strong>：每条语料起一个独立 WS 会话（等价于输入法每次按下起一次任务），按 1× 实时喂入，尾部补 500 ms 静音，<code>finish-task</code> 后再等 1500 ms 收迟到尾句。这样测到的 FTL 含握手，与实际按键场景一致。</li>
+<li><strong>192 的说明</strong>：配置白名单目前只接受 100 / 128 / 160（<code>ALLOWED_AUDIO_FRAME_MS</code>），192 会被 <code>1002</code> 拒绝。本次 192 用「切片 192 ms + 容量按 160 档折算」跑；1× 实时下 20 s 队列远未打满，容量差异不影响时延读数。若要把 192 变成正式档位，需要改白名单并同步 §9.2 的容量口径。</li>
+</ul>
+<h2 id="2-n26">2. 主表（n=26/档，全部为有效出字样本）</h2>
+<table>
+<thead>
+<tr>
+<th>切片</th>
+<th>握手 p50</th>
+<th>FTL p50</th>
+<th>FTL IQR</th>
+<th>FTL 均值±sd</th>
+<th>FTL p90</th>
+<th>EUL p50</th>
+<th>EUL p90</th>
+<th>松手后首字 p50</th>
+<th>p90</th>
+<th>本地每块</th>
+<th>每块峰值 p90</th>
+<th>文本长度均值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100 ms</td>
+<td>292 ms</td>
+<td>877 ms</td>
+<td>493–978</td>
+<td>814±291</td>
+<td>1225 ms</td>
+<td>74 ms</td>
+<td>196 ms</td>
+<td>80 ms</td>
+<td>171 ms</td>
+<td>19.2 µs</td>
+<td>67 µs</td>
+<td>13.5 字</td>
+</tr>
+<tr>
+<td>128 ms</td>
+<td>287 ms</td>
+<td>843 ms</td>
+<td>472–971</td>
+<td>806±293</td>
+<td>1227 ms</td>
+<td>59 ms</td>
+<td>212 ms</td>
+<td>68 ms</td>
+<td>160 ms</td>
+<td>19.7 µs</td>
+<td>58 µs</td>
+<td>13.5 字</td>
+</tr>
+<tr>
+<td>160 ms</td>
+<td>288 ms</td>
+<td>877 ms</td>
+<td>871–1029</td>
+<td>857±246</td>
+<td>1118 ms</td>
+<td>110 ms</td>
+<td>261 ms</td>
+<td>145 ms</td>
+<td>271 ms</td>
+<td>19.1 µs</td>
+<td>48 µs</td>
+<td>13.5 字</td>
+</tr>
+<tr>
+<td>192 ms</td>
+<td>290 ms</td>
+<td>848 ms</td>
+<td>843–1030</td>
+<td>862±272</td>
+<td>1227 ms</td>
+<td>63 ms</td>
+<td>201 ms</td>
+<td>66 ms</td>
+<td>119 ms</td>
+<td>20.6 µs</td>
+<td>67 µs</td>
+<td>13.5 字</td>
+</tr>
+</tbody>
+</table>
+<p>读法：四档的 FTL p50 落在 843–877 ms 的 34 ms 带内，而单次 sd 是 246–293 ms。也就是说块长确实参与，但被会话级抖动盖住了；看 p50 的排序意义有限，要看配对差。</p>
+<h2 id="3-n26">3. 配对差（同素材、同轮次，n=26）</h2>
+<table>
+<thead>
+<tr>
+<th>对比</th>
+<th>FTL</th>
+<th>EUL</th>
+<th>松手后首字</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>128 − 100</td>
+<td>−8 ms [−101, +85]</td>
+<td>+5 ms [−6, +15]</td>
+<td>+6 ms [−11, +22]</td>
+</tr>
+<tr>
+<td>160 − 100</td>
+<td>+43 ms [−22, +109]</td>
+<td><strong>+31 ms [+19, +43]</strong></td>
+<td>+21 ms [−15, +58]</td>
+</tr>
+<tr>
+<td>192 − 100</td>
+<td>+48 ms [−16, +111]</td>
+<td>+2 ms [−7, +10]</td>
+<td>+2 ms [−11, +15]</td>
+</tr>
+<tr>
+<td>160 − 128</td>
+<td>+51 ms [−14, +116]</td>
+<td><strong>+26 ms [+11, +42]</strong></td>
+<td>+9 ms [−30, +47]</td>
+</tr>
+<tr>
+<td>192 − 128</td>
+<td>+56 ms [−6, +117]</td>
+<td>−3 ms [−9, +3]</td>
+<td>−3 ms [−10, +4]</td>
+</tr>
+<tr>
+<td>192 − 160</td>
+<td>+4 ms [−18, +27]</td>
+<td><strong>−29 ms [−43, −15]</strong></td>
+<td>−8 ms [−46, +30]</td>
+</tr>
+</tbody>
+</table>
+<p>把 160 和 192 合成「大块组」、100 和 128 合成「小块组」，FTL 差为 <strong>+49 ms，95% 区间 [+7, +92]</strong>。这与「首块必须凑满才上行」的理论值一致：192 与 100 的差是 92 ms，平均等半块 ≈ 46 ms。所以块长对首字的影响是真实存在的，只是幅度只有几十毫秒。</p>
+<h2 id="4">4. 结论</h2>
+<ol>
+<li><strong>块长对首字的影响约等于半个块差</strong>：大块组比小块组平均晚 49 ms，方向与理论一致。100 ms 的首字最优，但相对 128 ms 只快 8 ms，统计上不可区分；相对 192 ms 快约 48 ms。对语音输入法来说，这几十毫秒远小于握手抖动（p50 287–292 ms，单次波动 ±100 ms 量级）。</li>
+<li><strong>160 ms 的句尾代价是唯一稳定的负面差异</strong>：EUL 比 100 ms 高 31 ms（区间 +19…+43），比 192 ms 高 29 ms。192 ms 反而没有这个现象。成因尚未查清，初步怀疑与「末块长度 + finish-task 到达时机」在服务端的边界处理有关，不像纯排队效应。在查清之前，不建议把 160 作为候选档。</li>
+<li><strong>松手后首字</strong>：四档 p50 66–145 ms、p90 119–271 ms。160 的 p50 偏高，但样本里只有 10 次可比，区间跨零，不能判定显著。其 p90 271 ms 也最差，若后续要评估「松手即出字」的体感，160 仍需回避。</li>
+<li><strong>本地开销与块长基本无关</strong>：每块 19–21 µs，峰值 48–67 µs。块越大单次调用越贵、调用次数越少，总量不变；这部分在 128 ms 块预算下可以忽略。</li>
+<li><strong>语料覆盖不是块长问题</strong>：14 条里 8 条出字（57%），四档完全一致。未出字的 6 条是录音电平过低（RMS 6–100）或时长 &lt;1.2 s，服务端 VAD 没有判到语音。选语料时不能只看条数，要看电平与时长。</li>
+<li><strong>服务端 usage 是整秒量级</strong>：出字段上报 2000 / 3000 / 4000 ms，与本地音频时长有 ±1 s 的对齐误差；其中一条 6.2 s 素材只报 4000 ms，需单独核对是否尾部静音未计入或用例被截断，暂不作为丢样证据。</li>
+</ol>
+<h2 id="5">5. 建议</h2>
+<ul>
+<li><strong>默认维持 128 ms</strong>：FTL 与 100 ms 差 −8 ms（不显著），EUL 与 192 ms 持平，包数比 100 ms 少 22%，是「时延 / 包数」折中最稳的一档。</li>
+<li><strong>追求极限首字可切 100 ms</strong>：收益约 8 ms（不显著）到 48 ms（对 192），代价是包数 +28%、单块 CPU 略降但总量不变。是否值得取决于宿主对包数/功耗的敏感度。</li>
+<li><strong>160 ms 暂缓</strong>：EUL 稳定 +31 ms、松手后首字 p90 最差，且机制未明；在复测前不建议作为候选。</li>
+<li><strong>192 ms 若要正式支持</strong>：需要把 <code>ALLOWED_AUDIO_FRAME_MS</code> 扩到 4 档、同步 §9.2 容量口径，并按本表复测 EUL 与松手后首字；本次数据表明它的首字与 EUL 都不比 128 差，主要代价是首块更晚、包数更少。</li>
+</ul>
+<h2 id="6-ftlms">6. 附录：同素材逐条 FTL（首轮，ms）</h2>
+<table>
+<thead>
+<tr>
+<th>语料</th>
+<th>100</th>
+<th>128</th>
+<th>160</th>
+<th>192</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>001621（1.8 s）</td>
+<td>878</td>
+<td>841</td>
+<td>877</td>
+<td>844</td>
+</tr>
+<tr>
+<td>001627（2.2 s）</td>
+<td>398</td>
+<td>846</td>
+<td>876</td>
+<td>857</td>
+</tr>
+<tr>
+<td>013247（2.3 s）</td>
+<td>878</td>
+<td>848</td>
+<td>880</td>
+<td>846</td>
+</tr>
+<tr>
+<td>033444（6.2 s）</td>
+<td>977</td>
+<td>968</td>
+<td>1028</td>
+<td>1028</td>
+</tr>
+<tr>
+<td>035027（2.2 s）</td>
+<td>977</td>
+<td>1232</td>
+<td>1039</td>
+<td>1225</td>
+</tr>
+<tr>
+<td>040816（2.4 s）</td>
+<td>876</td>
+<td>361</td>
+<td>876</td>
+<td>855</td>
+</tr>
+<tr>
+<td>040903（1.7 s）</td>
+<td>493</td>
+<td>468</td>
+<td>406</td>
+<td>372</td>
+</tr>
+<tr>
+<td>043249（2.3 s）</td>
+<td>1281</td>
+<td>1226</td>
+<td>1192</td>
+<td>1252</td>
+</tr>
+</tbody>
+</table>
+<p>单条上能看到服务端出字的「档位化」：FTL 常落在 ~370–500、~840–880、~970–1030、~1200–1280 几个簇里，块长只在这一簇内部挪动几十毫秒。这也解释了为什么均值差异不大——真正的方差来自服务端第一次出字落在哪个簇。</p>
+</section></main></body></html>

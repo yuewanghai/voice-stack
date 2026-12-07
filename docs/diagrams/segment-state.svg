@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="470" viewBox="0 0 1240 470" role="img" aria-label="语音段状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="470" fill="#ffffff"/>
+<text x="40" y="46" class="tb" font-size="21">图 2　语音段状态机（min_speech / speech_pad / pre_roll）</text>
+<text x="40" y="72" class="cap">帧级推进：Idle → Pending → Speech →（静音满 pad）→ Idle；flush 强制闭合</text>
+<rect x="70" y="92" width="520" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="84" y="116" class="s">pre_roll=192ms：Speech 起点前回填 192ms，首字不被切</text>
+<rect x="640" y="92" width="530" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="654" y="116" class="s">裁剪/回填不让时间戳漂移：靠 dropped_samples 与 begin/end 一起补偿</text>
+<rect x="70" y="160" width="190" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="165.0" y="194" class="tb" text-anchor="middle">Idle</text>
+<text x="165.0" y="220" class="s" text-anchor="middle">无候选段</text>
+<text x="165.0" y="238" class="s" text-anchor="middle">保留 pre_roll 帧</text>
+<rect x="221.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="235.84" y="274" class="m" text-anchor="middle" font-size="11">S0</text>
+<rect x="400" y="160" width="240" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="520.0" y="194" class="tb" text-anchor="middle">Pending</text>
+<text x="520.0" y="220" class="s" text-anchor="middle">连续有声帧 &lt; min_speech</text>
+<text x="520.0" y="238" class="s" text-anchor="middle">未满则丢弃，不构成段</text>
+<rect x="601.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="615.84" y="274" class="m" text-anchor="middle" font-size="11">S1</text>
+<rect x="810" y="160" width="240" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="930.0" y="194" class="tb" text-anchor="middle">Speech</text>
+<text x="930.0" y="220" class="s" text-anchor="middle">已达 min_speech</text>
+<text x="930.0" y="238" class="s" text-anchor="middle">向 ASR 连续供块</text>
+<rect x="1011.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1025.84" y="274" class="m" text-anchor="middle" font-size="11">S2</text>
+<line x1="262" y1="205" x2="398" y2="205" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="304.84" y="182.0" width="50.32" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="330.0" y="197.0" class="lbl" text-anchor="middle">有声帧</text>
+<line x1="642" y1="205" x2="808" y2="205" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="694.12" y="182.0" width="61.76" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="725.0" y="197.0" class="lbl" text-anchor="middle">计数达标</text>
+<line x1="520" y1="292" x2="520" y2="330" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="520" y1="330" x2="166" y2="330" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="166" y1="330" x2="166" y2="312" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<text x="540" y="322" class="lbl" text-anchor="start">静音且未达 min_speech → 丢弃候选</text>
+<line x1="930" y1="292" x2="930" y2="392" stroke="#2563d8" stroke-width="2"/>
+<line x1="930" y1="392" x2="166" y2="392" stroke="#2563d8" stroke-width="2"/>
+<line x1="166" y1="392" x2="166" y2="312" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<text x="540" y="384" class="lbl" text-anchor="start">静音满 speech_pad → SPEECH_END</text>
+<text x="70" y="446" class="cap">flush_tail()：不受 pad 约束，直接闭合语音段并补短残块 → FLUSH_COMPLETED</text>
+</svg>

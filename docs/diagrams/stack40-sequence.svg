@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="860" viewBox="0 0 1240 860" role="img" aria-label="4.0 正常路径与租约到期时序">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .st { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:16px; font-weight:700; fill:#111827; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="860" fill="#ffffff"/>
+<text x="40" y="44" class="tb" text-anchor="start" font-size="21">图 3　正常路径与租约到期（两条链路共用同一组上界）</text>
+<text x="40" y="70" class="s" text-anchor="start" font-size="13">UI 与内核之间全部经消息总线；本图把总线画成透明层，实际每条都穿它</text>
+<rect x="70" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="180" y="139" class="tb" text-anchor="middle">UI 线程</text>
+<path d="M 180,156 L 180,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<rect x="530" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="640" y="139" class="tb" text-anchor="middle">内核（含采集 / 网络）</text>
+<path d="M 640,156 L 640,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<rect x="900" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1010" y="139" class="tb" text-anchor="middle">云端 ASR</text>
+<path d="M 1010,156 L 1010,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<path d="M 180,200 L 640,200" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="410.0" y="192" class="lbl" text-anchor="middle">① 按键按下 → {"op":"start","id":17}</text>
+<path d="M 640,240 L 180,240" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="232" class="lbl" text-anchor="middle">② ack {ok:true, task:"t7", lease:2000}</text>
+<path d="M 640,282 L 1010,282" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="274" class="lbl" text-anchor="middle">③ run-task</text>
+<path d="M 1010,316 L 640,316" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="308" class="lbl" text-anchor="middle">④ TaskStarted</text>
+<path d="M 640,358 L 180,358" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="350" class="lbl" text-anchor="middle">⑤ partial {sid:1, seq:7, text:"今天"}</text>
+<path d="M 640,396 L 180,396" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="388" class="lbl" text-anchor="middle">⑥ partial ×n（间隔 0.35–0.45 s）</text>
+<path d="M 180,440 L 640,440" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="410.0" y="432" class="lbl" text-anchor="middle">⑦ 松手 → {"op":"stop"}</text>
+<path d="M 640,480 L 1010,480" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="472" class="lbl" text-anchor="middle">⑧ finish-task + 尾帧</text>
+<path d="M 1010,514 L 640,514" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="506" class="lbl" text-anchor="middle">⑨ TaskFinished</text>
+<path d="M 640,556 L 180,556" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="548" class="lbl" text-anchor="middle">⑩ finished → UI 上屏提交</text>
+<path d="M 60,600 L 1180,600" stroke="#f0d9a8" stroke-width="1.6" stroke-dasharray="8 6"/>
+<text x="60" y="592" class="warn" text-anchor="start">分支：UI 失联（崩溃或线程卡死）</text>
+<rect x="70" y="622" width="220" height="44" rx="8" fill="#fdf3f3" stroke="#f0c1bb" stroke-width="1.2"/>
+<text x="180" y="640" class="warn" text-anchor="middle">未续约（静默）</text>
+<text x="180" y="658" class="s" text-anchor="middle">进程死则先触发 EOF</text>
+<rect x="530" y="622" width="220" height="44" rx="8" fill="#fdf7ec" stroke="#f0d9a8" stroke-width="1.2"/>
+<text x="640" y="640" class="warn" text-anchor="middle">lease 到期（TTL 2 s）</text>
+<text x="640" y="658" class="s" text-anchor="middle">只有一个截止时间，无 strike</text>
+<path d="M 640,700 L 1010,700" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="692" class="lbl" text-anchor="middle">⑪ flush_and_finish（尽力交付已有文本）</text>
+<path d="M 1010,738 L 640,738" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="730" class="lbl" text-anchor="middle">⑫ TaskFinished / 超时</text>
+<path d="M 640,780 L 180,780" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+<text x="410.0" y="772" class="lbl" text-anchor="middle">⑬ finished(cause=lease_expired)</text>
+<text x="700" y="800" class="s" text-anchor="start">结果无人接收，但状态清空——价值在「下一次能干净开始」</text>
+<rect x="40" y="816" width="1160" height="30" rx="8" fill="#f7f9fc" stroke="#dfe5f0" stroke-width="1.2"/>
+<text x="56" y="836" class="s" text-anchor="start">三条上界：send_timeout 3 s → idle 2× 6 s → tail ≤3 s；租约到期复用这组，不新增计时器家族</text>
+</svg>

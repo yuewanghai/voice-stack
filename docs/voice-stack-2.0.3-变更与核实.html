@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 2.0.3 变更说明与核实记录</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 2.0.3 变更说明与核实记录</h1>
+  <div class="sub">2 个 P1 缺陷修复 + 5 处契约/文档收敛；ABI 未变（14/18 符号、SONAME .so.1）</div>
+  <div class="tags"><span class="tag">2.0.3</span><span class="tag">缺陷核实</span><span class="tag">契约收敛</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-203">voice-stack 2.0.3 变更说明与核实记录</h1>
+<blockquote>
+<ul>
+<li>产出对象：<code>voice-stack-2.0.3</code>（两库均为 <code>2.0.3</code>，ABI 均为 1，SONAME 均为 <code>.so.1</code>）</li>
+<li>基线：<code>voice-stack-2.0.2</code>（源码、<code>.so</code>、头文件、文档全部随包）</li>
+<li>构建环境：Linux x86-64，<code>rustc 1.90.0 (1159e78c4)</code>，<code>cargo 1.100.1</code>；本机无 ORT 1.22（探测结果为 <code>ort=0</code>），<code>libfvad</code> 可用</li>
+<li>日期：2026-12-05</li>
+</ul>
+</blockquote>
+<h2 id="1">1. 结论摘要</h2>
+<p>2.0.3 修了 <strong>2 个真实缺陷</strong>（均为条件触发、常规验收不易暴露）、收敛了 <strong>5 处契约/文档缺口</strong>，ABI 未变（14 / 18 符号、<code>ApxEvent 72 B</code>、<code>ApxStats 96 B</code>、<code>QwenAsrStats 88 B</code>、SONAME <code>.so.1</code>）。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>问题</th>
+<th>定级</th>
+<th>触发条件</th>
+<th>2.0.3 处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>运行期切档后门控/预卷容量不重算</td>
+<td>P1</td>
+<td>任务边界从 Silero(128 ms) 降到 WebRTC(100 ms)，且门控积压接近容量上沿</td>
+<td><code>recompute_capacities()</code> + 2 条内部单测</td>
+</tr>
+<tr>
+<td>2</td>
+<td>配置重建静默清零统计、时间轴回退</td>
+<td>P1</td>
+<td><code>apx_configure</code> / <code>apx_update_config</code> 走全量重建分支</td>
+<td><code>adopt_state()</code> + 重建收敛到单一函数 + 1 条集成测试 + C 探针</td>
+</tr>
+<tr>
+<td>3</td>
+<td>"重建 ≠ reset" 未写入契约</td>
+<td>文档</td>
+<td>—</td>
+<td>设计 §3.3 列全继承集合</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>pump_gate</code> 释放时机未写入契约</td>
+<td>文档</td>
+<td>开门后不再喂帧，积压不释放</td>
+<td>设计 §3.2</td>
+</tr>
+<tr>
+<td>5</td>
+<td>S-08 "3 s 积压"踩容量边界</td>
+<td>文档</td>
+<td>默认 23 块 = 2944 ms</td>
+<td>测试方案改按块数构造</td>
+</tr>
+<tr>
+<td>6</td>
+<td>§5.2 三条观测性判据与 §5.3 自相矛盾，且引用不存在的 P-05/P-06</td>
+<td>文档</td>
+<td>—</td>
+<td>三条判据显式标"不可判定"，删悬空编号</td>
+</tr>
+<tr>
+<td>7</td>
+<td>B-05 缺 burst 上界</td>
+<td>文档</td>
+<td>—</td>
+<td>补 20 s 量级上界</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-1">2. 缺陷 1：运行期切档后容量不重算</h2>
+<h3 id="21-202">2.1 事实（2.0.2 代码）</h3>
+<ul>
+<li><code>pipeline.rs</code> 的 <code>Pipeline::new()</code> 里：</li>
+</ul>
+<pre><code class="language-rust">gate_cap_blocks: (cfg.output_buffer_ms as usize / frame_ms as usize).max(1),
+hist_cap_blocks: ((cfg.pre_roll_ms as usize * 16).div_ceil(block_samples)).max(1),
+</code></pre>
+<ul>
+<li><code>apply_backend()</code> 在任务边界把 <code>self.frame_ms</code> 从 128 改成 100 时，只清了 <code>block_acc</code> / <code>gate_buf</code> / <code>hist</code>，<strong>没有重算这两个容量</strong>。</li>
+<li>于是 23 块 × 100 ms = <strong>2300 ms</strong>，而配置声明的 <code>output_buffer_ms = 3000</code>。S-08 要求"3 s 积压不丢尾音"，实际 2.3 s 就开始 <code>GATE_OVERFLOW</code>。</li>
+</ul>
+<h3 id="22">2.2 为什么常规验收看不出来</h3>
+<ul>
+<li>纯 Energy / 无 ORT 的机器上 <code>frame_ms</code> 恒为 128，永远不会触发；</li>
+<li>只有"Silero 连续 3 帧超预算 → 任务边界降级 → 本机 libfvad 可用"这条链路才会走到 <code>apply_backend(Webrtc)</code>；</li>
+<li>WebRTC 是第二档兜底，多数功能用例根本不会进入。</li>
+</ul>
+<h3 id="23">2.3 处置</h3>
+<p><code>pipeline.rs</code> 新增：</p>
+<pre><code class="language-rust">fn recompute_capacities(&amp;mut self) {
+    let frame_ms = (self.frame_ms as usize).max(1);
+    let block_samples = frame_ms * 16;
+    self.gate_cap_blocks = (self.cfg.output_buffer_ms as usize / frame_ms).max(1);
+    self.hist_cap_blocks = ((self.cfg.pre_roll_ms as usize * 16).div_ceil(block_samples)).max(1);
+}
+</code></pre>
+<p>调用点两处：<code>apply_backend()</code>（切档后）与 <code>apply_runtime_config()</code>（轻路径改 <code>output_buffer_ms</code> 后）。</p>
+<p>新增内部单测（<code>src/pipeline.rs</code> 的 <code>boundary_tests</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>断言</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>backend_switch_recomputes_gate_and_hist_capacity</code></td>
+<td>128 ms 时 23 / 2；切 100 ms 后 30 / 2；切回 128 ms 又回到 23 / 2</td>
+</tr>
+<tr>
+<td><code>light_path_reconfig_recomputes_capacity</code></td>
+<td>100 ms 档 <code>output_buffer_ms</code> 3000→2000 后容量 30→20</td>
+</tr>
+</tbody>
+</table>
+<p>两处都显式把 <code>FVAD_DYLIB_PATH</code> 指向包内 <code>vendor/libfvad/libfvad.so</code>，不依赖系统是否装了 libfvad。</p>
+<blockquote>
+<p><code>hist_cap_blocks</code> 在两档都取整到 2 块（128 ms→256 ms，100 ms→200 ms），实际预卷都比配置的 192 ms 略多，属"多给不欠"的既有语义（设计 §6.3）。它的重算仍必须保留：一旦 <code>pre_roll_ms</code> 调大，帧长不同的差异就会显现。</p>
+</blockquote>
+<h2 id="3-2">3. 缺陷 2：配置重建静默清零统计、时间轴回退</h2>
+<h3 id="31-202">3.1 事实（2.0.2 代码）</h3>
+<pre><code class="language-rust">let was_flushed = hd.pipe.as_ref().map(|p| p.is_flushed()).unwrap_or(false);
+match Handle::build(cfg) {              // 新 Pipeline：Stats::default() + out_pos = 0
+    Ok(mut nh) =&gt; { if was_flushed { p.inherit_flushed(); } hd.pipe = nh.pipe; ... }
+}
+</code></pre>
+<ul>
+<li>头文件写的是 <code>begin_sample</code> 为"全局 16 kHz 输出域样本索引"、<code>dropped_samples</code> "自 reset 起累计"；</li>
+<li>实际重建后 <code>out_pos</code> 归零：宿主按 <code>begin_sample</code> 拼时间轴会看到<strong>索引回跳</strong>；</li>
+<li><code>ApxStats</code> 全部归零，而设计只写"<code>apx_reset()</code> 清统计"，未说重建也清。</li>
+</ul>
+<h3 id="32">3.2 处置</h3>
+<ul>
+<li><code>Pipeline::adopt_state(out_pos, stats)</code>：承接旧句柄时间轴与统计；</li>
+<li>两处重建分支（<code>apx_configure</code>、<code>apx_update_config</code>）收敛为一个 <code>rebuild_keeping_state()</code>：继承 <code>flushed</code> + <code>out_pos</code> + <code>stats</code>，只替换 <code>hd.pipe</code>，因此 <code>hd.cb</code> / <code>hd.user</code> 天然保留；</li>
+<li>契约定性：<strong>重建不等于 reset</strong>；<code>apx_reset()</code> 是唯一清零途径。设计 §3.3 已写明。</li>
+</ul>
+<h3 id="33-c-so">3.3 证据（C 探针，直接对包内 <code>.so</code>）</h3>
+<pre><code class="language-text">v08 rc=0 in_before=16384 in_after=16384 blocks_before=8 blocks_after=8
+    end1=16384 new_begin=16384 events=99
+</code></pre>
+<ul>
+<li><code>in_before == in_after</code>：统计未清零；</li>
+<li><code>new_begin == end1</code>：时间轴继续，未回退到 0；</li>
+<li><code>events</code> 继续增长：回调仍挂在句柄上；</li>
+<li><code>rc=0</code>：重建被接受（句柄确实在 Idle）。</li>
+</ul>
+<p>新增集成测试 <code>config_rebuild_keeps_callback_timeline_and_stats</code> 覆盖 <code>apx_update_config</code> 与 <code>apx_configure</code> 两条分支，并断言 <code>apx_reset()</code> 之后统计归零。</p>
+<blockquote>
+<p>测试编写注意：<code>is_idle()</code> 要求 <code>!gate_open &amp;&amp; gate_buf/hist/block_acc/pending</code> 皆空。所以用例必须先 <code>apx_set_emit_gate(0)</code>，且喂入样本数必须是块长整数倍、输入配置要与喂入数据一致（16 kHz 单声道），否则 <code>pending</code> 残留会导致热更返回 2003。这条限制已写进测试方案 V-08。</p>
+</blockquote>
+<h2 id="4">4. 文档侧收敛</h2>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>改动</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设计 §3.2</td>
+<td>容量是帧长派生量（<code>gate_cap = output_buffer_ms / frame_ms</code>）；默认 23 块 = 2944 ms 不是整 3 s；切档/改配置必须重算；<code>pump_gate</code> 只在 <code>apx_feed_pcm</code> 与 <code>apx_set_emit_gate</code> 内推进，开门后不喂帧不会自动排空</td>
+</tr>
+<tr>
+<td>设计 §3.3</td>
+<td>重建继承集合（<code>flushed</code> / <code>out_pos</code> / <code>ApxStats</code>）；回调保留；唯一清零途径 <code>apx_reset()</code>；前置条件 Idle</td>
+</tr>
+<tr>
+<td>设计 §19.5 / §20.10</td>
+<td>测试计数、C 探针实测输出、逐条修复记录</td>
+</tr>
+<tr>
+<td>测试方案 §5.2</td>
+<td><code>VAD p95/p99</code>（p99 无出口）、<code>超预算游程</code>、<code>队列水位</code>（组件侧无 getter）三行显式标"当前不可判定"</td>
+</tr>
+<tr>
+<td>测试方案 §5.3</td>
+<td>删除悬空的 <code>P-05/P-06</code>，改为指向 §5.2 的三条判据</td>
+</tr>
+<tr>
+<td>测试方案 B-05</td>
+<td>补 burst 上界：启动缓冲 = <code>queue_capacity</code>，128 ms→156 帧≈20.0 s，100 ms→200 帧≈20.0 s</td>
+</tr>
+<tr>
+<td>测试方案 B-14（新增）</td>
+<td>切档后容量重算；外部不可注入 → 端到端依赖 I-05，当前由内部单测覆盖</td>
+</tr>
+<tr>
+<td>测试方案 V-08（新增）</td>
+<td>配置重建 ≠ reset 的四条断言 + 编写前置条件</td>
+</tr>
+<tr>
+<td>测试方案 S-08</td>
+<td>改按块数构造：23 块不丢，第 24 块恰好 1 次 <code>GATE_OVERFLOW</code>，<code>dropped_output_samples</code> 增量 2048</td>
+</tr>
+<tr>
+<td>测试方案 S-09</td>
+<td>补 <code>pump_gate</code> 释放时机</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-203">5. 验证清单（2.0.3 实跑）</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo test</code>（组件）</td>
+<td>31 单元 + 24 集成，全绿</td>
+</tr>
+<tr>
+<td><code>cargo test --no-default-features</code>（组件）</td>
+<td>30 + 24，全绿</td>
+</tr>
+<tr>
+<td><code>cargo test</code>（core）</td>
+<td>49 通过 + 1 ignored</td>
+</tr>
+<tr>
+<td><code>nm -D --defined-only</code></td>
+<td><code>apx_*</code> 恰 14 个；core 仍 18 个</td>
+</tr>
+<tr>
+<td><code>readelf -d</code> SONAME</td>
+<td><code>libaudio_preprocessor.so.1</code> / <code>libqwen_asr.so.1</code></td>
+</tr>
+<tr>
+<td>结构体尺寸（C 侧）</td>
+<td><code>ApxEvent 72</code> / <code>ApxStats 96</code> / <code>ApxBuildInfo 64</code> / <code>ApxEffective 32</code></td>
+</tr>
+<tr>
+<td>C 冒烟</td>
+<td><code>version=2.0.3 abi=1</code>、<code>build=2.0.3 ort=0 fvad=1 silero_ready=0 webrtc_ready=1</code>、<code>blocks=8</code>、<code>SMOKE OK</code></td>
+</tr>
+<tr>
+<td>flush 探针</td>
+<td>二次 flush 全 0；flush 后 feed 2003；轻路径/重建/冷配置后 feed 仍 2003；reset 后 0</td>
+</tr>
+<tr>
+<td>包自检</td>
+<td><code>scripts/verify.sh</code> 退出码 0</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6-203">6. 仍然未闭环（不在 2.0.3 范围）</h2>
+<ol>
+<li><strong><code>usage.duration</code> 口径</strong>：服务端是否只计语音段未标定；§12.6 只作告警、不作门禁。</li>
+<li><strong>I-05 推理超时注入钩子</strong>：没有它，B-14 / S-07 / F-21b 的端到端版本仍不可执行。</li>
+<li><strong><code>gate_buf</code> 深度 / p99 getter</strong>：批次 3"组件观测性"交付物；在此之前三条指标不可判定。</li>
+<li><strong>每句柄一份 ORT 会话</strong> 与设计 §6.1"会话可共享"表述冲突，倾向改文档，未拍板。</li>
+<li><strong><code>silence_hold_ms</code></strong> 是否纳入配置（与 <code>speech_pad_ms</code> 语义重叠），待真实流验证。</li>
+<li><strong>I-09b</strong>：构造期缺 ORT 的失败被 <code>OnceLock</code> 永久缓存，同进程新建句柄不可恢复，当前按"须重启进程"写。</li>
+<li><strong>Q 系列人工标注集</strong>（≥30 min、≥5 说话人、帧级）仍未启动。</li>
+</ol>
+</section></main></body></html>

@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VAD–ASR 集成路线图</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>VAD–ASR 集成路线图</h1>
+  <div class="sub">voice-stack 2.0.4 交付批次与验收依赖</div>
+  <div class="tags"><span class="tag">路线图</span><span class="tag">批次 1–3</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="vad-asr">VAD + ASR 联调路线图：下一步做什么</h1>
+<blockquote>
+<p>适用范围：<code>audio-preprocessor 2.0.4</code>（VAD 预处理层） × <code>qwen-asr-core 2.0.4</code>（ASR 核心，ABI v1）
+定位：本文是<strong>执行计划</strong>，不是设计规范。设计条款仍以 <code>audio-preprocessor-design.md v2.3</code> 与 <code>qwen-asr-core-design.md</code> 为准。
+日期：2026-12-04</p>
+</blockquote>
+<hr>
+<h2 id="0">0. 结论</h2>
+<p><strong>先联调，不要先堆模块。</strong></p>
+<p>两个库现在各自"件内"是绿的：单元测试、集成测试、C 冒烟、符号与 SONAME 校验都已通过。但这些全部是<strong>隔离验证</strong>——用内存里造的 PCM 块喂进单个库，看它自己吐什么。真实业务里最容易出问题的那一层，恰恰不在任何一个库里：</p>
+<ul>
+<li>采集 → 预处理的<strong>时序</strong>（块边界、首字延迟、门控补发）；</li>
+<li>预处理 → ASR 的<strong>胶水逻辑</strong>（1004 背压退让、状态轮询、成对 reset）；</li>
+<li>两个库<strong>共用一条时间轴</strong>时的偏移与累计误差；</li>
+<li>PTT 松手瞬间的多状态分支（<code>Connecting</code> / <code>Starting</code> / <code>Streaming</code> / <code>Failed</code>）。</li>
+</ul>
+<p>这些缝隙只能靠端到端跑真实音频暴露。此时再插入降噪、AEC、AGC，等于把"底层契约 bug"和"新算法 bug"混在一堆日志里，定位成本会翻倍。</p>
+<p><strong>建议顺序</strong>：无头 Demo 联调 → 固化回归资产 → 边界与弱设备验证 → 才允许新增模块。</p>
+<hr>
+<h2 id="1">1. 现状盘点</h2>
+<h3 id="11">1.1 已验证（库内）</h3>
+<table>
+<thead>
+<tr>
+<th>验证项</th>
+<th>VAD 预处理</th>
+<th>ASR 核心</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单元 / 集成测试</td>
+<td>31 + 24 全绿（含 <code>--no-default-features</code> 30 + 25）</td>
+<td>49 passed + 1 ignored（2.0.4 基线）</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td><code>clippy -D warnings</code> 两种 feature 组合 0 告警</td>
+<td>通过</td>
+</tr>
+<tr>
+<td>符号契约</td>
+<td>恰 14 个 <code>apx_*</code>、无 <code>_ZN</code> 泄漏</td>
+<td>按 ABI v1 导出</td>
+</tr>
+<tr>
+<td>C 冒烟</td>
+<td><code>SMOKE OK</code>，能力位一致性断言</td>
+<td>有</td>
+</tr>
+<tr>
+<td>事件/错误码</td>
+<td>0–7 事件、2001–2011 错误码已测</td>
+<td>1003/1004 等已定义</td>
+</tr>
+</tbody>
+</table>
+<h3 id="12">1.2 未验证（跨库 / 真实流）</h3>
+<table>
+<thead>
+<tr>
+<th>空白项</th>
+<th>为什么库内测不到</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>真实麦克风流的块边界与首字延迟</td>
+<td>需要真实采集抖动，造不出来</td>
+</tr>
+<tr>
+<td><code>1004</code> 背压退让（10/20/40 ms、最多 3 次、±20% 抖动）</td>
+<td><strong>完全在宿主胶水层，两个库都没有这段代码</strong></td>
+</tr>
+<tr>
+<td><code>Connecting → Starting</code> 轮询窗口（10–20 ms 周期）</td>
+<td>属宿主职责，库不提供连接态事件</td>
+</tr>
+<tr>
+<td>PTT 在 <code>Starting</code> 期松手（flush 后等 <code>TaskStarted</code>）</td>
+<td>需要真实网络握手时长</td>
+</tr>
+<tr>
+<td>成对 reset（<code>apx_reset</code> + <code>qwen_asr_session_reset</code>）</td>
+<td>单库测试只测自己那一半</td>
+</tr>
+<tr>
+<td><code>latency_samples</code> 与 ASR 时间戳累计一致性</td>
+<td>跨库同一条时间轴</td>
+</tr>
+<tr>
+<td>门控补发 ≤2× 实时是否真的"不丢不重"</td>
+<td>需要真实上行节奏</td>
+</tr>
+<tr>
+<td>降级发生在任务边界时宿主的配置写回</td>
+<td>需要两个库同时在跑</td>
+</tr>
+</tbody>
+</table>
+<h3 id="13">1.3 一句话判断</h3>
+<blockquote>
+<p>现在的状态是"两个零件都合格"，还没有"整机装起来转过"。</p>
+</blockquote>
+<hr>
+<h2 id="2-1p0-demo">2. 阶段 1（P0，立刻做）：无头宿主 Demo</h2>
+<p>目标：<strong>不接 Fcitx5 UI</strong>，用一个 C 可执行程序把整条链路串起来，只打日志。UI 会掩盖时序问题，先不做。</p>
+<h3 id="21">2.1 链路</h3>
+<pre><code class="language-mermaid">flowchart LR
+    A[&quot;WAV 回放 / ALSA 采集&lt;br/&gt;48k 立体声 s16le&quot;] --&gt; B[&quot;apx_feed_pcm&quot;]
+    B --&gt; C[&quot;apx 事件回调&lt;br/&gt;AUDIO_BLOCK / SPEECH_* / RMS / 降级&quot;]
+    C --&gt; D[&quot;宿主胶水&lt;br/&gt;1004 退让 · 抖动 · 最多 3 次&quot;]
+    D --&gt; E[&quot;qwen_asr_session_feed_pcm_frame&quot;]
+    E --&gt; F[&quot;partial / final 文本&quot;]
+    C --&gt; G[&quot;flush_tail → FLUSH_COMPLETED&quot;]
+    G --&gt; H[&quot;finish_task&quot;]
+    H --&gt; I[&quot;apx_reset + qwen_asr_session_reset&lt;br/&gt;（成对，缺一不可）&quot;]
+</code></pre>
+<h3 id="22">2.2 必须实现的胶水逻辑（清单式验收）</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>逻辑</th>
+<th>关键参数</th>
+<th>判定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G1</td>
+<td>启动任务后轮询 <code>get_states</code></td>
+<td>10–20 ms 周期，进入 <code>TaskStarting</code> 即停</td>
+<td>不得常驻轮询</td>
+</tr>
+<tr>
+<td>G2</td>
+<td>握手超时</td>
+<td><code>session_connect_deadline_ms = 2500</code>，弱网 3–5 s</td>
+<td>到点 <code>cancel</code> + <code>apx_reset</code>，不静默堆积</td>
+</tr>
+<tr>
+<td>G3</td>
+<td><code>1004</code> 退让</td>
+<td>10 / 20 / 40 ms，最多 3 次，±20% 抖动，<strong>只在适配线程</strong></td>
+<td>重试后音频秒数与文本不重复</td>
+</tr>
+<tr>
+<td>G4</td>
+<td>门控与任务态对齐</td>
+<td><code>Starting</code>/<code>Streaming</code> → <code>gate=1</code>，其余 <code>gate=0</code></td>
+<td>无 1003</td>
+</tr>
+<tr>
+<td>G5</td>
+<td>PTT 松手四分支</td>
+<td><code>Connecting</code> / <code>Starting</code> / <code>Streaming</code> / <code>Failed</code> 各有路径</td>
+<td>见 §2.4</td>
+</tr>
+<tr>
+<td>G6</td>
+<td>成对复位</td>
+<td>每次 <code>apx_reset</code> 必跟 <code>qwen_asr_session_reset</code></td>
+<td>下一轮无残留</td>
+</tr>
+<tr>
+<td>G7</td>
+<td>降级事件处理</td>
+<td>以同批回调<strong>最后一条</strong>为准；<code>FLUSH_COMPLETED</code> 内不固化下一任务配置</td>
+<td>档位/后端写回发生在任务边界</td>
+</tr>
+<tr>
+<td>G8</td>
+<td>时间轴核对</td>
+<td><code>begin_sample/end_sample + dropped_samples</code> 与输出样本数自洽</td>
+<td>累计误差 ≤ 1 帧</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>G3 是最容易被漏掉的一条：它是 1004 的唯一实现位置。Demo 不写这段，等于这条契约从未被测。</p>
+</blockquote>
+<h3 id="23">2.3 两条输出模式都要能切</h3>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>配置</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A 连续输出（主路径）</td>
+<td><code>vad_gate_audio=false</code>（默认）</td>
+<td>生产默认，VAD 只做观测与分段</td>
+</tr>
+<tr>
+<td>B 门控输出（实验）</td>
+<td><code>vad_gate_audio=true</code></td>
+<td>静音不上传，验证计费与首字代价</td>
+</tr>
+</tbody>
+</table>
+<p>两条模式跑同一段 WAV，结果并排比对。</p>
+<h3 id="24-ptt">2.4 PTT 松手分支（全部要覆盖）</h3>
+<table>
+<thead>
+<tr>
+<th>松手时刻</th>
+<th>正确行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Streaming</code></td>
+<td><code>flush_tail</code> → 等 <code>FLUSH_COMPLETED</code> → <code>finish_task</code> → reset</td>
+</tr>
+<tr>
+<td><code>Starting</code></td>
+<td><code>flush_tail</code> → <strong>等 <code>TaskStarted</code></strong> → <code>finish_task</code>，不得直接 finish（否则 1003、尾音丢）</td>
+</tr>
+<tr>
+<td><code>Connecting</code></td>
+<td>走 G2 超时路径：cancel + reset，UI 报失败</td>
+</tr>
+<tr>
+<td><code>Failed</code></td>
+<td>直接 reset，不上行残留</td>
+</tr>
+</tbody>
+</table>
+<h3 id="25-1">2.5 用例集（阶段 1 必跑）</h3>
+<p><strong>A. 离线 WAV（可自动化，先在 CI 里跑）</strong></p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>输入</th>
+<th>期望</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C1 干净长人声</td>
+<td>7–8 s《木兰辞》样本</td>
+<td>文本与标点正确；首包（t0→t1）p95 ≤ 150 ms；首字（t3→t4）p95 ≤ 400 ms（128 ms 档基线 258 ms 量级）</td>
+</tr>
+<tr>
+<td>C2 句中短停顿</td>
+<td>带换气、句内 100–300 ms 停顿</td>
+<td>不切段；<code>SPEECH_END</code> 只在真空静音出现</td>
+</tr>
+<tr>
+<td>C3 键盘/背景噪声</td>
+<td>敲击 + 稳态噪声</td>
+<td>无 <code>SPEECH_START</code> 误触发；<code>min_speech_ms</code> 生效</td>
+</tr>
+<tr>
+<td>C4 极短 PTT</td>
+<td><code>Starting</code> 期即松手</td>
+<td>无 1003；尾音不丢</td>
+</tr>
+<tr>
+<td>C5 长静音包人声</td>
+<td>5 s 静音 + 1 s 人声 + 5 s 静音</td>
+<td>门控模式不传静音；连续模式块连续</td>
+</tr>
+<tr>
+<td>C6 人为超时注入</td>
+<td>拉长推理耗时 / 断 ORT</td>
+<td>任务边界发 <code>BACKEND_FALLBACK</code>（改档时加 <code>FRAME_TIER_CHANGED</code>）</td>
+</tr>
+<tr>
+<td>C7 背压注入</td>
+<td>假服务停止读取/阻塞发送泵，制造本地 64 槽命令通道满</td>
+<td>三次退让后成功，或明确失败；账单不重复。<strong>服务端无法返回 1004</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>B. 实机麦克风（人工）</strong></p>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>环境</th>
+<th>观察点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1 x86 开发机</td>
+<td>14600K</td>
+<td>CPU 占用、p95 推理耗时、首字</td>
+</tr>
+<tr>
+<td>M2 弱设备</td>
+<td>ARM（树莓派级）</td>
+<td>是否稳定降级、<code>infer_budget_ms</code> 是否需上调到 5–8</td>
+</tr>
+<tr>
+<td>M3 快速连按</td>
+<td>任意</td>
+<td>反复启停无泄漏、无残留会话</td>
+</tr>
+</tbody>
+</table>
+<h3 id="26">2.6 产出物与退出标准</h3>
+<p>产出：</p>
+<ol>
+<li><code>demo/apx_asr_e2e.c</code>（单文件可执行，命令行参数：<code>--wav &lt;file&gt;</code>、<code>--mic</code>、<code>--gate 0|1</code>、<code>--latency-ms</code>）；</li>
+<li>一份 <code>runlog</code>（结构化文本，见附录 C）；</li>
+<li>一份问题清单（每条带复现命令）。</li>
+</ol>
+<p>退出标准（全部满足才进阶段 2）：</p>
+<ul>
+<li>C1–C7 全过，且 C1、C4 连续跑 10 次无偶发失败；</li>
+<li>时间轴核对 G8 零偏差（残帧除外，残帧不超过 1 块）；</li>
+<li>日志里无 <code>1003</code>、无未处理的 <code>1004</code>、无"降级事件出现在 <code>FLUSH_COMPLETED</code> 之后却被忽略"；</li>
+<li>两套模式都能跑通，且差异可解释。</li>
+</ul>
+<hr>
+<h2 id="3-2">3. 阶段 2：把测试资产固化</h2>
+<h3 id="31">3.1 四层测试，每次出包全跑</h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>内容</th>
+<th>触发</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T1</td>
+<td><code>cargo test</code>（两种 feature 组合）</td>
+<td>每次提交</td>
+</tr>
+<tr>
+<td>T2</td>
+<td>C 冒烟 <code>smoke.c</code></td>
+<td>每次 <code>dist.sh</code></td>
+</tr>
+<tr>
+<td>T3</td>
+<td>离线端到端（WAV 数据集 + 文本基线）</td>
+<td>每晚 / 出包前</td>
+</tr>
+<tr>
+<td>T4</td>
+<td>人工实机（麦克风 + 弱设备）</td>
+<td>发版前</td>
+</tr>
+</tbody>
+</table>
+<h3 id="32">3.2 建议目录</h3>
+<pre><code class="language-text">tests/
+├── e2e/
+│   ├── wav/                 # c1_mulan.wav, c2_pause.wav, ...
+│   ├── baseline/            # 同名 .txt 文本基线（人工校对过）
+│   └── run_e2e.sh           # 遍历 wav，跑 demo，diff 基线
+└── c/smoke.c
+</code></pre>
+<p><code>run_e2e.sh</code> 只做三件事：跑、比对、汇总失败用例名；不做重试掩盖偶发。</p>
+<h3 id="33">3.3 集成文档补一章</h3>
+<p>写一份《宿主接入必做清单》，把 §2.2 的 G1–G8 原样搬过去，附错误码对照与事件时序图。目的：下一棒接手的人不需要重读两份设计文档也能避开 1003/1004/reset 三个坑。</p>
+<hr>
+<h2 id="4-3">4. 阶段 3：边界与风险验证</h2>
+<blockquote>
+<p>工作量口径：阶段 1–3 合计 7–12 人日（本文件）；测试方案 §15 的 22–34 人日覆盖批次 0–8 全量，两者不重复计。</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>做法</th>
+<th>判定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>门控 A/B</td>
+<td>同一批 WAV，<code>gate=0</code> 与 <code>gate=1</code> 各跑一轮</td>
+<td>识别结果差异可解释；账单音频秒数下降；首字代价可量化</td>
+</tr>
+<tr>
+<td>弱设备 profile</td>
+<td>ARM 上跑 C1，记录 <code>infer_time_p95_us</code></td>
+<td>若 p95 &gt; 预算，调 <code>infer_budget_ms</code> 到 5–8 并复验，不得靠"偶发不降级"掩盖</td>
+</tr>
+<tr>
+<td>压力</td>
+<td>20 次/分钟快速 PTT 启停，持续 10 分钟</td>
+<td>内存不增长、无句柄泄漏、无残留 <code>gate_buf</code></td>
+</tr>
+<tr>
+<td>背压</td>
+<td>人为限速制造连续 1004</td>
+<td>退让序列生效、无重复上行、无静默丢块</td>
+</tr>
+<tr>
+<td>降级恢复</td>
+<td>I-09a：运行期降级后恢复（ORT 已初始化成功）→ 旧句柄 free、新建句柄；I-09b：构造期缺 ORT</td>
+<td>a 可回 Silero 128 ms；b <strong>须重启进程</strong>（<code>ORT_INIT</code> 失败被 <code>OnceLock</code> 缓存），新建句柄不能恢复</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="5-4">5. 阶段 4：才允许新增模块</h2>
+<h3 id="51">5.1 准入条件</h3>
+<p>主链路 T1–T4 全绿、问题清单闭环、<code>silence_hold_ms</code> 之类悬而未决的配置项拍板完成——满足这三条再动新模块。</p>
+<h3 id="52">5.2 架构约束：插件化，不内嵌</h3>
+<pre><code class="language-mermaid">flowchart LR
+    A[&quot;采集&quot;] --&gt; P[&quot;可选前置插件&lt;br/&gt;AEC / 降噪 / AGC&quot;]
+    P --&gt; B[&quot;audio-preprocessor&lt;br/&gt;重采样 / VAD / 分帧&quot;]
+    B --&gt; C[&quot;qwen-asr-core&quot;]
+</code></pre>
+<p>理由（这是设计层面的，不是偏好）：</p>
+<ul>
+<li>降噪、AEC 会<strong>改变相位与幅度</strong>，一旦嵌进预处理内部，<code>begin_sample/end_sample</code> 与 <code>dropped_samples</code> 的时间基准就不再有确定含义；</li>
+<li>插件可开关，出问题能整段摘除，不污染 VAD/ASR 契约；</li>
+<li>AEC 需要回采参考信号（loopback），它的数据依赖与麦克风单路输入不同，天然属于另一个组件。</li>
+</ul>
+<h3 id="53">5.3 新模块自身的验收</h3>
+<p>任何新插件必须做到：默认关闭、可单独旁路、对时间轴零影响（只改样本值不改样本数）、有自己的 A/B 基线。</p>
+<hr>
+<h2 id="6">6. 可并行（不阻塞联调）</h2>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fcitx5 外壳骨架</td>
+<td>只做事件展示与 PTT 采集，<strong>业务逻辑复用 Demo 的胶水层</strong>，不在 UI 里写第二套</td>
+</tr>
+<tr>
+<td>打包与合规</td>
+<td><code>deb</code> 包、<code>NOTICE</code>、<code>debian/copyright</code>、依赖清单（ORT 1.22.x / libfvad）</td>
+</tr>
+<tr>
+<td>版本与发布</td>
+<td>语义化版本 + 变更记录；<code>0.2.x</code> 只在契约不变时递增</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="7">7. 避坑清单</h2>
+<ol>
+<li><strong>别先做完整输入法 UI</strong>：UI 会把"100 ms 的时序抖动"变成"用户感觉有点慢"，问题被稀释掉。</li>
+<li><strong>别把"组件测试全绿"当成"业务可用"</strong>：跨库时序 bug 只在整机链路出现。</li>
+<li><strong>别把 AEC/降噪塞进 <code>audio-preprocessor</code></strong>：破坏时间基准，后续所有时间戳都要重新解释。</li>
+<li><strong>别忘了宿主胶水层</strong>：1004 退让、状态轮询、成对 reset 三件事都不在库里，是最高频故障源。</li>
+<li><strong>别用重试掩盖偶发</strong>：C1/C4 的偶发失败要当 bug 修，不要靠"跑三次两次过"交付。</li>
+<li><strong>别在 <code>FLUSH_COMPLETED</code> 回调里固化下一任务配置</strong>：降级事件在其后，以最后一条为准。</li>
+</ol>
+<hr>
+<h2 id="8">8. 验收总表</h2>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>关键交付</th>
+<th>退出标准</th>
+<th>预估</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 无头 Demo</td>
+<td>可执行 + 日志 + 问题清单</td>
+<td>C1–C7 全过、时间轴零偏差、无 1003</td>
+<td>3–5 人日</td>
+</tr>
+<tr>
+<td>2 回归体系</td>
+<td><code>tests/e2e</code> + 脚本 + 接入清单文档</td>
+<td>四层测试可一键跑</td>
+<td>2–3 人日</td>
+</tr>
+<tr>
+<td>3 边界验证</td>
+<td>profile 报告 + A/B 结论</td>
+<td>弱设备不误降级、门控收益可量化</td>
+<td>2–4 人日</td>
+</tr>
+<tr>
+<td>4 新模块</td>
+<td>插件骨架 + 旁路开关</td>
+<td>默认关闭、时间轴零影响</td>
+<td>另立项</td>
+</tr>
+</tbody>
+</table>
+<p>预估按"熟悉这两个库的人"计，不含需求变更与设备采购。数字是计划量，不是承诺。</p>
+<hr>
+<h2 id="9">9. 立刻可执行的三步</h2>
+<ol>
+<li>写 <code>demo/apx_asr_e2e.c</code> 骨架，先把 G1、G6、G8 打通（轮询、成对 reset、时间轴核对），这三条最容易验证也最容易出错；</li>
+<li>接 G3 的 1004 退让与 G5 的四分支，用 C4（<code>Starting</code> 松手）与 C7（背压注入）压测；</li>
+<li>把 C1–C3 的 WAV 与文本基线入库，跑通 <code>run_e2e.sh</code>，之后每轮改动都以它为准。</li>
+</ol>
+<hr>
+<h2 id="ademo">附录 A：Demo 骨架的函数级结构（不是完整代码）</h2>
+<table>
+<thead>
+<tr>
+<th>函数</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>on_apx_event(user, ev)</code></td>
+<td>按 <code>ev-&gt;type_</code> 分发；<code>AUDIO_BLOCK</code> 入待发队列，<code>*_FALLBACK</code>/<code>*_TIER_CHANGED</code> 记入"最后一条"</td>
+</tr>
+<tr>
+<td><code>asr_thread_main()</code></td>
+<td>取队列 → 调 <code>qwen_asr_session_feed_pcm_frame</code> → 处理 <code>1004</code> 退让</td>
+</tr>
+<tr>
+<td><code>wait_for_state(target, timeout_ms)</code></td>
+<td>10–20 ms 轮询 <code>get_states</code>，超时返回错误</td>
+</tr>
+<tr>
+<td><code>ptt_down()</code></td>
+<td><code>start_task</code> → 轮询到 <code>Starting</code> → <code>apx_set_emit_gate(1)</code></td>
+</tr>
+<tr>
+<td><code>ptt_up()</code></td>
+<td>按当前状态走 §2.4 四分支</td>
+</tr>
+<tr>
+<td><code>hard_reset()</code></td>
+<td><code>apx_reset</code> + <code>qwen_asr_session_reset</code>，清队列与统计</td>
+</tr>
+<tr>
+<td><code>verify_timeline()</code></td>
+<td>累计输出样本数 + <code>dropped_output_samples</code> 与 <code>end_sample</code> 对齐</td>
+</tr>
+</tbody>
+</table>
+<h2 id="b1004">附录 B：1004 退让的判定式（胶水层唯一正确位置）</h2>
+<pre><code class="language-text">尝试 N = 0..3：
+    rc = feed_pcm_frame(block)
+    if rc == 0: 成功，N 归零，continue
+    if rc == 1004 and N &lt; 3:
+        sleep(base[N] * (1 + jitter(-0.2..0.2)))   // base = 10/20/40 ms
+        continue
+    else: 记错误、丢块计数、退出（不得静默重排或另起线程）
+</code></pre>
+<p>约束：退让只在 ASR 适配线程内做；跨线程等待会把预处理的实时性一起拖垮。</p>
+<h2 id="c">附录 C：日志字段（便于机器比对）</h2>
+<p>每行一条 JSON，最小字段：</p>
+<pre><code class="language-json">{&quot;t_ms&quot;:1234,&quot;src&quot;:&quot;apx&quot;,&quot;ev&quot;:&quot;AUDIO_BLOCK&quot;,&quot;begin&quot;:0,&quot;len&quot;:2048,&quot;frame_ms&quot;:128,&quot;backend&quot;:0,&quot;gate&quot;:1}
+{&quot;t_ms&quot;:1250,&quot;src&quot;:&quot;asr&quot;,&quot;ev&quot;:&quot;FEED&quot;,&quot;bytes&quot;:4096,&quot;rc&quot;:0,&quot;retry&quot;:0}
+{&quot;t_ms&quot;:1301,&quot;src&quot;:&quot;asr&quot;,&quot;ev&quot;:&quot;PARTIAL&quot;,&quot;text&quot;:&quot;...&quot;}
+{&quot;t_ms&quot;:2400,&quot;src&quot;:&quot;apx&quot;,&quot;ev&quot;:&quot;FLUSH_COMPLETED&quot;,&quot;residual&quot;:1}
+{&quot;t_ms&quot;:2502,&quot;src&quot;:&quot;asr&quot;,&quot;ev&quot;:&quot;FINAL&quot;,&quot;text&quot;:&quot;...&quot;,&quot;audio_ms&quot;:7800}
+</code></pre>
+<p>有了这层结构化日志，C1–C7 的"是否丢块、是否重复、时间轴是否偏移"都能脚本判定，不必人眼看。</p>
+</section></main></body></html>

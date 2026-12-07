@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="760" viewBox="0 0 1240 760" role="img" aria-label="3.0 单库数据流与线程边界">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="760" fill="#ffffff"/>
+<text x="40" y="46" class="tb" text-anchor="start" font-size="21">图 1　3.0 单库数据流与线程边界（一个 .so，三段线程域）</text>
+<text x="40" y="72" class="s" text-anchor="start">同步段在宿主音频线程上执行；网络段在库内 tokio；两段之间只走命令通道，不共享锁</text>
+<text x="40" y="108" class="lbl" text-anchor="start">宿主</text>
+<rect x="40" y="118" width="220" height="120" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="150.0" y="145" class="tb" text-anchor="middle">麦克风采集</text>
+<text x="150.0" y="167" class="s" text-anchor="middle">Fcitx5 / PipeWire</text>
+<text x="150.0" y="186" class="s" text-anchor="middle">48k · 44.1k · 16k</text>
+<text x="150.0" y="205" class="s" text-anchor="middle">1 或 2 声道 · i16</text>
+<rect x="292" y="118" width="220" height="120" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="402.0" y="145" class="tb" text-anchor="middle">宿主环形缓冲</text>
+<text x="402.0" y="167" class="s" text-anchor="middle">只做 memcpy</text>
+<text x="402.0" y="186" class="s" text-anchor="middle">1–2 s 上限（可选）</text>
+<text x="40" y="268" class="lbl" text-anchor="start">libqwen_asr.so.3 ／ 同步段</text>
+<rect x="40" y="278" width="200" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="140.0" y="305" class="tb" text-anchor="middle">feed_pcm_ex</text>
+<text x="140.0" y="327" class="s" text-anchor="middle">(data, len, rate, ch)</text>
+<text x="140.0" y="346" class="s" text-anchor="middle">逐调用带格式</text>
+<text x="140.0" y="365" class="s" text-anchor="middle">非阻塞入队</text>
+<rect x="272" y="278" width="200" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="372.0" y="305" class="tb" text-anchor="middle">下混</text>
+<text x="372.0" y="327" class="s" text-anchor="middle">(L + R) / 2</text>
+<text x="372.0" y="346" class="s" text-anchor="middle">clamp 到 i16</text>
+<text x="372.0" y="365" class="s" text-anchor="middle">单声道直通</text>
+<rect x="504" y="278" width="200" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="604.0" y="305" class="tb" text-anchor="middle">重采样 → 16k</text>
+<text x="604.0" y="327" class="s" text-anchor="middle">32-tap sinc · 256 相位</text>
+<text x="604.0" y="346" class="s" text-anchor="middle">群延迟 5–6 样本</text>
+<text x="604.0" y="365" class="s" text-anchor="middle">16k 输入零延迟</text>
+<rect x="736" y="278" width="200" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="836.0" y="305" class="tb" text-anchor="middle">块聚合</text>
+<text x="836.0" y="327" class="s" text-anchor="middle">按输出样本计数</text>
+<text x="836.0" y="346" class="s" text-anchor="middle">1600 / 2048 恒定</text>
+<text x="836.0" y="365" class="s" text-anchor="middle">与回调边界解耦</text>
+<rect x="968" y="278" width="200" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1068.0" y="305" class="tb" text-anchor="middle">门控（宿主阀门）</text>
+<text x="1068.0" y="327" class="s" text-anchor="middle">3 s 环 · DropOldest</text>
+<text x="1068.0" y="346" class="s" text-anchor="middle">开门首块立即放行</text>
+<text x="1068.0" y="365" class="s" text-anchor="middle">≤2× 实时补发</text>
+<text x="40" y="478" class="lbl" text-anchor="start">tokio ／ 云端</text>
+<rect x="968" y="488" width="200" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1068.0" y="515" class="tb" text-anchor="middle">上行队列</text>
+<text x="1068.0" y="537" class="s" text-anchor="middle">queue_ms = 20000</text>
+<text x="1068.0" y="556" class="s" text-anchor="middle">≈157 块 @128 ms</text>
+<text x="1068.0" y="575" class="s" text-anchor="middle">DropOldest</text>
+<rect x="736" y="488" width="200" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="836.0" y="515" class="tb" text-anchor="middle">WSS 会话</text>
+<text x="836.0" y="537" class="s" text-anchor="middle">run-task / continue-task</text>
+<text x="836.0" y="556" class="s" text-anchor="middle">finish-task</text>
+<text x="836.0" y="575" class="s" text-anchor="middle">重连 · 心跳 · 背压</text>
+<rect x="504" y="488" width="200" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="604.0" y="515" class="tb" text-anchor="middle">服务端断句</text>
+<text x="604.0" y="537" class="s" text-anchor="middle">max_sentence_</text>
+<text x="604.0" y="556" class="s" text-anchor="middle">silence = 400</text>
+<text x="604.0" y="575" class="s" text-anchor="middle">multi_threshold</text>
+<rect x="232" y="488" width="230" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="347.0" y="515" class="tb" text-anchor="middle">事件回调</text>
+<text x="347.0" y="537" class="s" text-anchor="middle">SENTENCE_BEGIN</text>
+<text x="347.0" y="556" class="s" text-anchor="middle">INTERMEDIATE / FINAL</text>
+<text x="347.0" y="575" class="s" text-anchor="middle">TASK_* / CONN_* / RMS</text>
+<rect x="40" y="650" width="300" height="80" rx="10" fill="#f7f9fc" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="190.0" y="677" class="tb" text-anchor="middle">宿主 UI</text>
+<text x="190.0" y="699" class="s" text-anchor="middle">preedit · 提交 · 电平 · 状态灯</text>
+<line x1="260" y1="178" x2="292" y2="178" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="402" y1="238" x2="402" y2="278" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="412" y="262" class="lbl" text-anchor="start">回调喂入</text>
+<line x1="240" y1="353" x2="272" y2="353" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="472" y1="353" x2="504" y2="353" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="704" y1="353" x2="736" y2="353" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="936" y1="353" x2="968" y2="353" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="1068" y1="428" x2="1068" y2="488" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="968" y1="553" x2="936" y2="553" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="736" y1="553" x2="704" y2="553" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<line x1="504" y1="553" x2="462" y2="553" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 300 618 L 190 650" fill="none" stroke="#8a94a6" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ahg)"/>
+<text x="60" y="742" class="m" text-anchor="start">线程域：宿主 RT ｜ 库内同步段（不建线程）｜ tokio ｜ 云端</text>
+</svg>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.5 实现报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.5 实现报告</h1>
+  <div class="sub">Pong 窗口独立配置</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-305">voice-stack 3.0.5 实现报告</h1>
+<p><strong>主题：Pong 等待窗口从派生值改为独立配置，并把链路判死规则写成契约。</strong></p>
+<h2 id="1">1. 为什么要改</h2>
+<p>旧实现里 <code>pong_timeout()</code> 返回 <code>2 × ping_interval_ms</code>。默认 30 s 间隔 → <strong>60 s 窗口</strong>。这个数值和实测的“远端约 61–66 s 回收空闲链路”几乎重合，导致一个很容易犯的归因错误：看到“60 秒断”，就以为是我们自己的判活缺陷，实际上是两层完全不同的超时。</p>
+<p>改完之后三个数值各归各位：</p>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>归属</th>
+<th>数值</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>远端空闲回收</td>
+<td>DashScope 网关</td>
+<td>实测 61–66 s</td>
+<td>不发任何帧就被回收</td>
+</tr>
+<tr>
+<td>本地保活 Ping</td>
+<td>本库</td>
+<td><code>ping_interval_ms</code> = 30 s</td>
+<td>越过远端回收点</td>
+</tr>
+<tr>
+<td>本地 Pong 窗口</td>
+<td>本库</td>
+<td><code>pong_timeout_ms</code> = 15 s</td>
+<td>确认 Ping 之后链路还通</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2">2. 实测依据</h2>
+<p><strong>直连探针</strong>（不经本库，裸 socket 手写 WS 帧）：</p>
+<table>
+<thead>
+<tr>
+<th>发送时刻</th>
+<th>收到 Pong</th>
+<th>往返</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.0 s</td>
+<td>4.0 s</td>
+<td>4004 ms</td>
+</tr>
+<tr>
+<td>30.0 s</td>
+<td>即时</td>
+<td>~0 ms</td>
+</tr>
+<tr>
+<td>60.1 s</td>
+<td>即时</td>
+<td>~0 ms</td>
+</tr>
+</tbody>
+</table>
+<p>挂到 100 s：无 Close 帧、无服务端主动 Ping、无断开。首个 Pong 慢 4 s，说明服务端对控制帧的处理有惰性（可能批量），这是把窗口下限放在 3000 ms 的直接依据。</p>
+<p><strong>库侧探针</strong>（3.0.5 正式构建，预热 + 30 s Ping，空转 100 s，每 10 s 采样）：</p>
+<pre><code>[ 30000 ms] conn=2 task=0 pong_late=0
+[ 60001 ms] conn=2 task=0 pong_late=0
+[100001 ms] conn=2 task=0 pong_late=0
+</code></pre>
+<p>全程 <code>CONNECTED</code>，无 <code>CONN_LOST</code>、无 <code>RECONNECTED</code>。<code>pong_late=0</code> 说明 4 s 那次也没越过 5 s 的迟到阈值，15 s 窗口有充裕余量。</p>
+<h2 id="3">3. 代码变更</h2>
+<ul>
+<li><code>config.rs</code>：新增 <code>pong_timeout_ms: u64</code>，默认 15000，范围 3000–30000；新增校验“不得大于 <code>ping_interval_ms</code>”，违反返回 <code>1002</code>。</li>
+<li><code>session.rs</code>：<code>pong_timeout()</code> 改为读配置；收到 Pong 时若 <code>sent_at.elapsed() &gt; 5 s</code> 累加 <code>pong_late_count</code>。</li>
+<li><code>abi.rs</code> / <code>qwen_asr.h</code>：<code>QwenAsrStats</code> 增加 <code>pong_late_count</code>，占用原 <code>reserved[0]</code>，<strong>结构仍是 152 B</strong>，ABI 符号数不变（21）。</li>
+<li>版本：<code>3.0.4</code> → <code>3.0.5</code>，三处一致由 <code>check_version.sh</code> 断言。</li>
+</ul>
+<h2 id="4">4. 测试</h2>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单测（64 passed / 3 ignored）</td>
+<td>通过</td>
+</tr>
+<tr>
+<td><code>config_303_keys_parse_and_validate</code>（补 <code>pong_timeout_ms</code> 默认、解析、2999/30001 越界、窗口&gt;间隔）</td>
+<td>通过</td>
+</tr>
+<tr>
+<td><code>pong_timeout_is_independent_of_ping_interval</code>（50 ms 间隔 + 3000 ms 窗口，1.2 s 不得判死）</td>
+<td>通过</td>
+</tr>
+<tr>
+<td><code>pong_timeout_emits_connection_lost</code>（不回 Pong 时按窗口判死）</td>
+<td>通过</td>
+</tr>
+<tr>
+<td>黑盒 7 条（握手期喂音、收尾、pending 不跨任务、事件与 info、静默、节流、断链）</td>
+<td>全部通过</td>
+</tr>
+<tr>
+<td><code>ci.sh</code> 全量</td>
+<td>通过</td>
+</tr>
+</tbody>
+</table>
+<p>窗口独立性用例是关键：旧实现下 50 ms 间隔会在 100 ms 就判死，这条用例会立刻失败；改成配置值后 1.2 s 仍存活，证明派生关系已断开。</p>
+<h2 id="5-20">5. 判死与恢复契约（已写入设计规范 §20）</h2>
+<ol>
+<li>周期 Ping 发出后窗口内无 Pong → 判失步，走断连。</li>
+<li>发送 <code>send_text</code>/<code>send_binary</code> 直接返回写错误（连接不存在/已关闭）→ 当场判失效，不等下一轮 Ping。</li>
+<li>两条入口收敛到同一状态流转，<strong>不需要额外互斥</strong>：连接态本身是权威，<code>CONNECTING</code> 期间新发送请求排队。</li>
+<li>状态只有 <code>DISCONNECTED / CONNECTING / CONNECTED</code>（+<code>FAILED</code> 终止态）。首次握手与断后重连共用同一套流程与重试配额（默认 3 次）；发起原因只进日志，不进状态枚举。</li>
+<li>每次握手得到的是全新链路；WebSocket 无续连语义。补发只覆盖“未成功上行、且该任务未收到任何识别结果”的报文；已上行过音频的任务直接 <code>TASK_FAILED</code>。</li>
+<li>重试耗尽 → <code>FAILED</code>，上抛分类错误（认证/参数/网络/超时），由宿主决定提示方式；库不碰 UI，不缓存语音。</li>
+</ol>
+<h2 id="6">6. 风险与回退</h2>
+<ul>
+<li>15 s 比旧 60 s 激进 4 倍。若真实网络出现 Pong 常在 10–14 s 才回，会开始误重连。<code>pong_late_count</code> 就是为此准备的探针：恒为 0 说明 15 s 安全；非零且接近上沿，应放宽到 20–25 s。</li>
+<li>回退方式：把 <code>pong_timeout_ms</code> 调到 25000 即可，无需改代码。</li>
+</ul>
+<h2 id="7">7. 未做</h2>
+<ul>
+<li>静止链路 1 小时以上的长时间冒烟（下一轮）。</li>
+<li>休眠/唤醒后的半开链路验证（下一轮）。</li>
+<li>预热是否计费/占配额仍未实测，因此 <code>prewarm_connection</code> 默认仍关闭。</li>
+</ul>
+</section></main></body></html>

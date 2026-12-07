@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>切片交叉对比</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>切片交叉对比</h1>
+  <div class="sub">100/128/160 五组</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="100-ms">首块/稳态切片交叉对比：100 ms 到底快不快</h1>
+<p>日期：2026-12-05　环境：本机 release，同一 endpoint，语料复用上一轮 16 条真人录音（合计 70.7 s）</p>
+<h2 id="1">1. 五组设计</h2>
+<p>用户提出“100 vs 128、首块 100 + 稳态 160”后，实际跑成五组，因为只测“首块”无法把首块和稳态拆开：</p>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>首块</th>
+<th>稳态</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>128</td>
+<td>128</td>
+<td>基准线</td>
+</tr>
+<tr>
+<td>E</td>
+<td>100</td>
+<td>100</td>
+<td>全 100 基线（复现“100 快 10–20 ms”的说法）</td>
+</tr>
+<tr>
+<td>D</td>
+<td>100</td>
+<td>160</td>
+<td>用户提的混合线</td>
+</tr>
+<tr>
+<td>C</td>
+<td>128</td>
+<td>160</td>
+<td>混合线的对照（只变稳态）</td>
+</tr>
+<tr>
+<td>B</td>
+<td>100</td>
+<td>128</td>
+<td>只变首块的对照</td>
+</tr>
+</tbody>
+</table>
+<p>两轮交叉，顺序 A→B→C→D→E 与 E→D→B→A；每轮每组件 16 条，共 160 次任务，全部成功。配对在同一轮同一文件内做，n=32。</p>
+<h2 id="2">2. 结果</h2>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>FTL p50 / p90</th>
+<th>松手→final p50 / p90</th>
+<th>本地 p50</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A 128/128</td>
+<td><strong>940 / 1332 ms</strong></td>
+<td>270 / 327 ms</td>
+<td>23.6 µs</td>
+</tr>
+<tr>
+<td>E 100/100</td>
+<td>976 / 1369 ms</td>
+<td>268 / <strong>503</strong> ms</td>
+<td>25.8 µs</td>
+</tr>
+<tr>
+<td>D 100/160</td>
+<td>972 / 1459 ms</td>
+<td>254 / 326 ms</td>
+<td>26.0 µs</td>
+</tr>
+<tr>
+<td>C 128/160</td>
+<td>974 / 1460 ms</td>
+<td>255 / 364 ms</td>
+<td>24.5 µs</td>
+</tr>
+<tr>
+<td>B 100/128</td>
+<td>1076 / 1465 ms</td>
+<td>250 / 325 ms</td>
+<td>25.8 µs</td>
+</tr>
+</tbody>
+</table>
+<p>相对基准 A 的配对差（均值，95% CI）：</p>
+<table>
+<thead>
+<tr>
+<th>对比</th>
+<th>FTL</th>
+<th>松手→final</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>E 100/100 vs A</td>
+<td>+88.9 ms [−0.1, +177.9]</td>
+<td>+54.2 ms [+0.8, +107.7]</td>
+</tr>
+<tr>
+<td>D 100/160 vs A</td>
+<td>+61.7 ms [+43.1, +80.3]</td>
+<td>−11.7 ms [−25.9, +2.6]</td>
+</tr>
+<tr>
+<td>B 100/128 vs A</td>
+<td>+236.3 ms [+118.3, +354.3]</td>
+<td>−9.3 ms [−25.6, +6.9]</td>
+</tr>
+</tbody>
+</table>
+<p>去掉唯一异常文件（05 号，2.3 s，E 比 A 晚 1 s 出字）后，E 的 FTL 仍比 A 慢 <strong>+24.3 ms（中位 +32 ms）</strong>。也就是说，即使按最有利的剔点口径，100 ms 也没有出现“快 10–20 ms”，方向是反的。</p>
+<h2 id="3">3. 怎么解释</h2>
+<p>服务端的首个 partial 不是“收到足够音频就立刻吐”，而是按它自己的组帧/断句节奏走。128 ms 与它的内部窗口对齐；100 ms 会留下 28 ms 的残片，服务端要等下一个窗口补齐，反而多一个 tick。这解释了：</p>
+<ul>
+<li>100/100 比 128/128 慢约 25–30 ms（去掉异常值）；</li>
+<li>100 首块 + 128 稳态最差（+236 ms）：首块 100 制造错位，之后又回到 128，边界最碎；</li>
+<li>100/160 的 FTL 比 128/128 慢 62 ms，说明“首块短”救不了稳态窗口不对齐。</li>
+</ul>
+<p>final 侧，100/100 的 p90 是 503 ms，而 128/128 是 327 ms。100 ms 块数更多，收尾时服务端要排空更多小包，尾部抖动更大。</p>
+<h2 id="4">4. 结论与建议</h2>
+<ol>
+<li><strong>“100 ms 比 128 ms 快 10–20 ms”在这批真人语料上没有复现，方向相反</strong>（约慢 25–30 ms，剔除异常值后）。</li>
+<li><strong>首块 100 + 稳态 160 也不是优化</strong>：FTL 比 128/128 慢 62 ms（CI 明确为正），只是 final 中位持平。</li>
+<li>128/128 在 FTL 与 final p90 上都最好，且实现最简单。建议默认保持 128，不再为首块单独做短块分支。</li>
+<li>若以后要再争论 100 ms，应该换一个能直接观测“服务端首包到达”的口径（例如抓包看首个下行 partial 的时刻），而不是继续用端到端 FTL 猜。</li>
+</ol>
+<h2 id="5">5. 边界</h2>
+<ul>
+<li>n=16×2 轮/组，配对 32 对；FTL 受服务端断句影响呈离散跳变（约 30/130/530 ms 台阶），只能判断 20 ms 以上差异。</li>
+<li>有 1 条异常（05 号），同时给了剔除后的数；不剔除时 E 的均值 +89 ms，剔除后 +24 ms，两种口径都不支持“100 更快”。</li>
+<li>只测时延，未评 WER；所有 160 次任务均成功。</li>
+<li>数据：<code>results/voice-stack-3.0.4-切片交叉对比.csv</code>；脚本沿用 <code>tools/bench_real.c</code>（<code>FRAME_MS</code> 控制稳态帧长）。</li>
+</ul>
+</section></main></body></html>

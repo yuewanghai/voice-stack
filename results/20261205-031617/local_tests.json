@@ -1,0 +1,260 @@
+{
+  "passed": 59,
+  "failed": 0,
+  "ignored": 3,
+  "tests": [
+    {
+      "test": "input::resample::bench_block_matrix",
+      "status": "ignored"
+    },
+    {
+      "test": "input::resample::probe_lag_vs_duration",
+      "status": "ignored"
+    },
+    {
+      "test": "input::resample::tests::downmix_averages_and_clips",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::passthrough_is_bit_exact_and_zero_latency",
+      "status": "ok"
+    },
+    {
+      "test": "backfill_matrix",
+      "status": "ok"
+    },
+    {
+      "test": "config_defaults_to_128ms_frame_and_derived_capacity",
+      "status": "ok"
+    },
+    {
+      "test": "config_explicit_capacity_wins_over_frame_tier",
+      "status": "ok"
+    },
+    {
+      "test": "config_frame_tier_rescales_capacity",
+      "status": "ok"
+    },
+    {
+      "test": "config_hot_update_frame_tier_rescales_auto_capacity",
+      "status": "ok"
+    },
+    {
+      "test": "config_hot_update_merges_partial_fields",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_auth_field_on_hot_update",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_bad_vad_model",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_invalid_endpoint",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::reset_clears_counters",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_silence_out_of_range",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_threshold_out_of_range",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_too_many_language_hints",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_type_mismatch",
+      "status": "ok"
+    },
+    {
+      "test": "config_rejects_unsupported_frame_tier",
+      "status": "ok"
+    },
+    {
+      "test": "config_valid_minimal",
+      "status": "ok"
+    },
+    {
+      "test": "config_ws_non_loopback_rejected_loopback_ok",
+      "status": "ok"
+    },
+    {
+      "test": "context_keeps_last_five_per_role_and_order",
+      "status": "ok"
+    },
+    {
+      "test": "context_truncates_when_total_chars_exceed_limit",
+      "status": "ok"
+    },
+    {
+      "test": "error_code_mapping",
+      "status": "ok"
+    },
+    {
+      "test": "parse_heartbeat_without_sentence",
+      "status": "ok"
+    },
+    {
+      "test": "parse_result_intermediate_and_final",
+      "status": "ok"
+    },
+    {
+      "test": "parse_task_failed_code_message",
+      "status": "ok"
+    },
+    {
+      "test": "parse_task_failed_header_error_fields",
+      "status": "ok"
+    },
+    {
+      "test": "parse_task_finished_usage",
+      "status": "ok"
+    },
+    {
+      "test": "parse_task_started",
+      "status": "ok"
+    },
+    {
+      "test": "parse_unknown_event_errors",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::flush_emits_remaining_tail",
+      "status": "ok"
+    },
+    {
+      "test": "queue_drop_newest_rejects_new_frame",
+      "status": "ok"
+    },
+    {
+      "test": "queue_drop_oldest_replaces_head",
+      "status": "ok"
+    },
+    {
+      "test": "queue_enqueue_when_not_full",
+      "status": "ok"
+    },
+    {
+      "test": "queue_reject_errors_when_full",
+      "status": "ok"
+    },
+    {
+      "test": "queue_startup_keeps_head_even_under_drop_oldest",
+      "status": "ok"
+    },
+    {
+      "test": "queue_stats_track_drop_oldest_and_reject",
+      "status": "ok"
+    },
+    {
+      "test": "real_wss_smoke_gated_by_env",
+      "status": "ignored"
+    },
+    {
+      "test": "input::resample::tests::streaming_latency_within_budget",
+      "status": "ok"
+    },
+    {
+      "test": "stats_abi_prefix_contract_and_error_codes",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::output_length_matches_theory_for_both_main_rates",
+      "status": "ok"
+    },
+    {
+      "test": "stats_zero_on_gate_rejected_feed",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::stopband_rejection_meets_45db",
+      "status": "ok"
+    },
+    {
+      "test": "input::resample::tests::passband_is_flat_to_7k",
+      "status": "ok"
+    },
+    {
+      "test": "connect_failure_emits_connection_lost",
+      "status": "ok"
+    },
+    {
+      "test": "close_frame_reason_recorded_in_last_error",
+      "status": "ok"
+    },
+    {
+      "test": "free_quit_fallback_exits_when_command_channel_full",
+      "status": "ok"
+    },
+    {
+      "test": "local_ws_handshake_succeeds",
+      "status": "ok"
+    },
+    {
+      "test": "concurrent_feed_and_snapshot_no_deadlock",
+      "status": "ok"
+    },
+    {
+      "test": "end_to_end_via_mock",
+      "status": "ok"
+    },
+    {
+      "test": "stats_track_buffered_sent_and_usage_duration",
+      "status": "ok"
+    },
+    {
+      "test": "feed_and_cancel_race_leaks_no_frame",
+      "status": "ok"
+    },
+    {
+      "test": "pong_timeout_emits_connection_lost",
+      "status": "ok"
+    },
+    {
+      "test": "stale_task_id_events_are_dropped",
+      "status": "ok"
+    },
+    {
+      "test": "connect_timeout_marks_failed_not_connecting",
+      "status": "ok"
+    },
+    {
+      "test": "keepalive_disabled_emits_no_ping",
+      "status": "ok"
+    },
+    {
+      "test": "keepalive_ping_fires_under_continuous_traffic",
+      "status": "ok"
+    },
+    {
+      "test": "invalid_config_connect_error_resets_failed_no_reconnect",
+      "status": "ok"
+    },
+    {
+      "test": "local_ws_401_is_auth_failed_no_reconnect",
+      "status": "ok"
+    },
+    {
+      "test": "cancel_during_handshake_aborts_connecting",
+      "status": "ok"
+    },
+    {
+      "test": "cancel_clears_pending_reconnect",
+      "status": "ok"
+    }
+  ],
+  "raw_tail": [
+    "    Finished `release` profile [optimized] target(s) in 1.11s",
+    "     Running unittests src/lib.rs (target/release/build/qwen-asr-core/ffe007dca129fa5c/out/qwen_asr-ffe007dca129fa5c)",
+    "   Doc-tests qwen_asr"
+  ]
+}

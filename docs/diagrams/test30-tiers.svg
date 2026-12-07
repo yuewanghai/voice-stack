@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="700" viewBox="0 0 1240 700" role="img" aria-label="3.0 三层测试结构与触发频次">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+
+<style>
+  .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+  .s  { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+  .m  { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+  .cap{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+  .lbl{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  .warn{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+</style>
+</defs>
+<rect x="0" y="0" width="1240" height="700" fill="#ffffff"/>
+<text x="40" y="46" class="tb" text-anchor="start" font-size="21">图 1　三层测试结构与触发频次</text>
+<rect x="40" y="84" width="900" height="156" rx="12" fill="#f4f7fd" stroke="#c9d2e3"/>
+<rect x="40" y="84" width="6" height="156" rx="3" fill="#2563d8"/>
+<rect x="62" y="102" width="48" height="26" rx="6" fill="#2563d8"/>
+<text x="86" y="120" class="tb" text-anchor="middle" fill="#ffffff" font-size="14">T0</text>
+<text x="126" y="120" class="tb" text-anchor="start" font-size="16">门禁　Gate</text>
+<text x="126" y="142" class="s" text-anchor="start">每次提交跑，纯本地、零云端调用</text>
+<text x="126" y="162" class="s" text-anchor="start">· 斜坡样本守恒（含 gate 并发）</text>
+<text x="126" y="183" class="s" text-anchor="start">· 极短语音残块 80–300 ms</text>
+<text x="126" y="204" class="s" text-anchor="start">· 参数校验 1012 / 1013</text>
+<text x="126" y="225" class="s" text-anchor="start">· 句柄与资源守恒 10⁴ 次</text>
+<text x="446" y="162" class="s" text-anchor="start">· 差分四量（对 2.0.4）</text>
+<text x="446" y="183" class="s" text-anchor="start">· 事件守恒 / 状态机幂等</text>
+<text x="446" y="204" class="s" text-anchor="start">· 格式热切换</text>
+<line x1="790" y1="98" x2="790" y2="226" stroke="#d7dfec" stroke-dasharray="3 3"/>
+<text x="810" y="120" class="lbl" text-anchor="start">成本</text>
+<text x="870" y="120" class="s" text-anchor="start">分钟级</text>
+<text x="810" y="146" class="lbl" text-anchor="start">频次</text>
+<text x="870" y="146" class="s" text-anchor="start">每次提交</text>
+<text x="810" y="172" class="lbl" text-anchor="start">归属</text>
+<text x="870" y="172" class="s" text-anchor="start">库</text>
+<rect x="40" y="252" width="900" height="156" rx="12" fill="#f4f7fd" stroke="#c9d2e3"/>
+<rect x="40" y="252" width="6" height="156" rx="3" fill="#1f3a6e"/>
+<rect x="62" y="270" width="48" height="26" rx="6" fill="#1f3a6e"/>
+<text x="86" y="288" class="tb" text-anchor="middle" fill="#ffffff" font-size="14">T1</text>
+<text x="126" y="288" class="tb" text-anchor="start" font-size="16">性能与补发　Benchmark</text>
+<text x="126" y="310" class="s" text-anchor="start">真实时钟、少量上云，每版本一次</text>
+<text x="126" y="330" class="s" text-anchor="start">· 块长 × 回调周期矩阵</text>
+<text x="126" y="351" class="s" text-anchor="start">· 延迟预算分解</text>
+<text x="126" y="372" class="s" text-anchor="start">· 冷 / 热连接首字</text>
+<text x="126" y="393" class="s" text-anchor="start">· 握手积压补发矩阵</text>
+<text x="446" y="330" class="s" text-anchor="start">· 门控 3 s 边界</text>
+<text x="446" y="351" class="s" text-anchor="start">· ±200 ppm 漂移 30 min</text>
+<text x="446" y="372" class="s" text-anchor="start">· 回调线程劣化</text>
+<line x1="790" y1="266" x2="790" y2="394" stroke="#d7dfec" stroke-dasharray="3 3"/>
+<text x="810" y="288" class="lbl" text-anchor="start">成本</text>
+<text x="870" y="288" class="s" text-anchor="start">小时级</text>
+<text x="810" y="314" class="lbl" text-anchor="start">频次</text>
+<text x="870" y="314" class="s" text-anchor="start">每版本一次</text>
+<text x="810" y="340" class="lbl" text-anchor="start">归属</text>
+<text x="870" y="340" class="s" text-anchor="start">库</text>
+<rect x="40" y="420" width="900" height="156" rx="12" fill="#f4f7fd" stroke="#c9d2e3"/>
+<rect x="40" y="420" width="6" height="156" rx="3" fill="#7c5cff"/>
+<rect x="62" y="438" width="48" height="26" rx="6" fill="#7c5cff"/>
+<text x="86" y="456" class="tb" text-anchor="middle" fill="#ffffff" font-size="14">T2</text>
+<text x="126" y="456" class="tb" text-anchor="start" font-size="16">输入法场景　Scenario</text>
+<text x="126" y="478" class="s" text-anchor="start">需要点、需要宿主配合，发布前做</text>
+<text x="126" y="498" class="s" text-anchor="start">· 按键与会话生命周期</text>
+<text x="126" y="519" class="s" text-anchor="start">· 上屏与编辑（含退格回插）</text>
+<text x="126" y="540" class="s" text-anchor="start">· 设备热插拔 / 96k 设备</text>
+<text x="126" y="561" class="s" text-anchor="start">· 常驻资源 4 h · 2000 次会话</text>
+<text x="446" y="498" class="s" text-anchor="start">· 断网与降级</text>
+<text x="446" y="519" class="s" text-anchor="start">· 感知体验</text>
+<line x1="790" y1="434" x2="790" y2="562" stroke="#d7dfec" stroke-dasharray="3 3"/>
+<text x="810" y="456" class="lbl" text-anchor="start">成本</text>
+<text x="870" y="456" class="s" text-anchor="start">人日级</text>
+<text x="810" y="482" class="lbl" text-anchor="start">频次</text>
+<text x="870" y="482" class="s" text-anchor="start">发布前</text>
+<text x="810" y="508" class="lbl" text-anchor="start">归属</text>
+<text x="870" y="508" class="s" text-anchor="start">宿主 + 库</text>
+<rect x="40" y="626" width="900" height="42" rx="10" fill="#f7fafc" stroke="#c9d2e3"/>
+<text x="56" y="652" class="s" text-anchor="start">分层判据：能在 cargo test 里自动判定的进 T0；需要真实时钟或真实网络的进 T1；需要人点或宿主配合的进 T2。</text>
+<rect x="966" y="84" width="234" height="420" rx="12" fill="#fffaf0" stroke="#e6d5b8"/>
+<text x="986" y="116" class="tb" text-anchor="start">三条原则</text>
+<text x="986" y="156" class="lbl" text-anchor="start">阈值先测后定</text>
+<text x="986" y="178" class="s" text-anchor="start">先拿噪声底，再留 2× 余量</text>
+<text x="986" y="220" class="lbl" text-anchor="start">成本分开</text>
+<text x="986" y="242" class="s" text-anchor="start">性能矩阵本地跑</text>
+<text x="986" y="262" class="s" text-anchor="start">质量矩阵少量上云</text>
+<text x="986" y="304" class="lbl" text-anchor="start">责任分开</text>
+<text x="986" y="326" class="s" text-anchor="start">库的失败与宿主</text>
+<text x="986" y="346" class="s" text-anchor="start">的失败不混一张表</text>
+</svg>

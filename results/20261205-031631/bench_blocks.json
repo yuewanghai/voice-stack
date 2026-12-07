@@ -1,0 +1,246 @@
+{
+  "blocks": [
+    {
+      "rate": 48000.0,
+      "block": 1600.0,
+      "blocks": 99.0,
+      "per_block_us_p50": 17.1,
+      "p99": 25.6,
+      "max": 54.0,
+      "total_ms": 1.92,
+      "rtf": 0.0002,
+      "first_block_ms": 0.1,
+      "latency_blk": 477.0
+    },
+    {
+      "rate": 48000.0,
+      "block": 2048.0,
+      "blocks": 77.0,
+      "per_block_us_p50": 22.7,
+      "p99": 32.7,
+      "max": 37.4,
+      "total_ms": 1.9,
+      "rtf": 0.0002,
+      "first_block_ms": 0.0,
+      "latency_blk": 477.0
+    },
+    {
+      "rate": 44100.0,
+      "block": 1600.0,
+      "blocks": 99.0,
+      "per_block_us_p50": 13.4,
+      "p99": 31.7,
+      "max": 51.9,
+      "total_ms": 1.58,
+      "rtf": 0.0002,
+      "first_block_ms": 0.1,
+      "latency_blk": 202.0
+    },
+    {
+      "rate": 44100.0,
+      "block": 2048.0,
+      "blocks": 78.0,
+      "per_block_us_p50": 17.9,
+      "p99": 23.9,
+      "max": 39.0,
+      "total_ms": 1.37,
+      "rtf": 0.0001,
+      "first_block_ms": 0.0,
+      "latency_blk": 202.0
+    },
+    {
+      "rate": 16000.0,
+      "block": 1600.0,
+      "blocks": 100.0,
+      "per_block_us_p50": 2.7,
+      "p99": 2.7,
+      "max": 2.9,
+      "total_ms": 0.28,
+      "rtf": 0.0,
+      "first_block_ms": 0.0,
+      "latency_blk": 0.0
+    },
+    {
+      "rate": 16000.0,
+      "block": 2048.0,
+      "blocks": 78.0,
+      "per_block_us_p50": 3.5,
+      "p99": 3.6,
+      "max": 6.2,
+      "total_ms": 0.29,
+      "rtf": 0.0,
+      "first_block_ms": 0.0,
+      "latency_blk": 0.0
+    }
+  ],
+  "lag": [
+    {
+      "rate": 48000,
+      "chunk_ms": 10,
+      "secs": 10,
+      "lag": 477,
+      "out": 159523
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 10,
+      "secs": 30,
+      "lag": 453,
+      "out": 479547
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 10,
+      "secs": 60,
+      "lag": 417,
+      "out": 959583
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 10,
+      "secs": 120,
+      "lag": 345,
+      "out": 1919655
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 20,
+      "secs": 10,
+      "lag": 477,
+      "out": 159523
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 20,
+      "secs": 30,
+      "lag": 453,
+      "out": 479547
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 20,
+      "secs": 60,
+      "lag": 417,
+      "out": 959583
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 20,
+      "secs": 120,
+      "lag": 345,
+      "out": 1919655
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 100,
+      "secs": 10,
+      "lag": 477,
+      "out": 159523
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 100,
+      "secs": 30,
+      "lag": 453,
+      "out": 479547
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 100,
+      "secs": 60,
+      "lag": 417,
+      "out": 959583
+    },
+    {
+      "rate": 48000,
+      "chunk_ms": 100,
+      "secs": 120,
+      "lag": 345,
+      "out": 1919655
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 10,
+      "secs": 10,
+      "lag": 202,
+      "out": 159798
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 10,
+      "secs": 30,
+      "lag": 602,
+      "out": 479398
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 10,
+      "secs": 60,
+      "lag": 124,
+      "out": 959876
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 10,
+      "secs": 120,
+      "lag": 245,
+      "out": 1919755
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 20,
+      "secs": 10,
+      "lag": 202,
+      "out": 159798
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 20,
+      "secs": 30,
+      "lag": 602,
+      "out": 479398
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 20,
+      "secs": 60,
+      "lag": 124,
+      "out": 959876
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 20,
+      "secs": 120,
+      "lag": 245,
+      "out": 1919755
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 100,
+      "secs": 10,
+      "lag": 202,
+      "out": 159798
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 100,
+      "secs": 30,
+      "lag": 602,
+      "out": 479398
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 100,
+      "secs": 60,
+      "lag": 124,
+      "out": 959876
+    },
+    {
+      "rate": 44100,
+      "chunk_ms": 100,
+      "secs": 120,
+      "lag": 245,
+      "out": 1919755
+    }
+  ]
+}

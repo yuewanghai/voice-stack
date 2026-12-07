@@ -1,0 +1,9 @@
+/* Linux ELF 符号导出白名单：仅对外暴露 qwen_asr_* 符号，
+   其余 Rust 内部符号与传递依赖符号全部隐藏，避免污染宿主命名空间。
+   用法见 build.rs（链接期 -Wl,--version-script）。 */
+{
+    global:
+        qwen_asr_*;
+    local:
+        *;
+};

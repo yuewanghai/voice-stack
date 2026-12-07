@@ -1,0 +1,7 @@
+voice-stack 2.0.2 许可证索引
+
+- audio-preprocessor: MIT（见 src/audio-preprocessor/Cargo.toml）
+- qwen-asr-core: Proprietary（见 src/qwen-asr-core/Cargo.toml）
+- Silero VAD 模型权重: MIT（内嵌于 libaudio_preprocessor.so.1，重分发须保留版权与许可原文）
+- libfvad: BSD-3-Clause（见 src/audio-preprocessor/vendor/libfvad/）
+- onnxruntime: MIT，系统依赖，本包不重分发

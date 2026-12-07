@@ -1,0 +1,816 @@
+//! qwen-capture：PipeWire 采集 → ring → 16k/mono/s16 → `qwen_asr_feed_pcm`。
+//!
+//! 依赖方向是单向的：本库引用 `qwen_asr*` 句柄（裸指针，不持有所有权），
+//! `qwen-asr-core` 不引用本库。`qwen_asr_feed_pcm` 用 `dlsym(RTLD_DEFAULT)` 解析，
+//! 因此**不产生 DT_NEEDED**，两个 `.so` 的加载顺序无关；解不到就返回 `1011`，
+//! 不会出现"开了麦但没人收"的半死状态。
+//!
+//! 控制线独立：宿主发 `dispatch(start)` 给 ASR、发 `begin` 给采集层，两者无先后约束。
+//! `begin` 先发生时 `feed_pcm` 返回 1003，帧被拒且**不推进读指针**，音频留在 ring 里
+//! 等任务起来——这就是 pre-roll 的全部意义。
+
+pub mod pw;
+pub mod ring;
+
+use std::ffi::{c_char, c_int, c_void, CStr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use ring::Ring;
+
+/* ------------------------------------------------------------------ 错误码 */
+
+pub const OK: c_int = 0;
+pub const ERR_INVALID_HANDLE: c_int = 1001;
+pub const ERR_INVALID_CONFIG: c_int = 1002;
+pub const ERR_INVALID_STATE: c_int = 1003;
+pub const ERR_INTERNAL: c_int = 1010;
+pub const ERR_ABI_MISMATCH: c_int = 1011;
+pub const ERR_CAPTURE_UNAVAILABLE: c_int = 2001;
+pub const ERR_CAPTURE_PERMISSION_DENIED: c_int = 2002;
+
+/// drain 线程单块上限（16k 下 2048 = 128 ms）。只是防止单次喂太多，
+/// 与上行帧长无关；ASR 侧负责把任意字节数攒成整帧。
+const DRAIN_CHUNK: usize = 2048;
+const DRAIN_IDLE_MS: u64 = 2;
+const DRAIN_BACKOFF_MS: u64 = 5;
+
+/* ------------------------------------------------------------- 配置与状态 */
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResamplerKind {
+    /// vendored soxr HQ，在采集层自己做 设备率→16k。
+    Sw,
+    /// 交给 pipewire-pulse，声明 16k stream 让 graph 转换（experimental，当前未实现）。
+    Pw,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cfg {
+    pub ring_ms: u32,
+    pub preroll_ms: u32,
+    /// 松键后额外采集并投喂的时长。0 表示只投喂 ring 里已有的残留。
+    pub tail_ms: u32,
+    pub resampler: ResamplerKind,
+}
+
+impl Default for Cfg {
+    fn default() -> Self {
+        Cfg {
+            ring_ms: 1024,
+            preroll_ms: 256,
+            tail_ms: 256,
+            resampler: ResamplerKind::Sw,
+        }
+    }
+}
+
+impl Cfg {
+    /// 严格校验：未知字段、类型不符、取值越界一律 1002。
+    ///
+    /// 不做"非法值静默降级为默认"——那是已经否决过的做法。配置写错了必须当场知道。
+    pub fn parse(json: Option<&str>) -> Result<Cfg, String> {
+        let Some(text) = json else {
+            return Ok(Cfg::default());
+        };
+        if text.trim().is_empty() {
+            return Ok(Cfg::default());
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| format!("JSON 解析失败: {e}"))?;
+        let obj = v.as_object().ok_or_else(|| "配置必须是 JSON 对象".to_string())?;
+
+        let mut cfg = Cfg::default();
+
+        for k in obj.keys() {
+            if !matches!(
+                k.as_str(),
+                "ring_ms" | "preroll_ms" | "tail_ms" | "resampler" | "target_rate" | "target_channels"
+                    | "target_format"
+            ) {
+                return Err(format!("未知配置项 {k}"));
+            }
+        }
+
+        if let Some(x) = obj.get("ring_ms") {
+            let ms = x.as_u64().ok_or("ring_ms 必须是整数")? as u32;
+            let samples = ms as u64 * 16; // 16kHz 下 1ms = 16 样本
+            if samples < 1600 || !samples.is_power_of_two() {
+                return Err(format!(
+                    "ring_ms={ms} 非法：16k 下必须是 2 的幂样本数且 >=100ms（1024 合法，640 不合法）"
+                ));
+            }
+            cfg.ring_ms = ms;
+        }
+
+        // 内部按 32 ms 网格取整（16k×32ms = 512 样本，≈ soxr 输出一簇）。
+        // 不报错、不静默改成默认值：取整后的真实值会出现在 stats 里。
+        if let Some(x) = obj.get("preroll_ms") {
+            let ms = x.as_u64().ok_or("preroll_ms 必须是整数")? as u32;
+            if ms > cfg.ring_ms {
+                return Err(format!("preroll_ms={ms} 不能大于 ring_ms={}", cfg.ring_ms));
+            }
+            cfg.preroll_ms = (ms / 32) * 32;
+        }
+
+        if let Some(x) = obj.get("tail_ms") {
+            let ms = x.as_u64().ok_or("tail_ms 必须是整数")? as u32;
+            if ms > 640 {
+                return Err(format!("tail_ms={ms} 超出 0–640"));
+            }
+            cfg.tail_ms = (ms / 32) * 32;
+        }
+
+        if let Some(x) = obj.get("resampler") {
+            let s = x.as_str().ok_or("resampler 必须是字符串")?;
+            cfg.resampler = match s {
+                "sw" => ResamplerKind::Sw,
+                // "pw" 在契约里保留，但当前构建没实现：显式拒绝，不静默按 sw 跑。
+                "pw" => return Err("resampler=\"pw\" 在当前构建未实现，请用 \"sw\"".into()),
+                other => return Err(format!("resampler=\"{other}\" 未知，只接受 \"sw\" / \"pw\"")),
+            };
+        }
+
+        if let Some(x) = obj.get("target_rate") {
+            if x.as_u64() != Some(16_000) {
+                return Err("4.0 只支持 target_rate=16000".into());
+            }
+        }
+        if let Some(x) = obj.get("target_channels") {
+            if x.as_u64() != Some(1) {
+                return Err("4.0 只支持 target_channels=1".into());
+            }
+        }
+        if let Some(x) = obj.get("target_format") {
+            if x.as_str() != Some("s16") {
+                return Err("4.0 只支持 target_format=\"s16\"".into());
+            }
+        }
+
+        Ok(cfg)
+    }
+}
+
+/* ------------------------------------------------------------------ 内核 */
+
+pub struct Capture {
+    ring: Arc<Ring>,
+    cfg: Cfg,
+    /// 绑定的 ASR 句柄（裸指针存成 usize）。
+    bound: AtomicUsize,
+    /// `qwen_asr_feed_pcm` 地址，begin 时解析一次。
+    feed_fn: AtomicUsize,
+    /// 阀门：false 时 RT 回调直接丢帧。
+    active: Arc<AtomicBool>,
+    recording: AtomicBool,
+    /// end 之后、真正关麦之前的收尾窗口（由 drain 线程完成）。
+    ending: AtomicBool,
+    state: AtomicI32,
+    neg_rate: AtomicU64,
+    neg_channels: AtomicU64,
+    task: Mutex<String>,
+    last_error: Mutex<String>,
+    backend: Mutex<Option<pw::Resampler>>,
+    drain: Mutex<Option<JoinHandle<()>>>,
+    stop_drain: Arc<AtomicBool>,
+    counters: Arc<Counters>,
+}
+
+#[derive(Default)]
+struct Counters {
+    fed_bytes: Arc<AtomicU64>,
+    rejected_bytes: Arc<AtomicU64>,
+    dropped_bytes: Arc<AtomicU64>,
+    /// 本次 begin 实际可回捞的 pre-roll 时长（ms）。
+    preroll_ms: Arc<AtomicU64>,
+    /// PipeWire 掉队 / 重采样失败次数。
+    xruns: Arc<AtomicU64>,
+    /// 诊断：soxr 返回错误 / 输出为 0 / 截断样本数。与 xruns 分开，便于定位。
+    diag_rc_err: Arc<AtomicU64>,
+    diag_zero: Arc<AtomicU64>,
+    diag_clip: Arc<AtomicU64>,
+    diag_frames_in: Arc<AtomicU64>,
+    diag_cb: Arc<AtomicU64>,
+    diag_frames_max: Arc<AtomicU64>,
+}
+
+impl Capture {
+    pub fn new(cfg: Cfg) -> Self {
+        let cap_samples = (cfg.ring_ms as usize) * 16;
+        Capture {
+            ring: Arc::new(Ring::new(cap_samples)),
+            cfg,
+            bound: AtomicUsize::new(0),
+            feed_fn: AtomicUsize::new(0),
+            active: Arc::new(AtomicBool::new(true)),
+            recording: AtomicBool::new(false),
+            ending: AtomicBool::new(false),
+            state: AtomicI32::new(0),
+            neg_rate: AtomicU64::new(0),
+            neg_channels: AtomicU64::new(0),
+            task: Mutex::new(String::from("default")),
+            last_error: Mutex::new(String::new()),
+            backend: Mutex::new(None),
+            drain: Mutex::new(None),
+            stop_drain: Arc::new(AtomicBool::new(false)),
+            counters: Arc::default(),
+        }
+    }
+
+    pub fn cfg(&self) -> Cfg {
+        self.cfg
+    }
+
+    pub fn ring(&self) -> &Arc<Ring> {
+        &self.ring
+    }
+
+    /// 生产者入口（测试直接注入；真实路径由 PipeWire 回调驱动）。返回丢弃样本数。
+    pub fn push_pcm(&self, pcm: &[i16]) -> u64 {
+        if !self.active.load(Ordering::Relaxed) {
+            self.counters
+                .dropped_bytes
+                .fetch_add((pcm.len() * 2) as u64, Ordering::Relaxed);
+            return pcm.len() as u64;
+        }
+        let d = self.ring.write(pcm);
+        self.counters.dropped_bytes.fetch_add(d * 2, Ordering::Relaxed);
+        d
+    }
+
+    /// 消费者单步：取一帧交给 `feed`（模拟 `qwen_asr_feed_pcm`）。成功才 commit。
+    pub fn pump_once(
+        &self,
+        frame_samples: usize,
+        mut feed: impl FnMut(&[i16]) -> Option<c_int>,
+    ) -> PumpOutcome {
+        if self.bound.load(Ordering::Acquire) == 0 {
+            return PumpOutcome::NoTarget;
+        }
+        let mut scratch = vec![0i16; frame_samples];
+        let n = self.ring.peek(&mut scratch);
+        if n == 0 {
+            return PumpOutcome::RingEmpty;
+        }
+        match feed(&scratch[..n]) {
+            None => {
+                self.ring.commit(n);
+                self.counters
+                    .fed_bytes
+                    .fetch_add((n * 2) as u64, Ordering::Relaxed);
+                PumpOutcome::Fed(n)
+            }
+            Some(rc) => {
+                self.counters
+                    .rejected_bytes
+                    .fetch_add((n * 2) as u64, Ordering::Relaxed);
+                PumpOutcome::Rejected { rc, samples: n }
+            }
+        }
+    }
+
+    fn end_impl(&self) -> c_int {
+        if !self.recording.swap(false, Ordering::AcqRel) {
+            self.ring.clear();
+            return OK;
+        }
+        // 松键后先留 tail_ms：drain 线程继续采、继续喂，把尾音收进来。
+        // 这段是有界的（默认 256 ms），调用方应放在工作线程，别占 UI 主线程。
+        if self.cfg.tail_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(self.cfg.tail_ms as u64));
+        }
+        // 再停 drain、停流：停流之后不会再有新样本，剩下的 ring 残留由 flush 喂完。
+        self.stop_drain.store(true, Ordering::Release);
+        if let Some(h) = self.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = h.join();
+        }
+        if let Some(mut b) = self.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            b.stop();
+        }
+        self.flush_ring();
+        self.ring.clear();
+        self.state.store(0, Ordering::Release);
+        OK
+    }
+
+    /// 兼容旧调用点：同步 end 之后没有异步收尾需要等。
+    fn finish_ending(&self) {}
+
+    /// 把 ring 里已经采到、还没被 ASR 取走的样本喂完（有界：最多一个 ring）。
+    fn flush_ring(&self) {
+        let asr = self.bound.load(Ordering::Acquire);
+        let d = self.feed_fn.load(Ordering::Acquire);
+        if asr == 0 || d == 0 {
+            return;
+        }
+        let f: FeedFn = unsafe { std::mem::transmute::<usize, FeedFn>(d) };
+        let mut buf = vec![0i16; 2048];
+        loop {
+            let n = self.ring.peek(&mut buf);
+            if n == 0 {
+                break;
+            }
+            let rc = unsafe { f(asr as *mut c_void, buf.as_ptr() as *const u8, n * 2) };
+            if rc != 0 {
+                self.counters
+                    .rejected_bytes
+                    .fetch_add((n * 2) as u64, Ordering::Relaxed);
+                break;
+            }
+            self.ring.commit(n);
+            self.counters
+                .fed_bytes
+                .fetch_add((n * 2) as u64, Ordering::Relaxed);
+        }
+    }
+
+    fn set_active_impl(&self, on: bool) -> c_int {
+        let was = self.active.swap(on, Ordering::AcqRel);
+        if !was && on {
+            // 恢复：先清 ring 再恢复写入，否则暂停期的陈旧音频会混进新句子开头。
+            self.ring.clear();
+        }
+        OK
+    }
+
+    fn set_error(&self, msg: &str) {
+        if let Ok(mut e) = self.last_error.lock() {
+            e.clear();
+            e.push_str(msg);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn bind_for_test(&self, asr_raw: usize) {
+        self.bound.store(asr_raw, Ordering::Release);
+    }
+
+    #[doc(hidden)]
+    pub fn set_feed_for_test(&self, f: usize) {
+        self.feed_fn.store(f, Ordering::Release);
+    }
+
+    pub fn set_active(&self, on: bool) -> c_int {
+        self.set_active_impl(on)
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub fn stats_json(&self) -> String {
+        let fill_ms = self.ring.available() / 16;
+        let state = match self.state.load(Ordering::Acquire) {
+            1 => "running",
+            _ => "idle",
+        };
+        let err = self.last_error.lock().map(|e| e.clone()).unwrap_or_default();
+        let diag = format!(
+            "\"diag\":{{\"rc_err\":{},\"zero_out\":{},\"clipped\":{},\"cb\":{},\"frames_in\":{},\"frames_max\":{}}}",
+            self.counters.diag_rc_err.load(Ordering::Relaxed),
+            self.counters.diag_zero.load(Ordering::Relaxed),
+            self.counters.diag_clip.load(Ordering::Relaxed),
+            self.counters.diag_cb.load(Ordering::Relaxed),
+            self.counters.diag_frames_in.load(Ordering::Relaxed),
+            self.counters.diag_frames_max.load(Ordering::Relaxed),
+        );
+        format!(
+            "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"fed_bytes\":{},\"rejected_bytes\":{},\
+             \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"stream_state\":\"{}\",\
+             \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
+             \"last_error\":\"{}\",{}}}",
+            fill_ms,
+            self.counters.preroll_ms.load(Ordering::Relaxed),
+            self.counters.fed_bytes.load(Ordering::Relaxed),
+            self.counters.rejected_bytes.load(Ordering::Relaxed),
+            self.counters.dropped_bytes.load(Ordering::Relaxed),
+            self.counters.xruns.load(Ordering::Relaxed),
+            self.active.load(Ordering::Relaxed) as u8,
+            state,
+            self.neg_rate.load(Ordering::Relaxed),
+            self.neg_channels.load(Ordering::Relaxed),
+            match self.cfg.resampler {
+                ResamplerKind::Sw => "sw",
+                ResamplerKind::Pw => "pw",
+            },
+            self.task.lock().map(|t| t.clone()).unwrap_or_default(),
+            err.replace('"', "'"),
+            diag,
+        )
+    }
+}
+
+/// `begin` 需要 `Arc<Capture>` 以便交给 drain 线程，所以它是自由函数而不是方法。
+fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
+    let s: &Capture = arc;
+
+    // 上一次 end 的 tail 窗口可能还没收完：先 join，避免两条采集流并存。
+    s.finish_ending();
+
+    if s.recording.load(Ordering::Acquire) {
+        return ERR_INVALID_STATE;
+    }
+    if s.bound.load(Ordering::Acquire) == 0 {
+        return ERR_INVALID_STATE;
+    }
+    if s.cfg.resampler != ResamplerKind::Sw {
+        return ERR_INVALID_CONFIG;
+    }
+
+    // 1. 解析喂帧入口。必须在开麦之前——开了麦却没人消费，ring 立刻绕圈。
+    let feed = resolve_feed_fn();
+    if feed == 0 {
+        s.set_error("链上没有 qwen_asr_feed_pcm（ASR 库未加载或版本不匹配）");
+        return ERR_ABI_MISMATCH;
+    }
+    s.feed_fn.store(feed, Ordering::Release);
+
+    if let Ok(mut t) = s.task.lock() {
+        *t = if task.is_empty() {
+            "default".to_string()
+        } else {
+            task.chars().take(63).collect()
+        };
+    }
+    s.set_error("");
+
+    // 2. 开麦。按下时解析当前默认源并钉住它：跟随默认源会让设备拔插被 PipeWire
+    // 静默转接，流状态不报错，1014 永远触发不了。
+    let name = format!("qwen-capture-{}", std::process::id());
+    let target = default_source_name();
+    let mut backend = match pw::Resampler::start(
+        &name,
+        target.as_deref(),
+        s.ring.clone(),
+        s.active.clone(),
+        s.counters.dropped_bytes.clone(),
+        s.counters.xruns.clone(),
+        s.counters.diag_rc_err.clone(),
+        s.counters.diag_zero.clone(),
+        s.counters.diag_clip.clone(),
+        s.counters.diag_frames_in.clone(),
+        s.counters.diag_cb.clone(),
+        s.counters.diag_frames_max.clone(),
+    ) {
+        Ok(b) => b,
+        Err(msg) => {
+            s.set_error(&msg);
+            s.state.store(0, Ordering::Release);
+            // PipeWire 的权限拒绝（无音频设备/无会话权限）单独归 2002，
+            // 其余开流失败仍是 2001，便于 UI 给不同的引导文案。
+            let low = msg.to_ascii_lowercase();
+            if low.contains("permission") || low.contains("denied") || low.contains("eacces") {
+                return ERR_CAPTURE_PERMISSION_DENIED;
+            }
+            return ERR_CAPTURE_UNAVAILABLE;
+        }
+    };
+
+    // 3. 等格式协商（param_changed 在 RT 线程填 rate）。
+    let Some(rate) = backend.wait_negociated(300) else {
+        s.set_error(&format!(
+            "300ms 内没拿到协商采样率（state={}）",
+            pw::running_state_name(backend.state())
+        ));
+        backend.stop();
+        return ERR_CAPTURE_UNAVAILABLE;
+    };
+    s.neg_rate.store(rate as u64, Ordering::Release);
+    s.neg_channels
+        .store(backend.neg_channels() as u64, Ordering::Release);
+
+    // 4. 定位 pre-roll（只前不退；冷启动能捞多少捞多少）。
+    let preroll = (s.cfg.preroll_ms as u64) * 16;
+    s.ring.seek_preroll(preroll);
+    s.counters
+        .preroll_ms
+        .store(s.ring.available() / 16, Ordering::Relaxed);
+
+    s.state.store(1, Ordering::Release);
+    *s.backend.lock().unwrap_or_else(|e| e.into_inner()) = Some(backend);
+    s.recording.store(true, Ordering::Release);
+
+    // 5. 起 drain 线程。
+    s.stop_drain.store(false, Ordering::Release);
+    let me = arc.clone();
+    let stop = s.stop_drain.clone();
+    match std::thread::Builder::new()
+        .name("qwen-capture-drain".into())
+        .spawn(move || drain_loop(me, stop))
+    {
+        Ok(h) => {
+            *s.drain.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+            OK
+        }
+        Err(e) => {
+            // 线程起不来就没人消费：必须马上关麦回滚，不能留“麦开着、没人收”的状态。
+            s.set_error(&format!("drain 线程创建失败：{e}"));
+            s.stop_drain.store(true, Ordering::Release);
+            if let Some(mut b) = s.backend.lock().unwrap_or_else(|x| x.into_inner()).take() {
+                b.stop();
+            }
+            s.recording.store(false, Ordering::Release);
+            s.state.store(0, Ordering::Release);
+            ERR_CAPTURE_UNAVAILABLE
+        }
+    }
+}
+
+pub enum PumpOutcome {
+    Fed(usize),
+    Rejected { rc: c_int, samples: usize },
+    RingEmpty,
+    NoTarget,
+}
+
+/* --------------------------------------------------------------- drain 线程 */
+
+type FeedFn = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> c_int;
+type DispatchFn = unsafe extern "C" fn(*mut c_void, *const c_char, usize) -> c_int;
+
+extern "C" {
+    fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
+}
+
+/// `RTLD_DEFAULT` 在 glibc 上就是空指针。
+fn resolve_dispatch_fn() -> usize {
+    let sym = b"qwen_asr_dispatch\0";
+    unsafe { dlsym(std::ptr::null_mut(), sym.as_ptr()) as usize }
+}
+
+fn resolve_feed_fn() -> usize {
+    let sym = b"qwen_asr_feed_pcm\0";
+    unsafe { dlsym(std::ptr::null_mut(), sym.as_ptr()) as usize }
+}
+
+fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
+    let feed: FeedFn = {
+        let raw = cap.feed_fn.load(Ordering::Acquire);
+        if raw == 0 {
+            return;
+        }
+        unsafe { std::mem::transmute::<usize, FeedFn>(raw) }
+    };
+    let asr = cap.bound.load(Ordering::Acquire) as *mut c_void;
+
+    let mut buf = vec![0i16; DRAIN_CHUNK];
+    // 不攒整块：soxr 的输出天然按 ~490 样本成簇（48k→16k HQ，见开发指导 §10.4），
+    // 攒到 128 ms 反而白添最多一个帧长的时延。残留由 ASR 侧跨调用累积。
+    let started = std::time::Instant::now();
+    let deadline_ms = cap.cfg.ring_ms as u64;
+    let mut first_fed = false;
+    let mut last_rc: c_int = 0;
+
+    loop {
+        if stop.load(Ordering::Relaxed) || cap.stop_drain.load(Ordering::Relaxed) {
+            break;
+        }
+        // 设备被拔掉/蓝牙断链：PW 把流打成 ERROR，此刻再喂就是喂一潭死水。
+        // 采集层主动通知 ASR 收尾（cancel + reason），由 ASR 记 1014 并推失败快照。
+        let stream_err = {
+            let b = cap.backend.lock().unwrap_or_else(|e| e.into_inner());
+            b.as_ref()
+                .map(|x| x.state() == 4 || x.target_lost())
+                .unwrap_or(false)
+        };
+        if stream_err {
+            cap.set_error("采集流进入 ERROR 或目标节点消失（设备掉线或断链）");
+            cap.active.store(false, Ordering::Release);
+            let d = resolve_dispatch_fn();
+            if d != 0 && !asr.is_null() {
+                let f: DispatchFn = unsafe { std::mem::transmute::<usize, DispatchFn>(d) };
+                let json = br#"{"cmd":"cancel","reason":"capture_lost"}"#;
+                unsafe { f(asr, json.as_ptr() as *const c_char, json.len()) };
+            }
+            cap.stop_drain.store(true, Ordering::Release);
+            break;
+        }
+        let n = cap.ring.peek(&mut buf);
+        if n == 0 {
+            // 起麦后一直没成功喂帧：任务没起来（UI 漏发 start），ring 会绕圈把
+            // pre-roll 冲掉，必须主动止损。
+            if !first_fed && started.elapsed().as_millis() as u64 > deadline_ms {
+                cap.set_error(&format!(
+                    "begin 后 {deadline_ms}ms 无成功喂帧（last_rc={last_rc}），自动关麦"
+                ));
+                cap.stop_drain.store(true, Ordering::Release);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(DRAIN_IDLE_MS));
+            continue;
+        }
+
+        let rc = unsafe { feed(asr, buf.as_ptr() as *const u8, n * 2) };
+        if rc == 0 {
+            cap.ring.commit(n);
+            cap.counters
+                .fed_bytes
+                .fetch_add((n * 2) as u64, Ordering::Relaxed);
+            first_fed = true;
+        } else {
+            last_rc = rc;
+            cap.counters
+                .rejected_bytes
+                .fetch_add((n * 2) as u64, Ordering::Relaxed);
+            // 1003 = 已喂过帧后任务结束；1012 = 租约到期 ASR 自毁；1014 = 采集侧异常。
+            // 三种都是"再喂也没意义"，直接止损关麦。
+            if first_fed && matches!(rc, 1003 | 1012 | 1014) {
+                cap.set_error(&format!("feed_pcm 返回 {rc}，任务已结束，自动关麦"));
+                cap.active.store(false, Ordering::Release);
+                cap.stop_drain.store(true, Ordering::Release);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(DRAIN_BACKOFF_MS));
+        }
+    }
+
+    // 收尾顺序：先停流（不再产生新样本），再把 ring 里已采到的残留喂完，最后清 ring。
+    // 之前直接 clear 会丢掉松键瞬间最多一个 ring 的音频，尾字就是这么没的。
+    if cap.recording.swap(false, Ordering::AcqRel) {
+        if let Some(mut b) = cap.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            b.stop();
+        }
+        cap.flush_ring();
+        cap.ring.clear();
+        cap.state.store(0, Ordering::Release);
+    }
+}
+
+/* --------------------------------------------------------------- C ABI */
+
+/// 不透明句柄。布局对 C 侧不可见，只按指针传递。
+#[allow(non_camel_case_types)]
+#[repr(C)]
+pub struct qwen_capture {
+    inner: Arc<Capture>,
+}
+
+fn handle<'a>(p: *mut qwen_capture) -> Option<&'a qwen_capture> {
+    if p.is_null() {
+        None
+    } else {
+        Some(unsafe { &*p })
+    }
+}
+
+fn guard<F: FnOnce() -> c_int>(f: F) -> c_int {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(rc) => rc,
+        Err(_) => ERR_INTERNAL,
+    }
+}
+
+/// 运行时 ABI 版本（与 `QWEN_CAPTURE_ABI_VERSION` 宏同值）。
+#[no_mangle]
+pub extern "C" fn qwen_capture_abi_version() -> c_int {
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_create(
+    cfg_json: *const c_char,
+    out: *mut *mut qwen_capture,
+) -> c_int {
+    guard(|| {
+        if out.is_null() {
+            return ERR_INVALID_HANDLE;
+        }
+        unsafe { *out = std::ptr::null_mut() };
+        let text = if cfg_json.is_null() {
+            None
+        } else {
+            match CStr::from_ptr(cfg_json).to_str() {
+                Ok(s) => Some(s),
+                Err(_) => return ERR_INVALID_CONFIG,
+            }
+        };
+        let cfg = match Cfg::parse(text) {
+            Ok(c) => c,
+            Err(_) => return ERR_INVALID_CONFIG,
+        };
+        let inner = Arc::new(Capture::new(cfg));
+        let boxed = Box::new(qwen_capture { inner });
+        unsafe { *out = Box::into_raw(boxed) };
+        OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_destroy(cap: *mut qwen_capture) {
+    if cap.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let boxed = unsafe { Box::from_raw(cap) };
+        let _ = boxed.inner.end_impl();
+        boxed.inner.finish_ending();
+        drop(boxed);
+    }));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_bind(cap: *mut qwen_capture, asr: *mut c_void) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        if asr.is_null() {
+            return ERR_INVALID_HANDLE;
+        }
+        if h.inner.recording.load(Ordering::Acquire) {
+            // 录音中换绑一律拒绝：隐式重开会让宿主以为无缝，实际丢 200ms + pre-roll。
+            return ERR_INVALID_STATE;
+        }
+        h.inner.bound.store(asr as usize, Ordering::Release);
+        OK
+    })
+}
+
+/// 取当前默认源的节点编号（`target.object` 用 id 在 PipeWire 里最稳）。
+fn default_source_name() -> Option<String> {
+    let out = std::process::Command::new("wpctl")
+        .args(["inspect", "@DEFAULT_AUDIO_SOURCE@"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.lines().next()?.trim();
+    let id = first.strip_prefix("id ")?;
+    let id = id.split(',').next()?.trim();
+    if id.chars().all(|c| c.is_ascii_digit()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_begin(cap: *mut qwen_capture, task: *const c_char) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        let t = if task.is_null() {
+            String::new()
+        } else {
+            match CStr::from_ptr(task).to_str() {
+                Ok(s) => s.to_string(),
+                Err(_) => return ERR_INVALID_CONFIG,
+            }
+        };
+        begin_impl(&h.inner, &t)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_end(cap: *mut qwen_capture) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => h.inner.end_impl(),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_set_active(cap: *mut qwen_capture, active: c_int) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => h.inner.set_active_impl(active != 0),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_stats(
+    cap: *mut qwen_capture,
+    buf: *mut c_char,
+    len: *mut usize,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        if len.is_null() {
+            return ERR_INVALID_HANDLE;
+        }
+        let json = h.inner.stats_json();
+        let need = json.len();
+        if buf.is_null() {
+            unsafe { *len = need + 1 };
+            return OK;
+        }
+        let cap_len = unsafe { *len };
+        if cap_len <= need {
+            unsafe { *len = need + 1 };
+            return OK;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(json.as_ptr(), buf as *mut u8, need);
+            *buf.add(need) = 0;
+            *len = need;
+        }
+        OK
+    })
+}

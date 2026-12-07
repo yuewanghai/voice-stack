@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.4 实现报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.4 实现报告</h1>
+  <div class="sub">稳定性与体验</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-304">voice-stack 3.0.4 实现报告：稳定性与体验</h1>
+<p>日期：2026-12-05　范围：<code>src/qwen-asr-core</code>（<code>libqwen_asr.so.3</code>，ABI v3）</p>
+<p>本轮不新增协议能力，修一处会误判断连的缺陷，并把“回调节奏”收进库内可控参数。ABI 仅做加法：<code>QwenAsrStats</code> 144 → 152 B。</p>
+<h2 id="1">1. 结论</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单测</td>
+<td>63 passed / 0 failed / 3 ignored</td>
+</tr>
+<tr>
+<td>黑盒</td>
+<td>7 条全过（新增静默、节流、中途断链）</td>
+</tr>
+<tr>
+<td>长稳</td>
+<td>10 轮 start→feed→flush→final，10/10 成功，RSS 21.1 → 21.6 MB 后走平</td>
+</tr>
+<tr>
+<td>预热实测</td>
+<td>按下→TaskStarted 497 ms → 221 ms（同机同素材，延迟 2 s 后按键）</td>
+</tr>
+<tr>
+<td>节流实测</td>
+<td>服务端 10 条 partial → 宿主 2 条，final 1 条</td>
+</tr>
+<tr>
+<td>真实云端 48 kHz 自检</td>
+<td>本地每块 24.8 µs，RTF(local) 0.00058，EUL 1.30 s</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-idle_timeout_ms">2. 修的缺陷：<code>idle_timeout_ms</code> 误判断连</h2>
+<p>3.0.3 在 <code>TaskStarted</code> 后无条件武装静默计时，默认 6 s 无入站即 <code>CONN_LOST</code>；而 <code>ping_interval_ms</code> 默认 30 s，Pong 要 30 s 才回。用户按下键后思考 6 s 就会断链。</p>
+<p>3.0.4 的三层判定：</p>
+<ol>
+<li>只在“最近一次成功上行音频不超过 <code>idle_timeout_ms</code>”时才武装；静默期直接解除计时；</li>
+<li>第一个窗口到点只记 strike 并从<strong>此刻</strong>再给一个完整窗口（不能用 <code>arm_idle()</code>，它会以 <code>last_inbound</code> 为基准算出已过期的截止点，导致同一 tick 立刻二次判定）；</li>
+<li>第二个窗口到点仍要求“当下 300 ms 内仍在出帧”，否则按停顿处理。</li>
+</ol>
+<p>第 2、3 条不是设计时想到的，是黑盒用例先失败逼出来的：第一版在 1 s 窗口边界上连续两次判定，仍会误杀。修完后 <code>case5</code> 通过。</p>
+<h2 id="3-128-ms">3. 统一 128 ms（撤销首块缩短）</h2>
+<p>3.0.4 初版把任务前 2 块压到 64 ms。随后两轮真人语料 A/B 否定了这个改动：64 vs 128 的 FTL 差 −1.1 ms（CI [−5.1,+2.8]）；100/100 比 128/128 慢 24–32 ms；100 首块 + 128 稳态慢 236 ms；100/160 混合慢 62 ms。服务端按自己的窗口组帧，短块只会留下残片。</p>
+<p><strong>定稿已删除 <code>short_blocks_left</code> 与首块分支，<code>feed_pcm_ex</code> 一律按 <code>audio_frame_ms</code>（128）聚合。</strong> 单测块数断言回到 7（未 flush），黑盒收尾场景 8 块。</p>
+<h2 id="4">4. 连接预热</h2>
+<p><code>prewarm_connection</code>（默认 <code>false</code>）：<code>configure</code> 后建链不发 <code>run-task</code>；<code>start_task</code> 复用已就绪链路。失败只记 Debug、不上抛、不进重连。</p>
+<p>实测（48 kHz 自检，<code>configure</code> 后等 2 s 再按键）：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>按下→TaskStarted</th>
+<th>按下→首字</th>
+<th>松手→TaskFinished</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>预热关</td>
+<td>497 ms</td>
+<td>497 ms</td>
+<td>1 452 ms</td>
+</tr>
+<tr>
+<td>预热开</td>
+<td>221 ms</td>
+<td>221 ms</td>
+<td>1 116 ms</td>
+</tr>
+</tbody>
+</table>
+<p>省下约 276 ms，正好是 TLS/WSS 握手的那一段。</p>
+<p><strong>默认关闭的原因</strong>：只建链不建任务是否计费、是否占并发配额，尚未实测。默认打开等于替宿主做收费决策。本次实测只验证了时延，没有验证计费。</p>
+<h2 id="5">5. 中间结果节流</h2>
+<p><code>intermediate_emit_ms</code>：0–1000，默认 0。仅作用于 <code>INTERMEDIATE</code>；同句只留最新 pending，尾沿触发；final 到达即丢弃 pending，立即上抛。</p>
+<p>实测：mock 每 40 ms 发一条，共 10 条 partial，配置 150 ms → 宿主收到 2 条，final 1 条，<code>intermediates_coalesced</code> 计数增加。最坏额外延迟一个 interval，不影响 final。</p>
+<h2 id="6-abi">6. 统计与 ABI</h2>
+<p><code>QwenAsrStats</code> 152 B，新增 <code>intermediates_coalesced</code>；<code>reserved</code> 保持 2 个 u64 不变，尺寸断言 80 / 152 / 32。头文件版本宏 3.0.4，21 个符号不变。</p>
+<h2 id="7">7. 测试与工具</h2>
+<ul>
+<li><code>tools/mock_ws.py</code>：新增 <code>--silent</code>、<code>--result-delay-ms</code>、<code>--intermediate-count/--intermediate-interval-ms</code>、<code>--close-after-bytes</code>。</li>
+<li><code>tools/blackbox_test.py</code>：新增</li>
+<li><code>case5</code> 静默 3.5 s 不误判断连，收尾仍正常；</li>
+<li><code>case6</code> 10 条 partial 节流到 2 条，final 唯一；</li>
+<li><code>case7</code> 任务中强制断链，4 s 内上抛 <code>CONN_LOST</code>（断链后 <code>feed</code> 返回 1003 属正常拒绝）。</li>
+<li><code>tools/soak_test.py</code>：10 轮循环，记录握手/final 时延与 RSS。</li>
+<li><code>examples/ctrl_talk.c</code>：常开采集 + 240 ms ring，按下先补喂；打印按下→首包→首 partial→final；<code>PREWARM</code>、<code>INTERMEDIATE_EMIT_MS</code>、<code>SELFTEST_DELAY_MS</code> 环境开关便于对比。</li>
+</ul>
+<h2 id="8">8. 性能与边界</h2>
+<ul>
+<li>本地处理仍在几十微秒/块量级，128 ms 块预算占比 &lt;0.03%；48 kHz 路径 soxr 开销没有因首块缩短而变化。</li>
+<li>首字 FTL 的真实瓶颈仍是云端首帧返回，不是本地聚合；首块 64 ms 只削掉“等满一块”的那部分。</li>
+<li><code>prewarm_connection</code> 目前只保证“链路已就绪”，不保证“任务已建”；预热连接空闲 30 s 由 Ping 维持。</li>
+<li>10 轮长稳只能证明没有快速泄漏与状态污染，不能替代小时级 soak。</li>
+</ul>
+<h2 id="9">9. 未闭环</h2>
+<ul>
+<li>预热的计费/配额未实测（默认关闭的唯一原因）。</li>
+<li>192 ms 切片是否进白名单仍未拍板（当前 100/128/160）。</li>
+<li>渲染层 preedit、diff、稳定前缀仍归宿主；库只保证事件有序与 final 不丢。</li>
+<li>故障注入目前覆盖静默、断链、节流；重复/乱序事件的下发尚未做成用例。</li>
+</ul>
+</section></main></body></html>

@@ -1,0 +1,1410 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 4.0 架构设计</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 4.0 架构设计</h1>
+  <div class="sub">信封协议 · 采集层 · 会话租约 · ABI 收敛</div>
+  <div class="tags"><span class="tag">v0.1 提案</span><span class="tag">2026-12-05</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-40">voice-stack 4.0 架构设计（提案）</h1>
+<ul>
+<li>文档版本：v0.1（提案，待拍板）</li>
+<li>日期：2026-12-05</li>
+<li>关系：本文是 4.0 的设计基线；落地后由《voice-stack-4.0 设计规范》承接实现细节，《测试方案》《验收报告》按同一套口径重出</li>
+<li>前提：3.0.6 已冻结的行为契约（任务边界、三条上界、close 归类、续跑口径）全部继承，本文只改<strong>接口形态</strong>与<strong>宿主协作模型</strong>，不改协议行为</li>
+</ul>
+<h2 id="0">0. 一页结论</h2>
+<table>
+<thead>
+<tr>
+<th>议题</th>
+<th>结论</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拓扑</td>
+<td>默认同进程两线程；总线抽象同时支持跨进程</td>
+<td>同进程省掉 IPC 与序列化抖动；跨进程只换后端，不改 schema</td>
+</tr>
+<tr>
+<td>参数</td>
+<td>信封化 JSON：一次调用一个对象，回执一个对象，事件一条一个对象</td>
+<td>现有 <code>configure</code>/<code>context</code> 已是 JSON，只差事件与 stats</td>
+</tr>
+<tr>
+<td>音频</td>
+<td>保持二进制指针，<code>feed_pcm</code> 单入口</td>
+<td>一帧 128 ms = 4096 B，base64 后 +33%，且精确帧长契约会退化成"解出多少算多少"</td>
+</tr>
+<tr>
+<td>缓冲</td>
+<td>ring 归采集层，定容 400 ms，只存按键前音频</td>
+<td>RT 回调不能分配；双 pre-roll 会算错 <code>begin_ms</code> 与续跑帧数</td>
+</tr>
+<tr>
+<td>保活</td>
+<td>三层各归各：设备 / 传输 / 会话租约；取消 UI↔ASR 乒乓</td>
+<td>同进程线程死不掉，跨进程有 EOF（内核保证），心跳只是替替代品</td>
+</tr>
+<tr>
+<td>会话保护</td>
+<td>租约 TTL 2 s、续 1 s，到期走 <code>FINISHING</code> 而非 <code>FAILED</code></td>
+<td>中止会丢半句话；收尾能保留已识别文本并清干净状态</td>
+</tr>
+<tr>
+<td>ABI</td>
+<td>21 符号 → 7；<code>struct_size</code> 两套移位机制退场</td>
+<td>stats/info 改 JSON 后，字段版本化交给 schema</td>
+</tr>
+<tr>
+<td>待定</td>
+<td>拓扑终选、采集常开与否、租约参数</td>
+<td>见 §11</td>
+</tr>
+</tbody>
+</table>
+<h2 id="1">1. 目标与非目标</h2>
+<p><strong>目标</strong></p>
+<ol>
+<li>对外只有一种交互形态：JSON 信封进、回执/事件出；音频走独立二进制入口。</li>
+<li>ABI 面从 21 个符号收敛到 7 个，宿主侧封装成本随之下移。</li>
+<li>全链路可回放：一个会话就是一条信封序列 + 一条音频流，CI 可以字节级复现。</li>
+<li>输入法主链不退化：首字 p50 不差于 3.0.6 的 397 ms，同进程路径增量 ≤10 ms。</li>
+</ol>
+<p><strong>非目标</strong></p>
+<ul>
+<li>不做离线批处理形态（<code>finish</code> 后一次返回整段文本）——那是另一个产品，会和流式语义互相污染。</li>
+<li>不做多会话共用句柄——一个 handle 一个会话，多路并发用多个 handle（实测 key 支持 8 路）。</li>
+<li>不做设备管理 API（枚举、选择、热插拔回调）——归采集层，不进内核。</li>
+<li>不把音频塞进 JSON——见 §4.4。</li>
+</ul>
+<h2 id="2">2. 拓扑</h2>
+<p>三种拓扑在保活语义上完全不同，先列清楚再选：</p>
+<table>
+<thead>
+<tr>
+<th>拓扑</th>
+<th>UI 死亡如何被感知</th>
+<th>需要租约吗</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. 同进程两线程</td>
+<td>线程死不掉；进程死了两者一起死</td>
+<td>需要，但防的是"UI 线程卡死"</td>
+<td>零 IPC；崩溃一起崩</td>
+</tr>
+<tr>
+<td>B. 跨进程 + socket</td>
+<td><strong>socket EOF，内核保证</strong>，SIGKILL 也即时触发</td>
+<td>作为 EOF 的兜底</td>
+<td>一跳 IPC；多一个进程要管</td>
+</tr>
+<tr>
+<td>C. 跨进程但 UI 后连常驻 ASR</td>
+<td>没有任何信号可用</td>
+<td>必须，且租约是唯一手段</td>
+<td>需要 attach 协议与多客户端仲裁</td>
+</tr>
+</tbody>
+</table>
+<p><strong>我的默认选择是 A</strong>，同时要求 §3 的总线抽象从第一天就能替换成 B/C 的后端。理由是 A 的延迟与复杂度最优，而 B/C 需要的机制（EOF、租约）在 A 里也不多余——租约在 A 里防的是 UI 线程卡死，这是真实存在的失败模式（长同步操作、死锁、X server grab）。</p>
+<p><strong>为什么要早做总线抽象</strong>：如果先写 Qt 信号、以后再抽，必然出现"同进程能跑、拆进程就崩"的两套代码。规则只有一条——<strong>内核与采集层不得引用 Qt</strong>，Qt 只允许出现在总线适配器的进程内后端里。</p>
+<h2 id="3">3. 分层与线程</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1240" height="800" viewBox="0 0 1240 800" role="img" aria-label="4.0 分层与线程边界">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .st { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:16px; font-weight:700; fill:#111827; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="800" fill="#ffffff"/>
+<text x="40" y="44" class="tb" text-anchor="start" font-size="21">图 1　4.0 分层与线程边界（一个进程内的五个线程域）</text>
+<text x="40" y="70" class="s" text-anchor="start" font-size="13">参数走 JSON 总线，音频走二进制指针；两侧只通过消息交互，不共享锁</text>
+<rect x="40" y="100" width="1160" height="124" rx="14" fill="#fbfcfe" stroke="#e3e8f2" stroke-width="1.2"/>
+<text x="56" y="122" class="lbl" text-anchor="start">① UI 侧（Qt 线程）</text>
+<rect x="40" y="136" width="200" height="78" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="140.0" y="163" class="tb" text-anchor="middle">按键 / 上屏</text>
+<text x="140.0" y="185" class="s" text-anchor="middle">按下 → 发 start 信封</text>
+<text x="140.0" y="204" class="s" text-anchor="middle">上屏 → 直接写文本</text>
+<rect x="280" y="136" width="200" height="78" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="380.0" y="163" class="tb" text-anchor="middle">候选窗渲染</text>
+<text x="380.0" y="185" class="s" text-anchor="middle">只读事件 JSON</text>
+<text x="380.0" y="204" class="s" text-anchor="middle">累计全文，幂等重绘</text>
+<rect x="520" y="136" width="680" height="78" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="860.0" y="163" class="tb" text-anchor="middle">总线适配器（二选一，同一接口）</text>
+<text x="860.0" y="185" class="s" text-anchor="middle">进程内：排队信号（Qt 只出现在这一层）　｜　跨进程：unix socket + JSON Lines（EOF 即对端死亡）</text>
+<text x="860.0" y="204" class="s" text-anchor="middle">上行装信封、回执配对 id；下行解析事件、按 ev 分发</text>
+<rect x="40" y="250" width="1160" height="64" rx="12" fill="#eef3ff" stroke="#b9c8e6" stroke-width="1.4" stroke-dasharray="7 5"/>
+<text x="56" y="276" class="tb" text-anchor="start">② 消息总线　JSON Lines · 每行一个信封或事件</text>
+<text x="56" y="298" class="s" text-anchor="start">v=1 版本号强制；ack 与事件分离；未知字段忽略并 warn 一次</text>
+<rect x="40" y="344" width="1160" height="148" rx="14" fill="#fbfcfe" stroke="#e3e8f2" stroke-width="1.2"/>
+<text x="56" y="366" class="lbl" text-anchor="start">③ ASR 侧（采集 + 内核 + 网络）</text>
+<rect x="40" y="380" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="140.0" y="407" class="tb" text-anchor="middle">PipeWire RT 回调</text>
+<text x="140.0" y="429" class="s" text-anchor="middle">量子 5.33 ms</text>
+<text x="140.0" y="448" class="s" text-anchor="middle">只 memcpy 进 ring</text>
+<text x="140.0" y="467" class="s" text-anchor="middle">零分配 · 不 emit 信号</text>
+<rect x="280" y="380" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="380.0" y="407" class="tb" text-anchor="middle">ring 400 ms</text>
+<text x="380.0" y="429" class="s" text-anchor="middle">定容 · 无锁 SPSC</text>
+<text x="380.0" y="448" class="s" text-anchor="middle">只存按键前音频</text>
+<text x="380.0" y="467" class="s" text-anchor="middle">IDLE 期不读不喂</text>
+<rect x="520" y="380" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="620.0" y="407" class="tb" text-anchor="middle">drain worker</text>
+<text x="620.0" y="429" class="s" text-anchor="middle">start 时排空 320 ms</text>
+<text x="620.0" y="448" class="s" text-anchor="middle">之后转直通</text>
+<text x="620.0" y="467" class="s" text-anchor="middle">唯一能调 feed_pcm 的线程</text>
+<rect x="760" y="380" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="860.0" y="407" class="tb" text-anchor="middle">内核</text>
+<text x="860.0" y="429" class="s" text-anchor="middle">dispatch(信封)</text>
+<text x="860.0" y="448" class="s" text-anchor="middle">feed_pcm(二进制)</text>
+<text x="860.0" y="467" class="s" text-anchor="middle">事件回调</text>
+<rect x="1000" y="380" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1100.0" y="407" class="tb" text-anchor="middle">tokio / WS</text>
+<text x="1100.0" y="429" class="s" text-anchor="middle">命令通道 64 槽</text>
+<text x="1100.0" y="448" class="s" text-anchor="middle">上行单批 16 帧</text>
+<text x="1100.0" y="467" class="s" text-anchor="middle">ping / 半开检测</text>
+<path d="M 240,430 L 280,430" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 480,430 L 520,430" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 720,430 L 760,430" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 960,430 L 1000,430" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="760" y="528" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="860.0" y="555" class="tb" text-anchor="middle">事件桥</text>
+<text x="860.0" y="577" class="s" text-anchor="middle">回调期内拷贝</text>
+<text x="860.0" y="596" class="s" text-anchor="middle">partial 可丢 / final 不丢</text>
+<text x="860.0" y="615" class="s" text-anchor="middle">组装成事件 JSON</text>
+<rect x="1000" y="528" width="200" height="100" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1100.0" y="555" class="tb" text-anchor="middle">云端 ASR</text>
+<text x="1100.0" y="577" class="s" text-anchor="middle">wss · 4 条 A 记录</text>
+<text x="1100.0" y="596" class="s" text-anchor="middle">idle 2× 6 s</text>
+<text x="1100.0" y="615" class="s" text-anchor="middle">send 3 s</text>
+<path d="M 830,480 L 830,528" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 1050,480 L 1050,528" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M 1160,528 L 1160,480" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+<text x="1152" y="516" class="s" text-anchor="end">事件回传</text>
+<path d="M 760,560 L 740,560 L 740,314" fill="none" stroke="#2563d8" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ah)"/>
+<path d="M 820,214 L 820,250" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="832" y="238" class="s" text-anchor="start">信封下行</text>
+<path d="M 940,250 L 940,214" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="952" y="238" class="s" text-anchor="start">事件上送</text>
+<rect x="40" y="664" width="1160" height="108" rx="12" fill="#fdf7ec" stroke="#f0d9a8" stroke-width="1.2"/>
+<text x="56" y="688" class="warn" text-anchor="start">三条硬约束（违反任意一条都会在实时线程上出问题）</text>
+<text x="56" y="710" class="s" text-anchor="start">1. RT 回调只准入 ring：分配、加锁、emit 信号、重采样全部下放到 worker</text>
+<text x="56" y="730" class="s" text-anchor="start">2. 事件指针只在回调期内有效，必须拷贝成 owned 值再上总线（Qt 传 QString / QByteArray 是安全的）</text>
+<text x="56" y="750" class="s" text-anchor="start">3. 内核不引用 Qt；CI 用进程内总线驱动，不需要图形环境</text>
+</svg></figure></p>
+<p>五个线程域，职责与约束：</p>
+<table>
+<thead>
+<tr>
+<th>线程</th>
+<th>优先级</th>
+<th>允许做什么</th>
+<th>禁止做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qt UI 线程</td>
+<td>普通</td>
+<td>发信封、渲染候选、上屏</td>
+<td>阻塞等待 ASR、直接调 <code>feed_pcm</code></td>
+</tr>
+<tr>
+<td>PipeWire RT 回调</td>
+<td>实时</td>
+<td>只 <code>memcpy</code> 进 ring</td>
+<td>分配、加锁、重采样、emit 信号、日志</td>
+</tr>
+<tr>
+<td>drain worker</td>
+<td>普通</td>
+<td>排空 ring、调 <code>feed_pcm</code></td>
+<td>持有 UI 锁</td>
+</tr>
+<tr>
+<td>tokio 网络线程</td>
+<td>普通</td>
+<td>WS 读写、事件产生</td>
+<td>直接操作 UI 对象</td>
+</tr>
+<tr>
+<td>总线 sink</td>
+<td>普通（可并入 UI 线程）</td>
+<td>事件转 JSON、投递</td>
+<td>阻塞生产侧</td>
+</tr>
+</tbody>
+</table>
+<p><strong>三条硬约束</strong>（违反任意一条都会在实时线程上出问题）</p>
+<ol>
+<li>RT 回调只准入 ring：分配、锁、信号、重采样全部下放到 worker。<code>feed_pcm</code> 内部会拿 pipeline 的 <code>Mutex</code>，因此<strong>只能在 worker 线程调用</strong>。</li>
+<li>事件载荷的 <code>text</code> 指针只在回调期内有效，必须拷贝成 owned 值（<code>QString</code> / <code>QByteArray</code> / <code>std::string</code>）再上总线。这是本设计最容易发生的悬垂指针。</li>
+<li>内核不引用 Qt。CI 用进程内总线驱动，不需要图形环境。</li>
+</ol>
+<h2 id="4">4. 音频路径</h2>
+<h3 id="41-ring">4.1 ring 的归属与尺寸</h3>
+<p>ring 由<strong>采集层</strong>拥有，位于前端进程，不在内核、也不在 PipeWire 里。</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>quantum</td>
+<td><code>PW_KEY_NODE_LATENCY = "256/48000"</code> ≈ 5.33 ms</td>
+<td>188 次/秒回调；再小只增加调度压力</td>
+</tr>
+<tr>
+<td>ring 容量</td>
+<td>400 ms（定容，启动时一次分配）</td>
+<td>大于 pre-roll，抖动时也能取满</td>
+</tr>
+<tr>
+<td>pre-roll</td>
+<td>320 ms（可配 200–400）</td>
+<td>沿用冻结的 200–300 ms 并留余量</td>
+</tr>
+<tr>
+<td>排空后</td>
+<td>直通，不再经过 ring</td>
+<td>减少一跳，避免重复计数</td>
+</tr>
+</tbody>
+</table>
+<p><strong>两个 buffer 不要混</strong></p>
+<table>
+<thead>
+<tr>
+<th>缓冲</th>
+<th>谁分配</th>
+<th>容量</th>
+<th>失败模式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PipeWire 协商缓冲（quantum）</td>
+<td><code>pw_stream</code> 协商、客户端映射</td>
+<td>5–20 ms</td>
+<td>不在 quantum 内取走就 xrun，它不会替你存 512 ms</td>
+</tr>
+<tr>
+<td>采集层 ring</td>
+<td>前端进程</td>
+<td>400 ms</td>
+<td>满则覆盖最旧（pre-roll 语义允许）</td>
+</tr>
+<tr>
+<td>内核启动缓冲</td>
+<td><code>libqwen_asr</code></td>
+<td>2 个任务时长</td>
+<td><code>Starting</code> 期接住音频，容量不足会拒帧</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42-pre-roll">4.2 双 pre-roll 陷阱</h3>
+<p>内核在 <code>Starting</code> 期有启动缓冲。如果前端 ring 也持续往内核喂，就会变成<strong>两份 pre-roll 叠加</strong>：<code>begin_ms</code> 基准偏移，续跑重放的帧数也算错。</p>
+<p>规则：<strong><code>IDLE</code> 期 ring 只写不读、不喂内核</strong>（喂了会 <code>1003</code>）；<code>start</code> 时一次性排空最后 320 ms 进内核，此后转直通。排空发生在 <code>STARTING</code> 期，正好落进启动缓冲，不浪费。</p>
+<h3 id="43">4.3 排空时序</h3>
+<pre><code>按键 ──▶ start 信封 ──▶ 内核 建链（280–380 ms，STARTING）
+                              │
+采集层：读 ring 末尾 320 ms ──▶ feed_pcm（原生采样率，内核内部 soxr + 聚合）
+     此后：ring 直通 ──▶ feed_pcm（每个 quantum 一块）
+</code></pre>
+<p><code>feed_pcm</code> 只校验 <code>rate ∈ [8000,192000]</code>、<code>channels ∈ [1,8]</code>，<strong>对 <code>len</code> 无整帧要求</strong>，因此 quantum 的任意 n_frames 可以直接输入，前端不需要额外的聚合层。</p>
+<h3 id="44-json">4.4 为什么音频不进 JSON</h3>
+<ul>
+<li>128 ms 一帧 4096 B，base64 后 5464 B（+33%），1× 实时约 43 KB/s 的字符串反复分配；</li>
+<li>CPU 不是理由：解析 + 解码合计几十微秒，相对 128 ms 预算可忽略。真正的理由有两条：<strong>（a）精确帧长契约失效</strong>——base64 被截断会解出长度不足的缓冲，校验从"必须 4096 B"退化成"解出多少算多少"；<strong>（b）热路径上的 memcpy 与编码落在设备回调邻域，收益为零</strong>。</li>
+<li>若未来确有"跨语言、无 FFI"的接入需求，让音频走<strong>前端进程的 stdin（原始 s16le、按固定帧长隐式分帧）</strong>，不要塞进 JSON。</li>
+</ul>
+<h3 id="45">4.5 常开采集的代价（待拍板）</h3>
+<p>要 pre-roll 就必须常开采集，PipeWire 不独占麦克风<strong>不等于</strong>"按键时才可能有历史"。三个选项：</p>
+<ul>
+<li>(a) 常开采集，靠静音阈值丢数据 —— 麦克风指示常亮；</li>
+<li>(b) 按键时 <code>pw_stream_set_active(true)</code> —— 放弃 pre-roll，换取"亮灯才在录"；</li>
+<li>(c) 常开连接但节点 inactive —— PipeWire 不下发 buffer，同样没有 pre-roll。</li>
+</ul>
+<p>已冻结基线选的是 (a)。4.0 应该在文档里把这条<strong>写成显式取舍</strong>，而不是由默认值决定。</p>
+<h2 id="5">5. 消息协议</h2>
+<h3 id="51">5.1 信封</h3>
+<pre><code class="language-json">// 输入
+{&quot;v&quot;:1,&quot;id&quot;:17,&quot;op&quot;:&quot;start&quot;,&quot;cfg&quot;:{&quot;audio_frame_ms&quot;:128},&quot;ctx&quot;:[{&quot;role&quot;:&quot;system&quot;,&quot;content&quot;:&quot;...&quot;}]}
+// 回执（同步，≤1 KB）
+{&quot;v&quot;:1,&quot;id&quot;:17,&quot;op&quot;:&quot;start&quot;,&quot;ok&quot;:true,&quot;code&quot;:0,&quot;task&quot;:&quot;t7&quot;,&quot;state&quot;:&quot;starting&quot;,&quot;lease_ms&quot;:2000,&quot;renew_ms&quot;:1000}
+// 事件（异步，一条一个对象）
+{&quot;v&quot;:1,&quot;ev&quot;:&quot;partial&quot;,&quot;task&quot;:&quot;t7&quot;,&quot;sid&quot;:1,&quot;seq&quot;:7,&quot;text&quot;:&quot;今天&quot;,&quot;begin_ms&quot;:0,&quot;end_ms&quot;:1280}
+// 失败回执
+{&quot;v&quot;:1,&quot;id&quot;:17,&quot;op&quot;:&quot;configure&quot;,&quot;ok&quot;:false,&quot;code&quot;:1002,&quot;field&quot;:&quot;audio_frame_ms&quot;,&quot;got&quot;:120,&quot;expect&quot;:&quot;100|128|160|192&quot;}
+</code></pre>
+<h3 id="52-op">5.2 op 表</h3>
+<table>
+<thead>
+<tr>
+<th>op</th>
+<th>必填</th>
+<th>语义</th>
+<th>幂等</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>configure</code></td>
+<td><code>cfg</code></td>
+<td>增量合并到当前配置；<code>reset:true</code> 回默认</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>start</code></td>
+<td><code>cfg?</code> <code>ctx?</code></td>
+<td>建任务；<code>cfg</code> 同样是增量合并</td>
+<td>否（见 §5.5）</td>
+</tr>
+<tr>
+<td><code>stop</code></td>
+<td><code>task?</code></td>
+<td><code>flush_and_finish</code>，走收尾</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>cancel</code></td>
+<td><code>task?</code></td>
+<td>放弃本任务，丢弃已收文本</td>
+<td>否</td>
+</tr>
+<tr>
+<td><code>lease</code></td>
+<td><code>task</code></td>
+<td>续约，回 <code>remain_ms</code></td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>stats</code></td>
+<td>—</td>
+<td>统计快照（替代 <code>QwenAsrStats</code> 结构体）</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>info</code></td>
+<td>—</td>
+<td>输入管线信息（替代 <code>QwenAsrInputInfo</code>）</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>reset</code></td>
+<td>—</td>
+<td>强制回 <code>IDLE</code>（非 <code>IDLE</code> 时返 1003）</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+<h3 id="53">5.3 事件表</h3>
+<table>
+<thead>
+<tr>
+<th>ev</th>
+<th>载荷</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>started</code></td>
+<td><code>task,hs_ms</code></td>
+<td>服务端 <code>TaskStarted</code></td>
+</tr>
+<tr>
+<td><code>partial</code></td>
+<td><code>task,sid,seq,text,begin_ms,end_ms</code></td>
+<td><strong>累计全文</strong>，可丢</td>
+</tr>
+<tr>
+<td><code>sentence_final</code></td>
+<td>同上 + <code>final:true</code></td>
+<td>不可丢</td>
+</tr>
+<tr>
+<td><code>finished</code></td>
+<td><code>task,cause,audio_ms,eul_ms</code></td>
+<td><code>cause</code> ∈ <code>user_stop / lease_expired</code></td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td><code>task,code,msg,cause</code></td>
+<td>不可丢</td>
+</tr>
+<tr>
+<td><code>lost</code> / <code>reconnected</code></td>
+<td><code>task,code,attempt</code></td>
+<td>连接态变化</td>
+</tr>
+<tr>
+<td><code>overflow</code></td>
+<td><code>dropped</code></td>
+<td>UI 拥塞丢弃的 partial 计数</td>
+</tr>
+<tr>
+<td><code>capture_error</code></td>
+<td><code>backend,msg</code></td>
+<td>采集层上报（设备断开等）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="54">5.4 三条必须写死的规则</h3>
+<p><strong>规则一：<code>cfg</code> 增量合并，不做全量替换。</strong></p>
+<p>若按全量替换，插件每句话都要重发十几个字段，漏一个就<strong>静默回默认</strong>且不报错——这是最难查的一类回归。要回默认必须显式 <code>reset:true</code>。</p>
+<p><strong>规则二：回执与事件分离。</strong></p>
+<p>回执只表达"命令是否被接受"（1002/1003/1004/1006），任务结果一律走事件。二者混在一个对象里，会把"已受理"读成"已完成"。</p>
+<p><strong>规则三：错误定位到字段。</strong></p>
+<p>1002 必须带 <code>field / got / expect</code>，否则用户只能逐字段二分。</p>
+<p>另加两条：<strong>未知字段忽略并 warn 一次</strong>（前向兼容 + 拼写错误可见）；<strong><code>v</code> 必填</strong>，高于库支持的版本返 1002 并回 <code>{"expect":"1"}</code>。</p>
+<h3 id="55">5.5 回执丢失怎么办</h3>
+<p><code>id</code> 单调递增，回执原样带回，UI 用它配对。超时未收到回执时：</p>
+<ul>
+<li>幂等 op（<code>configure</code> / <code>stop</code> / <code>lease</code> / <code>stats</code> / <code>info</code>）→ 直接重发；</li>
+<li>非幂等 op（<code>start</code> / <code>cancel</code> / <code>reset</code>）→ 重发，若收到 <code>1003</code> 且回执带 <code>"state":"streaming"</code> 与 <code>task</code> 字段，则视为<strong>上一次已生效</strong>，直接对账继续，不要新建第二个任务。</li>
+</ul>
+<p>这条是异步化之后必须补的：同步 FFI 时代 <code>start_task</code> 的返回值就是真相，信封化之后"没有回执"和"回执丢了"必须可区分。</p>
+<h3 id="56">5.6 冻结参数</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>回执上界</td>
+<td>1 KB（超过视为 ABI 违约）</td>
+</tr>
+<tr>
+<td>单条事件上界</td>
+<td>2 KB（<code>text</code> 截断到 1 KB 并置 <code>"truncated":true</code>）</td>
+</tr>
+<tr>
+<td>编码</td>
+<td>UTF-8，无 BOM，行分隔 <code>\n</code>，不允许多行 JSON</td>
+</tr>
+<tr>
+<td>时间单位</td>
+<td>整数毫秒；<code>sid</code> 从 1 起；<code>seq</code> 单调</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6">6. 保活与租约</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1240" height="860" viewBox="0 0 1240 860" role="img" aria-label="4.0 正常路径与租约到期时序">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .st { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:16px; font-weight:700; fill:#111827; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="860" fill="#ffffff"/>
+<text x="40" y="44" class="tb" text-anchor="start" font-size="21">图 3　正常路径与租约到期（两条链路共用同一组上界）</text>
+<text x="40" y="70" class="s" text-anchor="start" font-size="13">UI 与内核之间全部经消息总线；本图把总线画成透明层，实际每条都穿它</text>
+<rect x="70" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="180" y="139" class="tb" text-anchor="middle">UI 线程</text>
+<path d="M 180,156 L 180,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<rect x="530" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="640" y="139" class="tb" text-anchor="middle">内核（含采集 / 网络）</text>
+<path d="M 640,156 L 640,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<rect x="900" y="110" width="220" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1010" y="139" class="tb" text-anchor="middle">云端 ASR</text>
+<path d="M 1010,156 L 1010,800" stroke="#c9d2e3" stroke-width="1.2" stroke-dasharray="7 6"/>
+<path d="M 180,200 L 640,200" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="410.0" y="192" class="lbl" text-anchor="middle">① 按键按下 → {"op":"start","id":17}</text>
+<path d="M 640,240 L 180,240" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="232" class="lbl" text-anchor="middle">② ack {ok:true, task:"t7", lease:2000}</text>
+<path d="M 640,282 L 1010,282" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="274" class="lbl" text-anchor="middle">③ run-task</text>
+<path d="M 1010,316 L 640,316" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="308" class="lbl" text-anchor="middle">④ TaskStarted</text>
+<path d="M 640,358 L 180,358" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="350" class="lbl" text-anchor="middle">⑤ partial {sid:1, seq:7, text:"今天"}</text>
+<path d="M 640,396 L 180,396" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="388" class="lbl" text-anchor="middle">⑥ partial ×n（间隔 0.35–0.45 s）</text>
+<path d="M 180,440 L 640,440" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="410.0" y="432" class="lbl" text-anchor="middle">⑦ 松手 → {"op":"stop"}</text>
+<path d="M 640,480 L 1010,480" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="472" class="lbl" text-anchor="middle">⑧ finish-task + 尾帧</text>
+<path d="M 1010,514 L 640,514" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="506" class="lbl" text-anchor="middle">⑨ TaskFinished</text>
+<path d="M 640,556 L 180,556" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="410.0" y="548" class="lbl" text-anchor="middle">⑩ finished → UI 上屏提交</text>
+<path d="M 60,600 L 1180,600" stroke="#f0d9a8" stroke-width="1.6" stroke-dasharray="8 6"/>
+<text x="60" y="592" class="warn" text-anchor="start">分支：UI 失联（崩溃或线程卡死）</text>
+<rect x="70" y="622" width="220" height="44" rx="8" fill="#fdf3f3" stroke="#f0c1bb" stroke-width="1.2"/>
+<text x="180" y="640" class="warn" text-anchor="middle">未续约（静默）</text>
+<text x="180" y="658" class="s" text-anchor="middle">进程死则先触发 EOF</text>
+<rect x="530" y="622" width="220" height="44" rx="8" fill="#fdf7ec" stroke="#f0d9a8" stroke-width="1.2"/>
+<text x="640" y="640" class="warn" text-anchor="middle">lease 到期（TTL 2 s）</text>
+<text x="640" y="658" class="s" text-anchor="middle">只有一个截止时间，无 strike</text>
+<path d="M 640,700 L 1010,700" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="825.0" y="692" class="lbl" text-anchor="middle">⑪ flush_and_finish（尽力交付已有文本）</text>
+<path d="M 1010,738 L 640,738" fill="none" stroke="#8a94a6" stroke-width="1.6" marker-end="url(#ahg)"/>
+<text x="825.0" y="730" class="lbl" text-anchor="middle">⑫ TaskFinished / 超时</text>
+<path d="M 640,780 L 180,780" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+<text x="410.0" y="772" class="lbl" text-anchor="middle">⑬ finished(cause=lease_expired)</text>
+<text x="700" y="800" class="s" text-anchor="start">结果无人接收，但状态清空——价值在「下一次能干净开始」</text>
+<rect x="40" y="816" width="1160" height="30" rx="8" fill="#f7f9fc" stroke="#dfe5f0" stroke-width="1.2"/>
+<text x="56" y="836" class="s" text-anchor="start">三条上界：send_timeout 3 s → idle 2× 6 s → tail ≤3 s；租约到期复用这组，不新增计时器家族</text>
+</svg></figure></p>
+<h3 id="61-liveness">6.1 三层 liveness，各归各</h3>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>谁负责</th>
+<th>判据</th>
+<th>触发后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备</td>
+<td>采集层</td>
+<td>PipeWire 节点状态 <code>error</code> / 断开</td>
+<td>上报 <code>capture_error</code>，内核收尾</td>
+</tr>
+<tr>
+<td>传输</td>
+<td>内核 session</td>
+<td>WS ping/pong + 半开检测（<code>idle</code> 2× = 6 s）</td>
+<td><code>failed(CONNECTION_LOST)</code></td>
+</tr>
+<tr>
+<td>会话</td>
+<td>内核 + UI</td>
+<td>租约 TTL 2 s、续 1 s</td>
+<td>走 <code>FINISHING</code> 收尾</td>
+</tr>
+</tbody>
+</table>
+<p><strong>不要加第四层 UI↔ASR 乒乓</strong>。它会把"UI 卡顿"和"WS 半开"搅在同一处，互相掩盖；同进程里它没有意义（线程不会在你调用它时半死），跨进程里 EOF 比它快且准。</p>
+<h3 id="62">6.2 为什么放弃"心跳 + 看门狗"</h3>
+<ol>
+<li><strong>方向反了</strong>：监督建立在"已经死掉的组件持续发信号"之上。跨进程 UI 崩了，它没能力发心跳；而同进程崩了，进程一起走。</li>
+<li><strong>判据太急</strong>：一次丢拍就中止，会在一句话中间砍断。</li>
+<li><strong>语义错了</strong>：直接 kill 会丢掉已收到的 partial。正确做法是<strong>收尾</strong>，不是<strong>中止</strong>。</li>
+</ol>
+<h3 id="63">6.3 租约设计</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>签发</td>
+<td><code>start</code> 回执</td>
+<td><code>lease_ms:2000</code>、<code>renew_ms:1000</code></td>
+</tr>
+<tr>
+<td>续约</td>
+<td><code>{"op":"lease","task":"t7"}</code></td>
+<td>幂等，回 <code>remain_ms</code></td>
+</tr>
+<tr>
+<td>生效期</td>
+<td>仅 <code>STARTING</code> / <code>STREAMING</code></td>
+<td><code>IDLE</code> 期不续约、无后台定时器</td>
+</tr>
+<tr>
+<td>到期动作</td>
+<td><code>flush_and_finish</code> → 等 <code>send_timeout</code> 3 s → 强制 close → <code>IDLE</code></td>
+<td>复用既有三条上界，不新增计时器家族</td>
+</tr>
+<tr>
+<td>到期结果</td>
+<td>有文本就 <code>finished(cause=lease_expired)</code>；flush 失败才 <code>failed(LEASE_EXPIRED)</code></td>
+<td>有则交付，无则明说失败</td>
+</tr>
+</tbody>
+</table>
+<p>只有一个截止时间，<strong>不做 strike 计数</strong>（strike 只保留在 close 归类里那一处）。</p>
+<p>检出时延对比：心跳 0.5 s × 3 拍 = 1.5 s；租约 TTL 2 s + 收尾 ≤3 s。同一数量级，但租约的失败语义是"保文本"，心跳是"砍文本"。</p>
+<h2 id="7">7. 会话状态机</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1240" height="760" viewBox="0 0 1240 760" role="img" aria-label="4.0 会话状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+    .st { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:16px; font-weight:700; fill:#111827; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="760" fill="#ffffff"/>
+<text x="40" y="44" class="tb" text-anchor="start" font-size="21">图 2　4.0 会话状态机（含成功完成、租约收尾、多次失败终止）</text>
+<text x="40" y="70" class="s" text-anchor="start" font-size="13">五个状态、三条上界；租约到期走 FINISHING，不直接落 FAILED</text>
+<rect x="60" y="300" width="180" height="104" rx="10" fill="#f7f9fc" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="150.0" y="327" class="tb" text-anchor="middle">IDLE</text>
+<text x="150.0" y="349" class="s" text-anchor="middle">未建任务</text>
+<text x="150.0" y="368" class="s" text-anchor="middle">ring 在写但不出门</text>
+<rect x="360" y="150" width="200" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460.0" y="177" class="tb" text-anchor="middle">STARTING</text>
+<text x="460.0" y="199" class="s" text-anchor="middle">建链 + run-task</text>
+<text x="460.0" y="218" class="s" text-anchor="middle">音频入启动缓冲</text>
+<rect x="660" y="150" width="210" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="765.0" y="177" class="tb" text-anchor="middle">STREAMING</text>
+<text x="765.0" y="199" class="s" text-anchor="middle">上行 / 收到 partial</text>
+<text x="765.0" y="218" class="s" text-anchor="middle">租约生效</text>
+<rect x="910" y="290" width="220" height="118" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1020.0" y="317" class="tb" text-anchor="middle">FINISHING</text>
+<text x="1020.0" y="339" class="s" text-anchor="middle">flush_and_finish</text>
+<text x="1020.0" y="358" class="s" text-anchor="middle">尾帧窗口 ≤3 s</text>
+<text x="1020.0" y="377" class="s" text-anchor="middle">租约到期也从这里收尾</text>
+<rect x="560" y="470" width="210" height="110" rx="10" fill="#fdf3f3" stroke="#f0c1bb" stroke-width="1.4"/>
+<text x="665.0" y="497" class="tb" text-anchor="middle">FAILED</text>
+<text x="665.0" y="519" class="s" text-anchor="middle">已判死 / 已放弃</text>
+<text x="665.0" y="538" class="s" text-anchor="middle">等 reset 或下次 start</text>
+<path d="M 240,332 L 356,242" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="252" y="306" class="lbl" text-anchor="start">start</text>
+<path d="M 560,205 L 660,205" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="610" y="193" class="lbl" text-anchor="middle">TaskStarted</text>
+<path d="M 870,240 L 908,310" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="905" y="279" class="lbl" text-anchor="end">stop（松手）</text>
+<path d="M 910,352 L 240,352" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="560" y="342" class="lbl" text-anchor="middle">finished → 上屏提交</text>
+<path d="M 400,260 L 400,430 L 556,505" fill="none" stroke="#b42318" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahr)"/>
+<text x="412" y="416" class="warn" text-anchor="start">鉴权失败 / close 致命</text>
+<path d="M 700,260 L 664,468" fill="none" stroke="#b42318" stroke-width="1.6" marker-end="url(#ahr)"/>
+<text x="718" y="372" class="warn" text-anchor="start">idle 2× / send 超时</text>
+<text x="718" y="388" class="warn" text-anchor="start">重连用尽 → FAILED</text>
+<path d="M 960,408 L 770,505" fill="none" stroke="#b42318" stroke-width="1.6" marker-end="url(#ahr)"/>
+<text x="800" y="436" class="warn" text-anchor="start">tail 超时</text>
+<path d="M 560,540 L 150,540 L 150,404" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#ahg)"/>
+<text x="350" y="532" class="s" text-anchor="middle">reset / 下一次 start（清空态）</text>
+<rect x="890" y="470" width="310" height="150" rx="12" fill="#f7f9fc" stroke="#dfe5f0" stroke-width="1.2"/>
+<text x="906" y="492" class="tb" text-anchor="start">重试与终止</text>
+<text x="906" y="514" class="s" text-anchor="start">建链重连 ≤3 次</text>
+<text x="906" y="533" class="s" text-anchor="start">超限 → FAILED(reconnect_exhausted)</text>
+<text x="906" y="552" class="s" text-anchor="start">close 1008/1009/1011/4xxx 一次即终止</text>
+<text x="906" y="571" class="s" text-anchor="start">同一 task 3 次失败 → 终止</text>
+<text x="906" y="590" class="s" text-anchor="start">租约到期只走 FINISHING</text>
+</svg></figure></p>
+<h3 id="71">7.1 五个状态</h3>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+<th>允许的 op</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IDLE</code></td>
+<td>未建任务；ring 在写但不出门</td>
+<td><code>configure</code> <code>start</code> <code>stats</code> <code>info</code></td>
+</tr>
+<tr>
+<td><code>STARTING</code></td>
+<td>建链 + <code>run-task</code>；音频入启动缓冲</td>
+<td><code>stop</code> <code>cancel</code> <code>lease</code> <code>reset</code></td>
+</tr>
+<tr>
+<td><code>STREAMING</code></td>
+<td>正常上行、收 partial；租约生效</td>
+<td><code>stop</code> <code>cancel</code> <code>lease</code></td>
+</tr>
+<tr>
+<td><code>FINISHING</code></td>
+<td><code>flush_and_finish</code> + 尾帧窗口 ≤3 s</td>
+<td>——</td>
+</tr>
+<tr>
+<td><code>FAILED</code></td>
+<td>已判死 / 已放弃，等 <code>reset</code> 或下次 <code>start</code></td>
+<td><code>reset</code> <code>stats</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="72">7.2 迁移表</h3>
+<table>
+<thead>
+<tr>
+<th>从</th>
+<th>触发</th>
+<th>守卫</th>
+<th>到</th>
+<th>动作 / 事件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>IDLE</td>
+<td><code>start</code></td>
+<td>配置有效</td>
+<td>STARTING</td>
+<td>建链 + <code>run-task</code>；回执带 lease</td>
+</tr>
+<tr>
+<td>IDLE</td>
+<td><code>start</code></td>
+<td>配置无效</td>
+<td>IDLE</td>
+<td>回执 1002 + <code>field</code></td>
+</tr>
+<tr>
+<td>STARTING</td>
+<td><code>TaskStarted</code></td>
+<td>—</td>
+<td>STREAMING</td>
+<td><code>ev:started</code>（带 <code>hs_ms</code>）</td>
+</tr>
+<tr>
+<td>STARTING</td>
+<td>鉴权失败 / close 致命</td>
+<td>—</td>
+<td>FAILED</td>
+<td><code>failed(1006 / CLOSE_xxxx)</code></td>
+</tr>
+<tr>
+<td>STARTING</td>
+<td>启动缓冲期内断链</td>
+<td>重试 ≤3</td>
+<td>STARTING</td>
+<td>退避重连，<code>ev:lost</code></td>
+</tr>
+<tr>
+<td>STARTING</td>
+<td>启动缓冲用尽仍无 <code>TaskStarted</code></td>
+<td><code>idle</code> 2× = 6 s</td>
+<td>FAILED</td>
+<td><code>failed(NETWORK)</code></td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td><code>stop</code>（松手）</td>
+<td>—</td>
+<td>FINISHING</td>
+<td><code>flush_and_finish</code></td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td>租约到期（UI 静默）</td>
+<td>TTL 2 s</td>
+<td>FINISHING</td>
+<td><code>flush_and_finish</code>，<code>cause=lease_expired</code></td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td>半开 / <code>idle</code> 2×</td>
+<td>—</td>
+<td>FAILED</td>
+<td><code>failed(CONNECTION_LOST)</code></td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td>close 1008/1009/1011/4xxx</td>
+<td><strong>一次</strong></td>
+<td>FAILED</td>
+<td>不重连、不续跑</td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td>上行阻塞超 <code>send_timeout</code> 3 s</td>
+<td>—</td>
+<td>FAILED</td>
+<td><code>failed(NETWORK)</code></td>
+</tr>
+<tr>
+<td>STREAMING</td>
+<td>重连 3 次仍失败</td>
+<td>—</td>
+<td>FAILED</td>
+<td><code>failed(reconnect_exhausted)</code></td>
+</tr>
+<tr>
+<td>FINISHING</td>
+<td><code>TaskFinished</code></td>
+<td>—</td>
+<td>IDLE</td>
+<td><code>ev:finished</code>，UI 上屏提交</td>
+</tr>
+<tr>
+<td>FINISHING</td>
+<td><code>tail_deadline</code> 到期</td>
+<td>≤3 s</td>
+<td>FAILED</td>
+<td><code>failed(C_TIMEOUT)</code></td>
+</tr>
+<tr>
+<td>FAILED</td>
+<td><code>reset</code> / 下次 <code>start</code></td>
+<td>—</td>
+<td>IDLE</td>
+<td>清空 SID 序列与积压计数</td>
+</tr>
+</tbody>
+</table>
+<h3 id="73">7.3 失败终止口径</h3>
+<ul>
+<li><strong>单任务级</strong>：<code>reconnect_max_attempts = 3</code>；同一个 task 尝试 3 次仍失败 → 终止，不再重试（这条与"3 次失败即终止"的既有口径一致）。</li>
+<li><strong>秒级判死</strong>：<code>send_timeout</code> 3 s → <code>idle</code> 2× 6 s → <code>tail</code> ≤3 s，三条覆盖"上行卡死 / 下行静默 / 收尾无响应"。</li>
+<li><strong>一次即终止</strong>：<code>1008 / 1009 / 1011 / 4000–4999</code>；同 <code>code|reason</code> 出现两次同样升级 fatal。</li>
+</ul>
+<h2 id="8-abi-21-7">8. ABI 收敛：21 → 7</h2>
+<h3 id="81">8.1 新符号表</h3>
+<table>
+<thead>
+<tr>
+<th>符号</th>
+<th>签名</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>qwen_asr_create</code></td>
+<td><code>(const char* cfg_json, char* err, size_t cap) -&gt; handle</code></td>
+<td>建句柄，等价于首个 <code>configure</code></td>
+</tr>
+<tr>
+<td><code>qwen_asr_destroy</code></td>
+<td><code>(handle)</code></td>
+<td>释放</td>
+</tr>
+<tr>
+<td><code>qwen_asr_dispatch</code></td>
+<td><code>(handle, const char* in, char* out, size_t cap) -&gt; int</code></td>
+<td>信封入口；回执写 <code>out</code></td>
+</tr>
+<tr>
+<td><code>qwen_asr_set_event_sink</code></td>
+<td><code>(handle, cb, user_data) -&gt; int</code></td>
+<td>事件出口；<code>const char*</code> 仅回调期内有效</td>
+</tr>
+<tr>
+<td><code>qwen_asr_feed_pcm</code></td>
+<td><code>(handle, const void* data, size_t len, uint32_t rate, uint32_t ch) -&gt; int</code></td>
+<td>唯一音频入口（吸收原 <code>_ex</code>）</td>
+</tr>
+<tr>
+<td><code>qwen_asr_version</code></td>
+<td><code>() -&gt; const char*</code></td>
+<td><code>"4.0.0"</code></td>
+</tr>
+<tr>
+<td><code>qwen_asr_abi_version</code></td>
+<td><code>() -&gt; int</code></td>
+<td><code>4</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="82-struct_size">8.2 <code>struct_size</code> 退场</h3>
+<p><code>QwenAsrStats</code>（152 B）与 <code>QwenAsrInputInfo</code>（32 B）的版本化前缀，存在的唯一理由是 C 没有可扩展结构体。<code>stats</code> / <code>info</code> 改成 JSON 后：</p>
+<ul>
+<li>新增字段不需要再"占用原 reserved 字段"、不需要"字节数不变"的约束；</li>
+<li>字段改名、类型调整由 schema 版本号管，不再受结构体布局限制；</li>
+<li>3.0.5 那种"<code>pong_late_count</code> 占用原 <code>reserved[0]</code>、字节数不变"的写法可以彻底消失。</li>
+</ul>
+<h3 id="83-306-40">8.3 3.0.6 → 4.0 映射</h3>
+<table>
+<thead>
+<tr>
+<th>3.0.6</th>
+<th>4.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>session_new</code> / <code>session_free</code></td>
+<td><code>create</code> / <code>destroy</code></td>
+</tr>
+<tr>
+<td><code>session_configure</code> / <code>update_config</code> / <code>update_context</code></td>
+<td><code>dispatch({"op":"configure"})</code>（<code>ctx</code> 合并进信封）</td>
+</tr>
+<tr>
+<td><code>session_start_task</code></td>
+<td><code>dispatch({"op":"start"})</code></td>
+</tr>
+<tr>
+<td><code>finish_task</code> / <code>flush_and_finish</code></td>
+<td><code>dispatch({"op":"stop"})</code></td>
+</tr>
+<tr>
+<td><code>cancel</code> / <code>reset</code></td>
+<td><code>dispatch({"op":"cancel" / "reset"})</code></td>
+</tr>
+<tr>
+<td><code>feed_pcm_frame</code> / <code>feed_pcm_ex</code></td>
+<td><code>feed_pcm</code>（仅保留一个）</td>
+</tr>
+<tr>
+<td><code>set_callback</code> / <code>set_log_callback</code></td>
+<td><code>set_event_sink</code>（日志并入事件 <code>ev:log</code>，或走独立 sink）</td>
+</tr>
+<tr>
+<td><code>get_stats</code> / <code>get_states</code> / <code>get_state_text</code> / <code>last_error</code> / <code>get_input_info</code></td>
+<td><code>dispatch({"op":"stats"/"info"})</code>，状态与错误在回执字段里</td>
+</tr>
+<tr>
+<td><code>version</code> / <code>abi_version</code></td>
+<td>保留</td>
+</tr>
+</tbody>
+</table>
+<h2 id="9">9. 失败语义总表</h2>
+<table>
+<thead>
+<tr>
+<th>故障</th>
+<th>检出者</th>
+<th>判据</th>
+<th>UI 现象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UI 进程崩溃（跨进程）</td>
+<td>内核</td>
+<td>socket EOF</td>
+<td>无人接收；内核收尾回 <code>IDLE</code></td>
+</tr>
+<tr>
+<td>UI 线程死锁（同进程）</td>
+<td>内核</td>
+<td>租约 TTL 2 s</td>
+<td><code>finished(cause=lease_expired)</code>，状态清空</td>
+</tr>
+<tr>
+<td>采集设备断开</td>
+<td>采集层</td>
+<td>节点状态 <code>error</code></td>
+<td><code>capture_error</code> → 收尾</td>
+</tr>
+<tr>
+<td>WS 半开</td>
+<td>session</td>
+<td><code>idle</code> 2× = 6 s</td>
+<td><code>failed(CONNECTION_LOST)</code></td>
+</tr>
+<tr>
+<td>服务器 close 1008</td>
+<td>session</td>
+<td>一次归类</td>
+<td><code>failed(CLOSE_1008)</code>，不重连</td>
+</tr>
+<tr>
+<td>上行拥塞</td>
+<td>session</td>
+<td><code>send_timeout</code> 3 s</td>
+<td><code>failed(NETWORK)</code></td>
+</tr>
+<tr>
+<td>收尾无响应</td>
+<td>session</td>
+<td><code>tail_deadline</code> ≤3 s</td>
+<td><code>failed(C_TIMEOUT)</code></td>
+</tr>
+<tr>
+<td>命令通道满</td>
+<td>core</td>
+<td>1004</td>
+<td>回执失败，UI 退让 1 ms 重试</td>
+</tr>
+<tr>
+<td>UI 渲染拥塞</td>
+<td>总线</td>
+<td>队列水位</td>
+<td><code>overflow(dropped)</code>；partial 丢、final 不丢</td>
+</tr>
+</tbody>
+</table>
+<h2 id="10">10. 验收与回归</h2>
+<h3 id="101">10.1 新增用例（协议级）</h3>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>用例</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P-01</td>
+<td><code>cfg</code> 增量合并</td>
+<td>只发一个字段，其余保持上次值</td>
+</tr>
+<tr>
+<td>P-02</td>
+<td>未知字段</td>
+<td>忽略、warn 一次、不报错</td>
+</tr>
+<tr>
+<td>P-03</td>
+<td><code>id</code> 配对</td>
+<td>100 条并发信封，回执 <code>id</code> 一一对应</td>
+</tr>
+<tr>
+<td>P-04</td>
+<td>回执丢失重发</td>
+<td><code>start</code> 重发 → 1003 带 <code>state:streaming</code> + <code>task</code>，不建第二个任务</td>
+</tr>
+<tr>
+<td>P-05</td>
+<td>租约到期</td>
+<td><code>finished(cause=lease_expired)</code>，且 <code>audio_ms</code> 与已上行帧一致</td>
+</tr>
+<tr>
+<td>P-06</td>
+<td>租约到期 + flush 超时</td>
+<td><code>failed(LEASE_EXPIRED)</code>，<code>IDLE</code> 可立即再 <code>start</code></td>
+</tr>
+<tr>
+<td>P-07</td>
+<td>UI 拥塞</td>
+<td>阻塞 sink 5 s：<code>overflow</code> 增长，<code>sentence_final</code> 一条不丢</td>
+</tr>
+<tr>
+<td>P-08</td>
+<td>UTF-8 完整</td>
+<td>合成多字节文本，across 事件边界不出现半个字符</td>
+</tr>
+<tr>
+<td>P-09</td>
+<td>跨进程 EOF</td>
+<td><code>kill -9</code> UI 进程 → 1 s 内内核收尾回 <code>IDLE</code></td>
+</tr>
+<tr>
+<td>P-10</td>
+<td>采集后端一致</td>
+<td>pipewire / stdin 两个后端，同一语料的 partial 序列一致</td>
+</tr>
+</tbody>
+</table>
+<h3 id="102">10.2 全量回归</h3>
+<ul>
+<li>单测：现有 82 条按新 ABI 重写（<code>pure</code> 30 / <code>e2e</code> 6 / <code>transport</code> 9 / <code>keepalive</code> 13 / <code>task</code> 17 的结构保留）；</li>
+<li>黑盒 9 项改为协议级黑盒（不再调结构体接口）；</li>
+<li>真云：T1 15 项、T2 3 项、T2b 3 项、T3 3 轮、T4 1 h 全部重跑，数据进 <code>results/accept-4.0/</code>。</li>
+</ul>
+<h3 id="103">10.3 性能门槛</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>门槛</th>
+<th>3.0.6 实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首字 p50（宿主口径）</td>
+<td>≤400 ms</td>
+<td>397 ms</td>
+</tr>
+<tr>
+<td>同进程路径增量</td>
+<td>≤10 ms</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>feed_pcm</code> p99</td>
+<td>≤150 µs</td>
+<td>≤115 µs</td>
+</tr>
+<tr>
+<td>单帧 JSON 解析（按 <code>stats</code> 1 Hz 估算）</td>
+<td>不计入门槛</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h2 id="11">11. 待定项与风险</h2>
+<h3 id="111">11.1 需要你拍板</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>事项</th>
+<th>我的倾向</th>
+<th>影响面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>拓扑终选 A / B / C</td>
+<td><strong>A（同进程两线程）</strong></td>
+<td>决定租约的必要性与 EOF 的用法</td>
+</tr>
+<tr>
+<td>2</td>
+<td>采集常开还是按键才开</td>
+<td><strong>常开（记入文档作为显式取舍）</strong></td>
+<td>决定 pre-roll 与隐私指示</td>
+</tr>
+<tr>
+<td>3</td>
+<td>租约参数 TTL 2 s / 续 1 s</td>
+<td>建议先按此实现，实测后调</td>
+<td>决定断链后残留录音时长</td>
+</tr>
+</tbody>
+</table>
+<h3 id="112">11.2 风险</h3>
+<ol>
+<li><strong>双路径漂移</strong>：Qt 信号与 socket 两套后端容易分叉。对策：所有路径必须穿过同一个 <code>Bus</code> 接口，CI 只用进程内后端，不引入 Qt 依赖。</li>
+<li><strong>悬垂指针</strong>：事件 <code>text</code> 生命周期陷阱。对策：<code>set_event_sink</code> 的文档与单测都要覆盖"回调返回后指针失效"。</li>
+<li><strong>RT 线程被污染</strong>：任何在回调里加一行 <code>log</code> 都能埋下 xrun。对策：ring 入队路径保持零分配，CI 加一条"回调内不得出现 <code>alloc</code>/<code>lock</code>"的静态检查（可用 clippy lint + 人工评审）。</li>
+<li><strong>4.0 与 3.0.6 并行维护成本</strong>：建议不提供兼容层（实际消费者只有自家插件），<code>.so.3</code> 仅作回滚包保留一个周期。</li>
+<li><strong>JSON 文本膨胀</strong>：<code>text</code> 累计全文在长句下会重复传输。20 字/秒的输入在 1 KB 截断上界内足够；若实测逼近上界，再考虑增量 + 序号重传，暂不预设。</li>
+<li><strong>租约与 idle 的交互</strong>：租约到期走 <code>FINISHING</code>，此时 <code>idle</code> 仍在计时。需明确：<code>FINISHING</code> 期 <code>idle</code> 不计，只由 <code>tail_deadline</code> 兜底，否则会出现两个计时器同时判死的竞态。这一条必须在实现时用单测钉住。</li>
+</ol>
+<h2 id="amermaid">附录 A：图源码（mermaid）</h2>
+<p><strong>图 1　分层与线程</strong></p>
+<pre><code class="language-mermaid">flowchart TB
+  subgraph UI[&quot;① UI 侧（Qt 线程）&quot;]
+    A1[&quot;按键 / 上屏&quot;]
+    A2[&quot;候选窗渲染&quot;]
+    A3[&quot;总线适配器&lt;br/&gt;进程内=排队信号｜跨进程=socket JSONL&quot;]
+  end
+  B[&quot;② 消息总线 · JSON Lines&quot;]
+  subgraph ASR[&quot;③ ASR 侧&quot;]
+    C1[&quot;PipeWire RT 回调&lt;br/&gt;5.33 ms 量子 · 只 memcpy&quot;]
+    C2[&quot;ring 400 ms&lt;br/&gt;定容 · 无锁 SPSC&quot;]
+    C3[&quot;drain worker&lt;br/&gt;排空 320 ms 后直通&quot;]
+    C4[&quot;内核&lt;br/&gt;dispatch / feed_pcm&quot;]
+    C5[&quot;tokio / WS&quot;]
+    D1[&quot;事件桥&lt;br/&gt;回调期拷贝 → JSON&quot;]
+    D2[&quot;云端 ASR&quot;]
+  end
+  A1 --&gt; B
+  A3 --&gt; B
+  B --&gt; C4
+  C1 --&gt; C2 --&gt; C3 --&gt; C4 --&gt; C5 --&gt; D2
+  D2 --&gt; C5
+  C4 --&gt; D1 --&gt; B --&gt; A3
+</code></pre>
+<p><strong>图 2　会话状态机</strong></p>
+<pre><code class="language-mermaid">stateDiagram-v2
+  [*] --&gt; IDLE
+  IDLE --&gt; STARTING: start（配置有效）
+  IDLE --&gt; IDLE: start（1002 + field）
+  STARTING --&gt; STREAMING: TaskStarted
+  STARTING --&gt; STARTING: 断链且重试 ≤3
+  STARTING --&gt; FAILED: 鉴权失败 / close 致命
+  STARTING --&gt; FAILED: 启动缓冲用尽（idle 2×）
+  STREAMING --&gt; FINISHING: stop（松手）
+  STREAMING --&gt; FINISHING: 租约到期 TTL 2 s
+  STREAMING --&gt; FAILED: idle 2× / send_timeout / 重连用尽
+  STREAMING --&gt; FAILED: close 1008/1009/1011/4xxx（一次）
+  FINISHING --&gt; IDLE: TaskFinished
+  FINISHING --&gt; FAILED: tail_deadline ≤3 s
+  FAILED --&gt; IDLE: reset / 下次 start
+</code></pre>
+<p><strong>图 3　正常路径与租约到期</strong></p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant U as UI 线程
+  participant K as 内核
+  participant S as 云端 ASR
+  U-&gt;&gt;K: ① start
+  K--&gt;&gt;U: ② ack(lease=2000)
+  K-&gt;&gt;S: ③ run-task
+  S--&gt;&gt;K: ④ TaskStarted
+  K--&gt;&gt;U: ⑤ partial（累计全文）
+  K--&gt;&gt;U: ⑥ partial ×n
+  U-&gt;&gt;K: ⑦ stop
+  K-&gt;&gt;S: ⑧ finish-task + 尾帧
+  S--&gt;&gt;K: ⑨ TaskFinished
+  K--&gt;&gt;U: ⑩ finished
+  Note over U,K: 分支：UI 静默 → 租约到期
+  K-&gt;&gt;K: lease 到期（TTL 2 s）
+  K-&gt;&gt;S: ⑪ flush_and_finish
+  S--&gt;&gt;K: ⑫ TaskFinished / 超时
+  K--&gt;&gt;U: ⑬ finished(cause=lease_expired)
+</code></pre>
+<h2 id="b-json-schema">附录 B：信封 JSON Schema 草案</h2>
+<pre><code class="language-json">{
+  &quot;$schema&quot;: &quot;https://json-schema.org/draft/2020-12/schema&quot;,
+  &quot;title&quot;: &quot;voice-stack 4.0 envelope&quot;,
+  &quot;oneOf&quot;: [
+    {
+      &quot;type&quot;: &quot;object&quot;,
+      &quot;required&quot;: [&quot;v&quot;, &quot;id&quot;, &quot;op&quot;],
+      &quot;properties&quot;: {
+        &quot;v&quot;: {&quot;const&quot;: 1},
+        &quot;id&quot;: {&quot;type&quot;: &quot;integer&quot;, &quot;minimum&quot;: 1},
+        &quot;op&quot;: {&quot;enum&quot;: [&quot;configure&quot;, &quot;start&quot;, &quot;stop&quot;, &quot;cancel&quot;, &quot;lease&quot;, &quot;stats&quot;, &quot;info&quot;, &quot;reset&quot;]},
+        &quot;cfg&quot;: {&quot;type&quot;: &quot;object&quot;},
+        &quot;ctx&quot;: {&quot;type&quot;: &quot;array&quot;},
+        &quot;task&quot;: {&quot;type&quot;: &quot;string&quot;},
+        &quot;reset&quot;: {&quot;type&quot;: &quot;boolean&quot;}
+      },
+      &quot;additionalProperties&quot;: true
+    },
+    {
+      &quot;type&quot;: &quot;object&quot;,
+      &quot;required&quot;: [&quot;v&quot;, &quot;ev&quot;],
+      &quot;properties&quot;: {
+        &quot;v&quot;: {&quot;const&quot;: 1},
+        &quot;ev&quot;: {&quot;enum&quot;: [&quot;started&quot;, &quot;partial&quot;, &quot;sentence_final&quot;, &quot;finished&quot;, &quot;failed&quot;, &quot;lost&quot;, &quot;reconnected&quot;, &quot;overflow&quot;, &quot;capture_error&quot;, &quot;log&quot;]},
+        &quot;task&quot;: {&quot;type&quot;: &quot;string&quot;},
+        &quot;sid&quot;: {&quot;type&quot;: &quot;integer&quot;, &quot;minimum&quot;: 1},
+        &quot;seq&quot;: {&quot;type&quot;: &quot;integer&quot;, &quot;minimum&quot;: 0},
+        &quot;text&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;maxLength&quot;: 1024},
+        &quot;final&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;truncated&quot;: {&quot;type&quot;: &quot;boolean&quot;},
+        &quot;begin_ms&quot;: {&quot;type&quot;: &quot;integer&quot;},
+        &quot;end_ms&quot;: {&quot;type&quot;: &quot;integer&quot;},
+        &quot;code&quot;: {&quot;type&quot;: &quot;string&quot;},
+        &quot;cause&quot;: {&quot;type&quot;: &quot;string&quot;},
+        &quot;dropped&quot;: {&quot;type&quot;: &quot;integer&quot;}
+      },
+      &quot;additionalProperties&quot;: true
+    }
+  ]
+}
+</code></pre>
+<h2 id="c-306">附录 C：与 3.0.6 的差异清单</h2>
+<table>
+<thead>
+<tr>
+<th>类别</th>
+<th>变化</th>
+<th>兼容性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>soname</td>
+<td><code>.so.3</code> → <code>.so.4</code></td>
+<td>破坏性；<code>.so.3</code> 保留作回滚</td>
+</tr>
+<tr>
+<td>导出符号</td>
+<td>21 → 7</td>
+<td>破坏性；无兼容 shim（消费者唯一）</td>
+</tr>
+<tr>
+<td>配置接口</td>
+<td>3 个函数 → 1 个 <code>configure</code> op，增量合并</td>
+<td>行为变化：全量替换语义取消</td>
+</tr>
+<tr>
+<td>事件接口</td>
+<td>结构体回调 → JSON 事件</td>
+<td>破坏性；<code>ev</code> 命名替代 <code>type</code> 整数码</td>
+</tr>
+<tr>
+<td>音频接口</td>
+<td>2 个入口 → 1 个 <code>feed_pcm</code></td>
+<td><code>feed_pcm_frame</code> 的精确帧长校验改为由调用方约定</td>
+</tr>
+<tr>
+<td>统计接口</td>
+<td>结构体 + <code>struct_size</code> → JSON</td>
+<td>字段可自由增删</td>
+</tr>
+<tr>
+<td>保活</td>
+<td>无 UI 侧机制 → 会话租约</td>
+<td>新增；只作用于 <code>STARTING</code>/<code>STREAMING</code></td>
+</tr>
+<tr>
+<td>协议行为</td>
+<td>不变</td>
+<td>三条上界、close 归类、续跑口径全部继承</td>
+</tr>
+</tbody>
+</table>
+</section></main></body></html>

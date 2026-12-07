@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.2 契约定稿报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.2 契约定稿报告</h1>
+  <div class="sub">文档先行 · 黑盒三条 · 21 符号</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-302">voice-stack 3.0.2 契约定稿报告</h1>
+<p>本轮按"先改文档、再改代码"执行：文档把 3.0 里说过头的地方改准、把没想清楚的门控删掉；代码只动契约层（头文件注释）与测试设施，<strong>不改运行时行为</strong>。版本 3.0.2，<code>cargo test --release</code> 61 passed / 3 ignored，黑盒三条全部通过。</p>
+<h2 id="1">1. 文档改了什么</h2>
+<h3 id="11-46">1.1 删掉库内门控（§4.6 整节改写）</h3>
+<p>原设计：<code>set_emit_gate</code> + 3 s 环形缓冲 + ≤2× 补发 + <code>GATE_OVERFLOW</code>。3.0.2 复核后删除，理由：</p>
+<ul>
+<li><strong>职责错位</strong>：门控触发权在宿主（按下/松开），缓冲区该由知道按键时序的一方持有。</li>
+<li><strong>契约自相矛盾</strong>：原文写"门控是宿主的阀门"，接口却是库的 <code>session_set_emit_gate</code>。</li>
+<li><strong>宿主零成本替代</strong>：采集线程 ring 留最近 200–300 ms，按下时先补 ring 再续实时，库不必知道"门"。</li>
+<li><strong>省一个符号、一个状态、一个事件</strong>：ABI 目标 22 → 21，状态机少 <code>Gated</code>，事件少 <code>GATE_OVERFLOW</code>。</li>
+</ul>
+<h3 id="12">1.2 事件面收敛</h3>
+<p>取消 <code>GATE_OVERFLOW</code>（原 10）与 <code>FLUSH_COMPLETED</code>（原 11）：前者随门控删除；后者与 <code>TaskFinished</code> 语义重复，宿主的收尾锚点本来就是 <code>TaskFinished</code>。最终编号：8 <code>AUDIO_BLOCK</code>（3.0.3）、9 <code>RMS</code>（3.0.3）、10 <code>INPUT_FORMAT_CHANGED</code>（规划）。一次定死，后续不挪。</p>
+<h3 id="13">1.3 超时拆成两个</h3>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>默认</th>
+<th>语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>send_timeout_ms</code></td>
+<td>3000</td>
+<td>本地写阻塞上界</td>
+</tr>
+<tr>
+<td><code>idle_timeout_ms</code></td>
+<td>3000（上限 8000）</td>
+<td>服务端无任何事件的静默上界</td>
+</tr>
+</tbody>
+</table>
+<p>单靠写超时抓不到"写成功但对端没收到"，单靠静默检测抓不到"本地卡住"；两个 3 s 才与"2–3 秒没收到就算超时"的口径一致。连续两次触发才判失败，避免一次抖动被判死。3.0.3 实现。</p>
+<h3 id="14">1.4 状态标注与实现状态矩阵</h3>
+<p><code>§4.5 RMS</code> 标"3.0.3 实现"，<code>§4.8 格式热切换</code> 标"规划，当前返 1002"，新增 <code>§17</code> 汇总阶段决定与实现状态矩阵。文档不再把规划写成已完成。</p>
+<h2 id="2">2. 头文件改了什么</h2>
+<p><code>feed_pcm_frame</code> 从 2.x 语义改为<strong>显式 deprecated</strong>，并写明四条与 <code>feed_pcm_ex</code> 的差异：</p>
+<ol>
+<li>无启动缓冲：握手期返 1003；</li>
+<li>不分块：库不聚合、不补尾；</li>
+<li>残帧归宿主；</li>
+<li>不接受非 16 kHz。</li>
+</ol>
+<p>原文那句"语义等价于 <code>feed_pcm_ex(..., 16000, 1)</code>"删掉——两者行为不同，把旧符号描述成新语义，会制造第二重错误期待。接入者按旧描述写会做出双重缓冲 + 双重切帧。</p>
+<h2 id="3-mock-abi">3. 测试设施：进程外 mock + ABI 黑盒三条</h2>
+<p>3.0.1 里 <code>pending_finish</code> 跨任务清理只靠代码审查，原因是进程内 mock 的事件注入不可观测。本轮改成：</p>
+<ul>
+<li><code>tools/mock_ws.py</code>：最小 RFC6455 服务端（独立进程、系统分配端口、可配 <code>task-started</code> 延迟、JSONL 日志）。</li>
+<li><code>tools/blackbox_test.py</code>：ctypes 驱动 <code>.so</code>，用真实 socket 跑三条用例。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>断言</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>握手期喂音不丢</td>
+<td>2 s 音频在 800 ms 握手延迟内喂完，全程无 1003；mock 收到 61440 字节</td>
+<td>通过</td>
+</tr>
+<tr>
+<td>握手期收尾不丢</td>
+<td>握手期 <code>flush_and_finish</code>；<code>finish-task</code> 在 <code>task-started</code> 之后（间隔 1 ms）；<code>TASK_FINISHED</code> 到达</td>
+<td>通过</td>
+</tr>
+<tr>
+<td><code>pending_finish</code> 不跨任务</td>
+<td>A 握手期 flush → <code>cancel</code> → 起 B；B 正常 started、未被立刻 finish、出字"第二任务"</td>
+<td>通过</td>
+</tr>
+</tbody>
+</table>
+<p><strong>变异验证</strong>：把 <code>session.rs</code> 里 5 处 <code>pending_finish = false</code> 全部注释后重新构建，第 3 条失败（"B 被立刻 finish，收到 1 次 finish-task"）；恢复后通过。说明这条用例确实能抓住跨任务残留，不是形式上的绿灯。</p>
+<p>调试过程中撞到一个真实坑，记下来：mock 的 <code>Sec-WebSocket-Accept</code> GUID 写错一个字符，握手"看起来成功"（HTTP 101 已回），客户端随即关闭并重连，表现为连续 <code>CONN_LOST</code>。这类错误不会报任何协议错误，只能靠抓原始请求/响应。</p>
+<h2 id="4">4. 工程化</h2>
+<ul>
+<li><code>tools/check_version.sh</code>：断言 <code>Cargo.toml</code> / 头文件宏 / 根 <code>CHANGELOG</code> 顶部版本三处一致（本轮第一次跑就抓出 CHANGELOG 仍是 3.0.1，属于脚本按预期工作）。</li>
+<li><code>tools/ci.sh</code>：版本断言 → <code>cargo build --release</code> → <code>cargo test --release</code> → 黑盒三条。</li>
+</ul>
+<h2 id="5">5. 本轮没有改的</h2>
+<ul>
+<li>运行时逻辑零改动，导出符号仍 20 个（3.0.2 只删设计里的门控，未加也未删符号）。</li>
+<li>3.0.3 的内容（<code>get_input_info</code>、stats 两字段、RMS、<code>AUDIO_BLOCK</code>、两个超时参数）只有契约，没有代码。</li>
+<li><code>feed_pcm_frame</code> 仍保留，按计划 3.2 移除。</li>
+<li>TSan、200 句长跑、真实麦克风基线仍在 3.1。</li>
+</ul>
+<h2 id="6">6. 下一轮入口</h2>
+<p>按约定进 3.0.3：一次改完 <code>struct_size</code>（<code>QwenAsrStats</code> 88 → 152），同时落 <code>get_input_info</code>（21 符号）、RMS 与 <code>AUDIO_BLOCK</code> 事件、<code>send_timeout_ms</code> / <code>idle_timeout_ms</code>。前三项都能被现有黑盒设施覆盖，不需要再新建测试基础设施。</p>
+</section></main></body></html>

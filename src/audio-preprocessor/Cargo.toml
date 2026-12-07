@@ -1,0 +1,30 @@
+[package]
+name = "audio-preprocessor"
+version = "2.0.4"
+edition = "2021"
+rust-version = "1.85"
+description = "AudioPreprocessor: resample + VAD + RMS + ASR block aggregation for Fcitx5 voice input"
+license = "MIT"
+
+[lib]
+name = "audio_preprocessor"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["silero"]
+# 嵌入 Silero 模型并接入 ONNX Runtime（1.22.x）。
+# 未开启时仅保留 Energy 兜底，silero_adapter_ready=0。
+silero = ["dep:ort", "dep:sha2"]
+# 关闭该 feature 时不做 delib 探针（纯单元测试环境）
+probe-runtime = []
+
+[dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"], optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "unwind"
+codegen-units = 1
+strip = "debuginfo"

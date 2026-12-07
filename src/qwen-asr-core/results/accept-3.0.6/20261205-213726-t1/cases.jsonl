@@ -1,0 +1,15 @@
+{"case": "frame_100ms", "ok": true, "note": "finished ftl=509.4 eul=277.3"}
+{"case": "frame_128ms", "ok": true, "note": "finished ftl=359.6 eul=321.9"}
+{"case": "frame_160ms", "ok": true, "note": "finished ftl=425.3 eul=283.9"}
+{"case": "frame_192ms", "ok": true, "note": "finished ftl=394.1 eul=276.2"}
+{"case": "frame_len_3000B", "ok": true, "note": "rc=1002 期望 1002"}
+{"case": "frame_len_4096B", "ok": true, "note": "rc=0 期望 0"}
+{"case": "frame_len_8192B", "ok": true, "note": "rc=1002 期望 1002"}
+{"case": "intermediate_on", "ok": true, "note": "partial=12"}
+{"case": "intermediate_off", "ok": true, "note": "partial=0"}
+{"case": "tail_0", "ok": true, "note": "finished eul=259.8"}
+{"case": "tail_2", "ok": true, "note": "finished eul=935.8"}
+{"case": "tail_8", "ok": true, "note": "finished eul=1667.7"}
+{"case": "flush_backlog_0_3x", "ok": true, "note": "finished lag=8 drop=0 eul=478.5"}
+{"case": "flush_backlog_2_3x", "ok": true, "note": "finished lag=12 drop=0 eul=459.1"}
+{"case": "long_30s", "ok": true, "note": "finished partial=36 gap_max=1146.6ms"}

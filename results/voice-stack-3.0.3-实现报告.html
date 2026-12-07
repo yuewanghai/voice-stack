@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.3 实现报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.3 实现报告</h1>
+  <div class="sub">事件 8/9 · stats 144 B · get_input_info · 双超时</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-303">voice-stack 3.0.3 实现报告</h1>
+<p>日期：2026-12-05 · 对象：<code>src/qwen-asr-core</code> · 基线：3.0.2 契约定稿</p>
+<h2 id="1">1. 结论</h2>
+<p>3.0.2 里只写了契约的剩余项已全部落地：<code>get_input_info</code>（第 21 个符号，32 B）、<code>QwenAsrStats</code> 扩展（88 → 144 B）、事件 8 <code>AUDIO_BLOCK</code> / 9 <code>RMS</code>（事件结构 56 → 80 B）、<code>send_timeout_ms</code> / <code>idle_timeout_ms</code>。洁净构建通过，63 条单测 + 4 条进程外黑盒全绿，<code>nm -D</code> 确认 21 个导出符号。</p>
+<p>实现过程中暴露并修复了一个真实缺陷：<strong>输入事件走有界命令通道会挤占音频投递</strong>。握手期喂 2 s 音频时约 60 条 RMS 把命令通道塞满，<code>feed_pcm_ex</code> 返回 1004；黑盒第 1 条当场失败。改为独立无界事件通道后恢复。这条缺陷只在“事件 + 握手期缓冲”组合下出现，纯单测抓不到。</p>
+<h2 id="2">2. 落地清单</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+<th>关键细节</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事件 8 <code>AUDIO_BLOCK</code></td>
+<td>已实现</td>
+<td>每交付一块（含收尾残块）一条；默认关闭，<code>emit_audio_blocks=true</code> 才发；<code>blocks_emitted</code> 始终计数</td>
+</tr>
+<tr>
+<td>事件 9 <code>RMS</code></td>
+<td>已实现</td>
+<td>16k 输出域按喂入量切窗，<code>rms_emit_ms</code> 默认 32；整数平方累加，窗口结束才开方；收尾交付不足一窗的尾窗</td>
+</tr>
+<tr>
+<td>事件载荷</td>
+<td>已实现</td>
+<td><code>sample_begin/end</code> 半开区间、<code>level_permille</code>（0–1000）；任务开始清零</td>
+</tr>
+<tr>
+<td><code>QwenAsrStats</code></td>
+<td>已实现</td>
+<td>88 → 144 B，新增 7 个 u64；<code>struct_size</code> in/out 契约不变，旧宿主传 88 安全</td>
+</tr>
+<tr>
+<td><code>get_input_info</code></td>
+<td>已实现</td>
+<td>32 B：输入率/声道、输出 16k、<code>frame_ms</code>、<code>block_samples</code>、<code>soxr_delay</code> 当前快照</td>
+</tr>
+<tr>
+<td><code>send_timeout_ms</code></td>
+<td>已实现</td>
+<td>500–60000，默认 3000；只包 <code>send_text</code> / <code>send_binary</code>，超时按 <code>Timeout</code> 走断连</td>
+</tr>
+<tr>
+<td><code>idle_timeout_ms</code></td>
+<td>已实现</td>
+<td>500–8000，默认 3000；<code>TaskStarted</code> 后武装、每条入站重置；首次到点重新武装，第二次仍静默才失败（实际 2×）</td>
+</tr>
+<tr>
+<td>配置键</td>
+<td>已实现</td>
+<td><code>rms_emit_ms</code>、<code>emit_audio_blocks</code>、<code>send_timeout_ms</code>、<code>idle_timeout_ms</code>，越界拒绝</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3">3. 实现中修正的两处契约算术</h2>
+<ol>
+<li><strong>stats 不是 152 B，是 144 B</strong>。原推导把既有 <code>reserved[2]</code> 当成新增，实际 88 + 7×8 = 144。已改文档、头文件注释与测试断言。</li>
+<li><strong>事件不是 72 B，是 80 B</strong>。56 + 2×u64 + 2×u32（含对齐）= 80。测试先按 72 写，第一次跑就失败，按真实布局改正。</li>
+</ol>
+<p>这两处说明“文档里算出来的尺寸”必须由 <code>size_of</code> 断言兜底；3.0.3 起 <code>abi_v3_struct_sizes_are_frozen</code> 固定三个尺寸（80 / 144 / 32），改结构先改断言。</p>
+<h2 id="4">4. 测试证据</h2>
+<ul>
+<li><code>cargo test --release</code>：63 passed / 3 ignored（新增 <code>abi_v3_struct_sizes_are_frozen</code>、<code>config_303_keys_parse_and_validate</code>）。</li>
+<li><code>tools/blackbox_test.py</code> 四条全过：
+  1. 握手期喂音 2.0 s，mock 收 61440 字节，无 1003/1004；
+  2. 握手期收尾，<code>finish-task</code> 在 <code>task-started</code> 后 0–1 ms；
+  3. <code>pending_finish</code> 不跨任务；
+  4. 事件与输入信息：1 s 音频 → 块 8 条、RMS 32 条、样本轴单调、电平 0–1000；<code>get_input_info</code> 返回 16000×1→16000/128 ms/2048。</li>
+<li><code>tools/ci.sh</code>：版本三处一致 → build → test → 黑盒四条。</li>
+</ul>
+<h2 id="5">5. 性能影响</h2>
+<p>新增开销集中在喂音线程：每样本一次整数平方累加，每窗口一次开方；soxr 分支多一次 <code>Instant::now()</code>。黑盒 Python 环境（含 ctypes 回调开销）实测：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>feed 单次中位</th>
+<th>p95</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RMS/块事件全关</td>
+<td>58–78 µs</td>
+<td>116–121 µs</td>
+</tr>
+<tr>
+<td>32 ms RMS + 块事件</td>
+<td>91–108 µs</td>
+<td>171–186 µs</td>
+</tr>
+</tbody>
+</table>
+<p>差值约 30 µs/块，主要是每条 RMS 触发一次 Python 回调，不代表 C 宿主成本。相对 128 ms 块预算占比 &lt;0.03%，可以忽略；真实 C 宿主建议以 <code>resample_us_*</code> 与本地 RTF 复核。</p>
+<h2 id="6">6. 未闭环与边界</h2>
+<ul>
+<li><strong>事件 10 <code>INPUT_FORMAT_CHANGED</code></strong>：仍为规划，本版不改写输入格式（不一致直接 1002）。</li>
+<li><strong>192 ms 切片</strong>：仍不在白名单，维持 100/128/160。</li>
+<li><strong><code>feed_pcm_frame</code></strong>：仍 deprecated，计划 3.2 移除。</li>
+<li><strong>ARM</strong>：未验证，仅 x86_64 + glibc 有实测。</li>
+<li><strong><code>idle_timeout_ms</code> 语义</strong>：默认 3000 实际 6000 才判死，这是“防一次抖动”的代价；若宿主要求严格 3 s，需要把配置调到 1500。</li>
+<li><strong><code>send_ping</code> 未包超时</strong>：由 <code>pong_deadline</code> 兜底，两条超时路径不统一，但不会静默挂死。</li>
+<li><strong>事件积压</strong>：无界通道在宿主长时间不消费时会涨内存；RMS 可丢，块事件建议只在调试开。</li>
+</ul>
+<h2 id="7">7. 下一步建议</h2>
+<ol>
+<li>把黑盒第 4 条扩成 48 kHz 路径（验证 <code>resample_us_*</code> 与 <code>get_input_info</code> 延迟快照）。</li>
+<li>在 demo 里接 RMS 驱动终端电平条，实测“按下即亮”的观感延迟。</li>
+<li>决定事件 10 是否值得做；若宿主不做格式热切换，可永久删除，避免又一个空契约。</li>
+</ol>
+</section></main></body></html>

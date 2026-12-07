@@ -1,0 +1,3 @@
+{"case": "perf_r1", "ok": true, "note": "hs=279.3 ftl=355.6 eul=470.3 rtf_e2e=1.0198 rtf_local=0.00035 feed_p99=96.9us rss+4576KB"}
+{"case": "perf_r2", "ok": true, "note": "hs=292.3 ftl=378.1 eul=484.1 rtf_e2e=1.0206 rtf_local=0.00037 feed_p99=72.1us rss+712KB"}
+{"case": "perf_r3", "ok": true, "note": "hs=292.2 ftl=364.7 eul=488.6 rtf_e2e=1.0209 rtf_local=0.00039 feed_p99=115.0us rss+36KB"}

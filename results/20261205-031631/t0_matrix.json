@@ -1,0 +1,65 @@
+[
+  {
+    "case": "T0-01",
+    "state": "PASS",
+    "tests": [
+      "passthrough_is_bit_exact_and_zero_latency",
+      "output_length_matches_theory_for_both_main_rates",
+      "downmix_averages_and_clips"
+    ]
+  },
+  {
+    "case": "T0-02",
+    "state": "BLOCKED",
+    "reason": "依赖 M1/M3 输入层（feed_pcm_ex / flush / 事件 8-12）"
+  },
+  {
+    "case": "T0-03",
+    "state": "PASS",
+    "tests": [
+      "config_rejects_unsupported_frame_tier",
+      "config_rejects_bad_vad_model",
+      "config_rejects_silence_out_of_range",
+      "config_rejects_type_mismatch"
+    ]
+  },
+  {
+    "case": "T0-04",
+    "state": "BLOCKED",
+    "reason": "依赖 M1/M3 输入层（feed_pcm_ex / flush / 事件 8-12）"
+  },
+  {
+    "case": "T0-05",
+    "state": "BLOCKED",
+    "reason": "依赖 M1/M3 输入层（feed_pcm_ex / flush / 事件 8-12）"
+  },
+  {
+    "case": "T0-06",
+    "state": "PASS",
+    "tests": [
+      "parse_heartbeat_without_sentence"
+    ]
+  },
+  {
+    "case": "T0-07",
+    "state": "PASS",
+    "tests": [
+      "cancel_clears_pending_reconnect",
+      "stale_task_id_events_are_dropped"
+    ]
+  },
+  {
+    "case": "T0-08",
+    "state": "BLOCKED",
+    "reason": "依赖 M1/M3 输入层（feed_pcm_ex / flush / 事件 8-12）"
+  },
+  {
+    "case": "T0-09",
+    "state": "PASS",
+    "tests": [
+      "keepalive_ping_fires_under_continuous_traffic",
+      "keepalive_disabled_emits_no_ping",
+      "pong_timeout_emits_connection_lost"
+    ]
+  }
+]

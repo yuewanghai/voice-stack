@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3.0.4 连接预热对比</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>3.0.4 连接预热对比</h1>
+  <div class="sub">开 / 关，16 条真人语料</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="304">3.0.4 连接预热开 / 关对比</h1>
+<p><strong>结论先行：预热把“按下键→任务已建立”从 291 ms 降到 53 ms（省 245 ms），但首个字几乎没变（中位 −5 ms，均值 −26 ms）。预热买的是按键响应，不是首字。</strong></p>
+<h2 id="_1">测试方法</h2>
+<ul>
+<li>语料：本机 OpenLess 目录 16 条真人录音，16 kHz mono，2.05–7.05 s，合计 70.7 s。</li>
+<li>口径：<strong>每条语料一个全新会话</strong>，模拟“打开应用后第一次按键”。预热组 <code>configure</code> 后等 2 s 再按键，确保建链完成；关闭组 <code>configure</code> 后立即按键，握手成本落在按键之后。</li>
+<li>两轮交叉（关→开、开→关），每组每轮 16 条，共 64 次任务，全部 <code>ok</code>。</li>
+<li>同机 release 构建、固定 128 ms 帧、32 ms 实时喂入、每条间隔 300 ms。</li>
+</ul>
+<h2 id="_2">时延分布</h2>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>预热关 p50 / p90</th>
+<th>预热开 p50 / p90</th>
+<th>配对差均值（开−关）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>按下→TaskStarted（握手）</td>
+<td>291 / 327 ms</td>
+<td><strong>53 / 55 ms</strong></td>
+<td><strong>−245.4 ms</strong> [−251.8, −239.8]</td>
+</tr>
+<tr>
+<td>按下→首个字（FTL）</td>
+<td>941 / 1338 ms</td>
+<td>940 / 1328 ms</td>
+<td>−26.1 ms [−53.2, −3.7]，中位 −5</td>
+</tr>
+<tr>
+<td>松手→final</td>
+<td>254 / 340 ms</td>
+<td>240 / 320 ms</td>
+<td>+10.2 ms [−10.8, +43.2]</td>
+</tr>
+<tr>
+<td>按下→final</td>
+<td>4397 / 7287 ms</td>
+<td>4430 / 7347 ms</td>
+<td>+12 ms</td>
+</tr>
+</tbody>
+</table>
+<p>配对差按“同一文件两轮均值”计算，95% CI 用 4000 次 bootstrap。</p>
+<h2 id="_3">怎么解读</h2>
+<ol>
+<li><strong>握手确实省了 245 ms，而且非常稳定</strong>（p90 仅 55 ms）。这意味着预热后 <code>TASK_STARTED</code> 几乎立刻到达，宿主可以更早切换录音 UI、开波形、显示“正在听”。</li>
+<li><strong>首字没有同步提前，因为音频时钟从按下就开始，与握手并行。</strong> <code>start_task</code> 立即返回，采集到的 PCM 在握手期间进入客户端队列；关闭组只是把 291 ms 握手藏在音频缓冲里，服务端拿到的是同一段从 0 ms 开始的音频，所以首个 partial 的墙上时钟不变。这条数据否定了“预热能省 245 ms 首字”的直觉：握手被重叠掉了，没有叠加到首字路径上。</li>
+<li><strong>松手→final 不在预热受益范围内</strong>：它由服务端的尾窗与断句决定，和建链无关。</li>
+<li>本口径是“每条都冷启动”，是预热收益的<strong>上限</strong>。真实输入法一条链路复用多次，只有第一次按键吃到这 245 ms；后续按键两组完全一致。</li>
+</ol>
+<h2 id="_4">建议</h2>
+<ul>
+<li>保留 <code>prewarm_connection</code> 能力，但<strong>默认仍关闭</strong>：收益是交互反馈而非首字，且“只建链不建任务是否计费/占配额”尚未实测。若产品上确定不计费，可在应用启动时开启，并把“按下即任务就绪”作为交互卖点，而不是宣称首字更快。</li>
+<li>首字要再降，方向是服务端断句策略与网络 RTT，不是本地帧长（已由 64/100/160 三轮实测排除），也不是预热。</li>
+</ul>
+</section></main></body></html>

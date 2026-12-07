@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="812" viewBox="0 0 1240 812" role="img" aria-label="4.0 定稿：分层、线程与数据面直通">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+  <marker id="ahr" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#b42318"/>
+  </marker>
+  <style>
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+    .warn { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="812" fill="#ffffff"/>
+<rect x="34" y="46" width="1172" height="112" rx="10" fill="#fbfcfe" stroke="#c9d2e3" stroke-dasharray="6 5"/><text x="50" y="70" class="cap" style="font-weight:600;fill:#33415c">① 输入层（不属于本库）</text><rect x="330" y="80" width="250" height="64" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="344" y="104" class="tb">evdev / libinput 抓取</text>
+<text x="344" y="126" class="s">键按下 / 松开，不受焦点影响</text><rect x="880" y="80" width="280" height="64" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="894" y="104" class="tb">PipeWire 麦克风 capture</text>
+<text x="894" y="126" class="s">常开 · 不独占节点 · quantum 5.33 ms</text><rect x="34" y="170" width="1172" height="152" rx="10" fill="#fbfcfe" stroke="#c9d2e3" stroke-dasharray="6 5"/><text x="50" y="194" class="cap" style="font-weight:600;fill:#33415c">② T0 主线程 · Qt 事件循环（只做控制面与渲染）</text><rect x="54" y="200" width="250" height="100" rx="8" fill="#e8effc" stroke="#2563d8"/>
+<text x="68" y="224" class="tb">渲染与上屏</text>
+<text x="68" y="246" class="s">composing → 候选窗</text>
+<text x="68" y="263" class="s">committed 差量 → 文本框</text>
+<text x="68" y="280" class="s">ended → 一次性提交</text><rect x="330" y="200" width="250" height="100" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="344" y="224" class="tb">按键语义</text>
+<text x="344" y="246" class="s">按下 → start</text>
+<text x="344" y="263" class="s">松开 → stop</text>
+<text x="344" y="280" class="s">ESC → cancel</text><rect x="600" y="200" width="276" height="100" rx="8" fill="#e8effc" stroke="#2563d8"/>
+<text x="614" y="224" class="tb">命令信封（JSON）</text>
+<text x="614" y="246" class="s">start / stop / cancel / sync</text>
+<text x="614" y="263" class="s">适配器另发 lease 续约 1 s</text>
+<text x="614" y="280" class="s">单条 ≤ 1 KB</text><rect x="34" y="342" width="1172" height="152" rx="10" fill="#fbfcfe" stroke="#c9d2e3" stroke-dasharray="6 5"/><text x="50" y="366" class="cap" style="font-weight:600;fill:#33415c">③ T2 PipeWire RT 线程</text><rect x="880" y="368" width="280" height="46" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="894" y="392" class="m">process 回调：只 memcpy 进 ring</text><rect x="880" y="426" width="280" height="50" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="894" y="450" class="tb">ring 512 ms｜pre-roll 320 ms</text>
+<text x="894" y="472" class="s">定容 6400 样本 / 12800 B</text><text x="330" y="372" class="s" text-anchor="start">（由 PipeWire data-loop 创建，不归我们调度，只写 ring）</text><text x="330" y="398" class="warn" text-anchor="start">双 pre-roll 陷阱（必须避免）</text><text x="330" y="420" class="s" text-anchor="start">· IDLE 期 ring 只写不读：内核启动缓冲已经有一份</text><text x="330" y="442" class="s" text-anchor="start">· start 时一次性排空 320 ms，并按整帧对齐（→ 2 帧 256 ms）</text><text x="330" y="464" class="s" text-anchor="start">· 400 ms 定容不够（320 + 128 = 448），定稿改 512 ms</text><rect x="34" y="516" width="1172" height="176" rx="10" fill="#fbfcfe" stroke="#c9d2e3" stroke-dasharray="6 5"/><text x="50" y="540" class="cap" style="font-weight:600;fill:#33415c">④ T1 工作线程 · 会话 owner（单任务单 handle；tokio worker_threads = 2）</text><rect x="54" y="556" width="250" height="104" rx="8" fill="#e8effc" stroke="#2563d8"/>
+<text x="68" y="580" class="tb">快照组装</text>
+<text x="68" y="602" class="s">单一取样点，一次加锁读完</text>
+<text x="68" y="619" class="s">seq 在这里递增</text>
+<text x="68" y="636" class="s">诊断字段不进快照</text><rect x="600" y="556" width="250" height="104" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="614" y="580" class="tb">dispatch / 五状态机</text>
+<text x="614" y="602" class="s">cfg 增量合并（不整表替换）</text>
+<text x="614" y="619" class="s">租约 TTL 3 s：到期 → 收尾 + 关阀门</text>
+<text x="614" y="636" class="s">回执丢失按 1003 + task 对账</text><rect x="880" y="556" width="280" height="44" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="894" y="580" class="m">drain → 整帧对齐 → soxr → feed_pcm</text><rect x="880" y="606" width="280" height="44" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="894" y="630" class="m">WS 收发（tokio, 单任务 1 连接）</text><rect x="700" y="700" width="500" height="80" rx="8" fill="#f4f7fd" stroke="#c9d2e3"/>
+<text x="714" y="724" class="tb">云 DashScope（wss）</text>
+<text x="714" y="746" class="m">wss://dashscope.aliyuncs.com/api-ws/v1/inference</text>
+<text x="714" y="763" class="s">模型 qwen-audio-3.1-asr-flash-message</text><path d="M455,144 L455,198" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><text x="465" y="176" class="lbl" text-anchor="start">down / up</text><path d="M580,250 L598,250" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><path d="M738,302 L738,554" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><text x="748" y="470" class="lbl" text-anchor="start">信封下行（控制面）</text><path d="M1020,144 L1020,366" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><text x="1030" y="250" class="lbl" text-anchor="start">音频（二进制）</text><path d="M1020,414 L1020,424" fill="none" stroke="#2563d8" stroke-width="1.2" marker-end="url(#ah)"/><path d="M1020,476 L1020,554" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><text x="1030" y="508" class="lbl" text-anchor="start">4096 B / 128 ms</text><path d="M1020,600 L1020,604" fill="none" stroke="#2563d8" stroke-width="1.2" marker-end="url(#ah)"/><path d="M1020,650 L950,698" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><path d="M850,580 L878,580" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><path d="M600,612 L306,612" fill="none" stroke="#8a94a6" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ahg)"/><text x="330" y="604" class="lbl" text-anchor="start">事件 → 组装</text><path d="M250,556 L250,302" fill="none" stroke="#2563d8" stroke-width="1.6" marker-end="url(#ah)"/><text x="262" y="336" class="lbl" text-anchor="start">snapshot（seq 单调，≤ 2 KB）</text><text x="34" y="800" class="s" text-anchor="start">※ 本库只负责 T0 与 T1 两条线程；T2 的线程由 PipeWire 的 data-loop 创建。tokio 运行时在 create() 里起，默认 worker 数 = CPU 核数，4.0 显式钉成 2。</text></svg>

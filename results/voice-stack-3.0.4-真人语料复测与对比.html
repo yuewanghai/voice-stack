@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3.0.4 真人语料复测</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>3.0.4 真人语料复测</h1>
+  <div class="sub">首块 64 ms 的 A/B 与 OpenLess 对比</div>
+  <div class="tags"></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="304-64-ms">3.0.4 真人语料复测：首块 64 ms 是否真的有用</h1>
+<p>日期：2026-12-05　环境：本机（Linux，release），同一 endpoint <code>wss://dashscope.aliyuncs.com/api-ws/v1/inference</code></p>
+<h2 id="1">1. 方法与语料</h2>
+<ul>
+<li>语料取本机 OpenLess 录音目录里近两天的真人录音，按 16 kHz / mono / s16le、2–15 s、语音占比 ≥25% 筛出 32 条，再取 16 条（合计 70.7 s，最短 2.05 s，最长 7.05 s）。</li>
+<li>同一进程内复用一条 WS 链路，逐条 <code>start_task → 32 ms 块实时喂入 → flush_and_finish</code>，每条间隔 300 ms；不预热、不节流，只隔离首块策略。</li>
+<li>A/B 两库同源编译：<code>l64</code> 为 3.0.4 正式代码（前 2 块 64 ms），<code>l128</code> 仅把首块分支改为固定 <code>audio_frame_ms</code>（128 ms），其余完全相同。</li>
+<li>两轮交叉：第 1 轮 64→128，第 2 轮再 64→128；FTL/EUL 用两轮共 32 对配对，final 文本时延用第 2 轮 16 对。</li>
+<li>指标：<code>ftl</code>=按下→首个文本事件；<code>rel2final</code>=松手→<code>SENTENCE_FINAL</code>；<code>eul</code>=松手→<code>TASK_FINISHED</code>；<code>rtf_local</code>=本地喂入耗时/音频时长。</li>
+</ul>
+<h2 id="2">2. 结果</h2>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>64 ms 首块</th>
+<th>128 ms 首块</th>
+<th>配对差（均值，95% CI）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FTL p50 / p90</td>
+<td>937 / 1328 ms</td>
+<td>937.5 / 1328 ms</td>
+<td><strong>−1.1 ms [−5.1, +2.8]</strong></td>
+</tr>
+<tr>
+<td>松手→final p50 / p90</td>
+<td>256.5 / 305 ms</td>
+<td>250.5 / 319 ms</td>
+<td>−4.9 ms [−19.8, +10.1]</td>
+</tr>
+<tr>
+<td>松手→TaskFinished p50</td>
+<td>256.5 ms</td>
+<td>251 ms</td>
+<td>−5.0 ms [−20.0, +10.0]</td>
+</tr>
+<tr>
+<td>本地每次喂入 p50</td>
+<td>22.7 µs</td>
+<td>25.4 µs</td>
+<td>−2.0 µs（噪声量级）</td>
+</tr>
+<tr>
+<td>RTF(local) p50</td>
+<td>0.00075</td>
+<td>0.00082</td>
+<td>差异在噪声内</td>
+</tr>
+<tr>
+<td>成功</td>
+<td>32/32</td>
+<td>32/32</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>两轮的方向不一致（第 1 轮 FTL 差 −4 ms，第 2 轮 −3.5 ms），量级都小于网络抖动。<strong>64 ms 首块没有带来可测的首字收益</strong>，与设计时预期的“约省 60 ms”不符。</p>
+<h2 id="3">3. 为什么没省下来</h2>
+<p>本地确实早发了 64 ms，但服务端并不按“收到第一帧的时刻”出首个 partial。它的首句判定与内部重采样/组帧绑定，短块被它重新拼进自己的窗口，等价于仍按 128 ms 节奏处理。这一点从 FTL 与块长完全解耦可以看出：同一批语料，FTL 从 298 ms 到 1847 ms，跨度由内容和首句起点决定，与首块长度无关。</p>
+<p>因此这项改动的真实收益接近 0，代价是多一次小块上行、多一个 <code>short_blocks_left</code> 分支和一组块数断言。<strong>建议回退到固定 128 ms 首块</strong>；真正有效的首字优化是预热（实测 497→221 ms），不是切碎首块。</p>
+<h2 id="4-openless">4. 与 OpenLess 原生链路对比</h2>
+<p>从 <code>~/.local/share/OpenLess/history.json</code> 取近两天 192 条有文本的语音记录：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>p50</th>
+<th>p90</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OpenLess <code>asrMs</code></td>
+<td>494 ms</td>
+<td>804 ms</td>
+</tr>
+<tr>
+<td>OpenLess <code>polishMs</code></td>
+<td>543 ms</td>
+<td>884 ms</td>
+</tr>
+<tr>
+<td>OpenLess asr+polish</td>
+<td><strong>1087 ms</strong></td>
+<td>1599 ms</td>
+</tr>
+<tr>
+<td>本项目 松手→final</td>
+<td><strong>256.5 ms</strong></td>
+<td>305 ms</td>
+</tr>
+</tbody>
+</table>
+<p>需要说明口径：OpenLess 是“松手后 GLM 识别 + DeepSeek 润色再落盘”，本项目是“松手后 Qwen 直接给 final、不做润色”。<strong>256 ms 对 1087 ms 不是同一条流水线</strong>，差距主要来自润色环节和 provider，不应解读为“我们的模型快 4 倍”。可比的部分是：本项目 final 的 p90 只有 305 ms，抖动明显小于 OpenLess 的 1599 ms。</p>
+<p>首字侧，OpenLess 没有流式上屏，它的首个可见文本就是 final；本项目首 partial 的 p50 937 ms，这部分由云端首句判定决定，本地无法再压。</p>
+<h2 id="5">5. 边界</h2>
+<ul>
+<li>单机、单日、同一网络；16 条 × 2 轮，样本量只能支撑“几十毫秒级差异”的结论，不能支撑 10 ms 级。</li>
+<li>只测时延与本地开销，没有 ground truth，未评 WER；<code>chars</code> 仅用于确认两侧都出了完整文本（16 条中 15 条字符数一致，1 条差 1 字）。</li>
+<li>复现脚本：<code>tools/bench_real.c</code>；逐条数据：<code>results/voice-stack-3.0.4-真人语料对比.csv</code>。</li>
+</ul>
+</section></main></body></html>

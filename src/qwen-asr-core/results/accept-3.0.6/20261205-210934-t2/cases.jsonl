@@ -1,0 +1,3 @@
+{"case": "cut_mid_task", "ok": true, "note": "判死 3.65s / 触发层=send_timeout/network / code=CONNECTION_LOST / sent=10 drop=0 inj=1"}
+{"case": "netem_100ms_1pct", "ok": true, "note": "finished hs=803.7 ftl=1019.4 eul=548.2 p99=65.8us"}
+{"case": "reconnect_resume", "ok": false, "note": "RECONNECTED=0 peer=8.140.217.18 outcome=finished fail="}

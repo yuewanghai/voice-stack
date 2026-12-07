@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0 测试方案</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0 测试方案</h1>
+  <div class="sub">v1.2 · A-01–A-19（含代理注入 / 192 ms / 倍率 / 宿主首字 / 浸泡）</div>
+  <div class="tags"><span class="tag">测试</span><span class="tag">ASR</span><span class="tag">故障注入</span><span class="tag">真云</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-30">voice-stack 3.0 测试方案</h1>
+<p>文档版本 v1.1　｜　被测对象 <code>libqwen_asr.so.3</code>（3.0 单库）　｜　对照基线 <code>voice-stack 2.0.4</code></p>
+<p>本方案只回答三个问题：<strong>合并之后有没有引入 bug（T0）</strong>、<strong>性能与补发的真实数字是多少（T1）</strong>、<strong>作为输入法模块能不能用（T2）</strong>。不追求吞吐竞赛，也不评价服务端模型能力。</p>
+<hr>
+<h2 id="0">0. 定位与分层</h2>
+<p>三十多个测试组全做完是几周的工作量，对自用工具不划算，因此按"跑得多 / 跑得少 / 只在发布前跑"分三层：</p>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>内容</th>
+<th>成本</th>
+<th>频次</th>
+<th>归属</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>T0 门禁</strong></td>
+<td>样本守恒、短语音残块、参数校验、句柄守恒、差分四量、事件守恒、状态机幂等、格式热切换、保活 Ping</td>
+<td>分钟级，纯本地，零云端调用</td>
+<td>每次提交</td>
+<td>库</td>
+</tr>
+<tr>
+<td><strong>T1 性能</strong></td>
+<td>块长×回调周期矩阵、延迟预算分解、冷/热首字、握手积压补发、门控 3 s 边界、时钟漂移、回调线程劣化</td>
+<td>小时级，本地为主 + 少量上云</td>
+<td>每个版本一次</td>
+<td>库</td>
+</tr>
+<tr>
+<td><strong>T2 场景</strong></td>
+<td>按键生命周期、上屏与编辑、设备与音频环境、常驻资源、异常降级、感知体验</td>
+<td>人日级，需宿主（Fcitx5 addon）</td>
+<td>发布前</td>
+<td>宿主 + 库</td>
+</tr>
+</tbody>
+</table>
+<p>分层判据：<strong>能在 <code>cargo test</code> 里自动判定的进 T0，需要真实时钟或真实网络的进 T1，需要人点或需要宿主配合的进 T2。</strong></p>
+<pre><code class="language-mermaid">flowchart TB
+  A[&quot;T0 门禁&lt;br/&gt;每次提交 · 分钟级 · 纯本地 · 零云端调用&quot;]
+  B[&quot;T1 性能与补发&lt;br/&gt;每版本一次 · 小时级 · 本地为主 + 少量上云&quot;]
+  C[&quot;T2 输入法场景&lt;br/&gt;发布前 · 人日级 · 宿主 + 库&quot;]
+  A --&gt; B --&gt; C
+  D[&quot;分层判据：cargo test 能判的进 T0；&lt;br/&gt;需真实时钟/网络的进 T1；&lt;br/&gt;需人点或宿主配合的进 T2&quot;]
+  A -.-&gt; D
+  B -.-&gt; D
+  C -.-&gt; D
+</code></pre>
+<hr>
+<h2 id="1">1. 口径与打点</h2>
+<p>指标定义不统一是本项目最容易返工的地方，先钉死。</p>
+<h3 id="11">1.1 指标定义</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>归属域</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DSP 延迟</td>
+<td>样本进入 <code>feed_pcm_ex</code> → 该样本进入上行发送队列；= soxr 稳态滞后 + 块聚合等待</td>
+<td>样本域</td>
+</tr>
+<tr>
+<td>首块时刻（实测区间）</td>
+<td>100 ms 块 ≈ 137 ms；128 ms 块 ≈ 165–175 ms（块长 + soxr 实测滞后 11–37 ms）</td>
+<td>样本域</td>
+</tr>
+<tr>
+<td>FTL（首字延迟）</td>
+<td>音频开始送入 → 回调收到第一条非空中间结果文本</td>
+<td>墙钟</td>
+</tr>
+<tr>
+<td>EUL（句尾延迟）</td>
+<td>调用 <code>flush_and_finish</code> → 收到 <code>SENTENCE_FINAL</code> / <code>TASK_FINISHED</code></td>
+<td>墙钟</td>
+</tr>
+<tr>
+<td>本地 RTF</td>
+<td>本地全部 CPU 时间 ÷ 音频时长；只统计 DSP + 队列 + 回调，不含网络等待</td>
+<td>墙钟</td>
+</tr>
+<tr>
+<td>补发排空时间</td>
+<td>积压 B 秒从"开始补发"到"最后一帧写出 socket"的耗时</td>
+<td>墙钟</td>
+</tr>
+<tr>
+<td>CER</td>
+<td>字错误率（中文用 CER 不用 WER）+ bootstrap 95% 置信区间</td>
+<td>—</td>
+</tr>
+<tr>
+<td>噪声底</td>
+<td>同一配置重复 N 次的自然波动幅度；任何"更快/更慢"的结论必须先超过噪声底</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><code>soxr_delay()</code> 在当前配置下恒报 0，<strong>不作延迟来源</strong>；权威值取"按比例应产出 − 实际产出"（<code>get_input_info.resample_latency_samples</code>）。</p>
+<h3 id="12">1.2 五个打点位置</h3>
+<p>缺任何一处，延迟就无法归因：</p>
+<ol>
+<li><code>feed_pcm_ex</code> 入口（样本域索引 + 墙钟）</li>
+<li>块写入上行队列</li>
+<li><code>write</code> 返回（不是"发起写"）</li>
+<li>第一条非空中间结果回调</li>
+<li><code>SENTENCE_FINAL</code> / <code>TASK_FINISHED</code></li>
+</ol>
+<pre><code class="language-mermaid">flowchart LR
+  F1[&quot;feed_pcm_ex&lt;br/&gt;样本进入库&quot;] --&gt; F2[&quot;block_queued&lt;br/&gt;块进上行队列&quot;] --&gt; F3[&quot;write_done&lt;br/&gt;write 返回&quot;]
+  F3 --&gt; F4[&quot;first_text&lt;br/&gt;第一条中间结果&quot;] --&gt; F5[&quot;final&lt;br/&gt;SENTENCE_FINAL&quot;]
+  F4 -- &quot;FTL = 理论下限 + 网络 + 服务端首帧 + 残余&quot; --&gt; G[&quot;只报总时长无法定位&quot;]
+  F5 -- &quot;EUL = flush → final&quot; --&gt; G
+  H[&quot;残余若超噪声底 → 问题在本地队列或调度&quot;] --&gt; G
+</code></pre>
+<p>打点用 <code>CLOCK_MONOTONIC_RAW</code>，样本域与墙钟域两套轴不许混用；换算只在两端做，中间不折算。</p>
+<h3 id="13">1.3 统计口径</h3>
+<ul>
+<li>每个配置 <strong>≥ 30 次</strong>，报 median / P90 / P99；P99 需要 ≥ 100 次才可信，不满足就只报 P90。</li>
+<li>每轮先跑 3 次丢弃（预热），不计入统计。</li>
+<li>先测噪声底，再谈差异。</li>
+</ul>
+<hr>
+<h2 id="2">2. 环境与可重复性</h2>
+<p>每份结果必须能对应到下面这张表，缺项的结果不采用。</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>记录内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>硬件</td>
+<td>CPU 型号、电源策略（<code>performance</code>）、关闭调频与睿频波动</td>
+</tr>
+<tr>
+<td>构建</td>
+<td>git 提交号、<code>--release</code>、soxr 质量档（HQ）、<code>OUTPUT_HEADROOM</code>、块长、<code>queue_ms</code>、<code>gate_ms</code></td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>模型名与版本、region、<code>max_sentence_silence</code>、<code>multi_threshold_mode_enabled</code>、<code>vad_model</code></td>
+</tr>
+<tr>
+<td>网络</td>
+<td>单独测 ping RTT（均值 / 抖动），与测试同时间段</td>
+</tr>
+<tr>
+<td>素材</td>
+<td>数据集 id、采样率、声道、时长、标注版本</td>
+</tr>
+</tbody>
+</table>
+<p><strong>成本与配额</strong>：上云测试按音频分钟计费。性能矩阵放本地（零成本、可反复跑），质量矩阵每版本只跑一小批固定素材。老年化测试不要用"2000 次会话"这种量级去打服务端——既花钱，也会触发 QPS/并发限流，而限流会把数据污染成"库变慢了"。</p>
+<hr>
+<h2 id="3-t0">3. T0 门禁（每次提交，纯本地）</h2>
+<h3 id="t0-01">T0-01 斜坡样本守恒</h3>
+<ul>
+<li><strong>方法</strong>：输入 <code>value = sample_index % 32768</code> 的斜坡 i16，输出端解码反推索引；覆盖 48k/44.1k/16k × 1/2 声道 × 100/128 ms 块 × gate 开/关 × 中途 <code>flush</code>。</li>
+<li><strong>判据</strong>：输出索引严格连续，0 丢、0 重、0 乱序；总输出样本数与输入按比例差 ≤ 2。</li>
+<li><strong>失败含义</strong>：块聚合、格式切换或门控环的读写指针有错，属于必须阻塞发布的问题。</li>
+</ul>
+<h3 id="t0-02">T0-02 极短语音残块</h3>
+<ul>
+<li><strong>方法</strong>：语音长度 80 / 100 / 128 / 160 / 200 / 300 ms，跨越块边界；<code>flush_and_finish</code> 后统计上行样本。</li>
+<li><strong>判据</strong>：每个长度都有音频到达服务端，无整段丢失；短块不被补零成整块。</li>
+<li><strong>失败含义</strong>：<code>flush_and_finish</code> 的残块路径写错，PTT 轻点会直接"没反应"。</li>
+</ul>
+<h3 id="t0-03">T0-03 参数校验</h3>
+<ul>
+<li><strong>方法</strong>：采样率 96000 / 0 / 非法值，声道 3，<code>len % (2*channels) != 0</code>，空指针。</li>
+<li><strong>判据</strong>：分别返回 <code>1012</code> / <code>1013</code>，不崩溃、不改状态、不静默降级为直通。</li>
+</ul>
+<h3 id="t0-04">T0-04 句柄与资源守恒</h3>
+<ul>
+<li><strong>方法</strong>：<code>new</code> → 若干次 <code>feed</code> → <code>free</code> 循环 10⁴ 次；同时记录 fd、线程数、RSS。</li>
+<li><strong>判据</strong>：三者均不随循环次数增长（RSS 允许首轮一次性抬高，随后走平）。</li>
+<li><strong>失败含义</strong>：soxr 句柄或 tokio 运行时泄漏；输入法是常驻进程，这条必须过。</li>
+</ul>
+<h3 id="t0-05-204">T0-05 差分四量（对 2.0.4）</h3>
+<ul>
+<li><strong>方法</strong>：同一 16k 单声道素材，分别喂 2.0.4 与 3.0。</li>
+<li><strong>只比较四个量</strong>：总输入样本、总输出样本、块样本数、最终上行字节数。</li>
+<li><strong>不比较</strong>：事件序列、波形、块时间戳——3.0 删了 <code>SPEECH_START/END</code> 与 pre-roll，事件结构本来就不一样，要求一致是错的。</li>
+<li><strong>判据</strong>：前三个量严格相等，上行字节数差 ≤ 一个块。</li>
+</ul>
+<h3 id="t0-06">T0-06 事件守恒</h3>
+<ul>
+<li><strong>方法</strong>：长跑统计。</li>
+<li><strong>判据</strong>：<code>FLUSH_COMPLETED</code> 每次会话恰好 1 条；<code>RMS</code> 条数 = 时长 / <code>rms_emit_ms</code> ± 1（浮点折算，不给严格相等）；<code>GATE_OVERFLOW</code> 次数与 <code>gate_dropped_samples</code> 对得上。</li>
+</ul>
+<h3 id="t0-07">T0-07 状态机幂等</h3>
+<ul>
+<li><strong>方法</strong>：<code>finish</code> 连调两次；<code>flush_and_finish</code> 连调两次；<code>reset</code> 之后重新喂；未 <code>start_task</code> 就 <code>feed</code>。</li>
+<li><strong>判据</strong>：第二次调用返回 0 且不重发 <code>finish-task</code>；<code>reset</code> 是唯一清零入口，重建配置不清空队列与统计。</li>
+</ul>
+<h3 id="t0-08">T0-08 格式热切换</h3>
+<ul>
+<li><strong>方法</strong>：喂入中途把 48k/2ch 切到 44.1k/1ch，切换点前后各取一段。</li>
+<li><strong>判据</strong>：切换点无样本缺口（允许 soxr 内部滞后被 drain 出来的量）；<code>INPUT_FORMAT_CHANGED</code> 恰好 1 次；<code>block_acc</code>、上行队列、门控缓冲不被清空。</li>
+</ul>
+<h3 id="t0-09-ping">T0-09 保活 Ping 与流量</h3>
+<ul>
+<li><strong>方法</strong>：mock 传输层，<code>ping_interval_ms=30 ms</code>，每 8 ms 喂一帧、持续 200 ms；另一轮 <code>ping_interval_ms=0</code> 同条件。</li>
+<li><strong>判据</strong>：启用时 Ping 次数 ≥ 3 且收到 Pong 后不误判失步；禁用时 0 次 Ping、0 次 <code>ConnectionLost</code>。</li>
+<li><strong>为什么必须做</strong>：计时器若写成相对 <code>sleep</code>，<code>select!</code> 每轮重建，任何其它分支（上行泵、入站帧、命令）先就绪都会重置计时——活跃说话期间 Ping 永不发出，失步判定退化成等 <code>send</code> 报错（半开连接下几十秒到分钟级）。这条用 200 ms 就能锁死，成本极低。</li>
+</ul>
+<p><strong>自动化落点</strong>：以上 9 条进 <code>cargo test</code> 与 <code>scripts/verify.sh</code>，作为提交门禁；不接受"手工跑一遍通过"。</p>
+<hr>
+<h2 id="4-t1">4. T1 性能与补发（每版本一次）</h2>
+<h3 id="t1-01">T1-01 块长 × 回调周期矩阵</h3>
+<p>两档的静态差异先算清楚，实测只用来验证或推翻它，而不是从零猜：</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>100 ms</th>
+<th>128 ms</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>块样本（16k）</td>
+<td>1600</td>
+<td>2048</td>
+</tr>
+<tr>
+<td>每秒块数</td>
+<td>10</td>
+<td>7.8125</td>
+</tr>
+<tr>
+<td>环容量（<code>queue_ms=20000</code>）</td>
+<td>200</td>
+<td>157</td>
+</tr>
+<tr>
+<td>首块最早时刻（含 soxr 滞后上界 37 ms）</td>
+<td>≈137 ms</td>
+<td>≈165 ms</td>
+</tr>
+<tr>
+<td>单块 DMA/回调频率</td>
+<td>更高</td>
+<td>更低</td>
+</tr>
+</tbody>
+</table>
+<p><strong>两档差的 28 ms 是块长对首字的真实影响</strong>，不是"感觉"；128 ms 档首字更晚但块更少，CPU 与回调次数更低——这是本矩阵要给出的取舍依据，而不是谁绝对更好。</p>
+<ul>
+<li>变量：<code>audio_frame_ms</code> ∈ {100, 128}；宿主回调周期 ∈ {5, 10, 20, 30} ms；采样率 ∈ {48000, 44100}。</li>
+<li>采集：本地 RTF、DSP 延迟、块发出节奏抖动、每块 CPU 耗时（P50 / P99 / P99.9）。</li>
+<li>为什么必须扫回调周期：soxr 的稳态滞后与每次 push 的输出余量强耦合（余量 1024 时单点 12 ms、余量 16 时 32 ms），且实测滞后随时间相位在 11–37 ms 间振荡；换回调粒度不改变该值，但只测 10 ms 仍等于只验证一个点。</li>
+</ul>
+<h3 id="t1-02">T1-02 延迟预算分解</h3>
+<p>把 FTL 拆成：<strong>本地下限</strong>（100 ms 块 ≈137 ms / 128 ms 块 ≈165–175 ms）+ 网络（ping RTT/2 + 握手摊销）+ 服务端首帧 + 残余抖动。本地下限不是理论常数，取实测区间上沿。</p>
+<p>判据：残余项应小于噪声底；若残余显著，说明本地队列或调度有问题，而不是服务端慢。只报一个 P50 无法定位，这条是定位手段而非指标。</p>
+<h3 id="t1-03">T1-03 冷 / 热连接首字</h3>
+<ul>
+<li><strong>前置核实（未完成前不测）</strong>：查 <code>session.rs</code>，<code>finish_task</code> 之后底层 WS 连接是否复用。</li>
+<li>若复用：测冷（新建连接）与热（复用）两条路径的 FTL 差，作为宿主的接入要求写进文档。</li>
+<li>若不复用：这不是测试项，是<strong>设计问题</strong>——输入法每句话都要付 271–348 ms 握手费，应改设计或改文档说明。</li>
+<li>不做这个核实就写"必须保持热连接"，等于拿假设当基线。</li>
+</ul>
+<h3 id="t1-04">T1-04 握手积压补发矩阵</h3>
+<p>这是"补发"的真实来源：<code>start_task</code> 握手 271–348 ms 期间音频已经在采，必须 &gt;1x 送达才能不落后。</p>
+<table>
+<thead>
+<tr>
+<th>积压 B</th>
+<th>连续说话时排空</th>
+<th>停止说话时排空</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.3 s（握手常态）</td>
+<td>≈ B 秒（净排空速率 1x）</td>
+<td>≈ B/2</td>
+</tr>
+<tr>
+<td>0.5 s</td>
+<td>同上</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>1 s</td>
+<td>同上</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>2 s</td>
+<td>同上</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>3 s（<code>gate_ms</code> 上限）</td>
+<td>同上</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+<p>采集：排空时间实测 vs 理论、上行样本完整性（斜坡信号，同 T0-01）、socket 缓冲是否堆积（不能只看 <code>write</code> 返回成功）。</p>
+<p><strong>待验证假设</strong>：2× 补发期间服务端的切句是否变化。服务端的 <code>max_sentence_silence</code> 更可能是按音频时长判断（不随到达节奏变），但服务端的非音频域超时（空闲、单任务最大时长）可能受影响。验证方式：同一素材用 1.0x 与补发送法各跑一遍，比较句数与 CER。<strong>先测再下结论，不要预设。</strong></p>
+<h3 id="t1-05-3-s">T1-05 门控 3 s 边界</h3>
+<ul>
+<li><strong>方法</strong>：<code>set_emit_gate(0)</code> 期间持续喂 3.2 s，再开门。</li>
+<li><strong>判据</strong>：丢的是最旧样本（DropOldest），<code>GATE_OVERFLOW</code> 与 <code>gate_dropped_samples</code> 一致；丢样位置可解释（丢开头而不是丢中间）。</li>
+<li><strong>为什么重要</strong>：用户先出声再按键时，丢的正是第一个词，这个失败形态用户会直接感知。</li>
+</ul>
+<h3 id="t1-06">T1-06 时钟漂移</h3>
+<ul>
+<li><strong>方法</strong>：合成按 ±200 ppm 偏移的流（设备报 48k、实际略快/略慢），跑 30 min。</li>
+<li><strong>判据</strong>：队列不无界增长、内存不爬升、块时间戳与墙钟的偏差有界；若累积漂移导致积压持续增长，说明缺补偿机制，需在文档里写明适用边界。</li>
+</ul>
+<h3 id="t1-07">T1-07 回调线程与宿主劣化</h3>
+<ul>
+<li><strong>方法</strong>：注册一个故意 sleep 5 ms 的事件回调（模拟宿主写日志/画 UI 慢），观察 <code>feed_pcm_ex</code> 的 P99.9。</li>
+<li><strong>判据</strong>：<code>feed_pcm_ex</code> 不被拖慢（回调若在音频线程上执行，这一条会立刻暴露）；据此确定"回调不得阻塞"的契约并写进 README。</li>
+</ul>
+<hr>
+<h2 id="5-t2">5. T2 输入法场景（发布前）</h2>
+<p>责任归属必须写清楚，否则失败无法归因：<strong>库 / 宿主 / 两者</strong>。</p>
+<h3 id="51">5.1 按键与会话生命周期（库 + 宿主）</h3>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>责任</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>轻点（&lt;100 ms 误触）</td>
+<td>宿主</td>
+<td>不出垃圾文本，或出字可一键撤销</td>
+</tr>
+<tr>
+<td>长按 10 s 后松开</td>
+<td>库</td>
+<td>音频完整、EUL 不超预算、<code>GATE_OVERFLOW</code> 不为 0 时能解释</td>
+</tr>
+<tr>
+<td>连按两次（第二句在第一句 final 未回时）</td>
+<td>库</td>
+<td>两句不串、不丢上一句尾巴</td>
+</tr>
+<tr>
+<td>句间静默 30–70 s 后继续说</td>
+<td>库</td>
+<td>跨过服务端 61–66 s 空闲断开，重连期间音频处置明确（补发/丢弃/不入磁盘）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="52">5.2 上屏与编辑（宿主）</h3>
+<ul>
+<li>中间结果走 preedit 还是直接 commit；更新频率是否晃眼（建议 ≤ 每秒 5 次）。</li>
+<li><strong>退格删字后，后续中间结果不得把已删的字重新插回</strong>（输入法经典 bug，必须有专门用例）。</li>
+<li>已有其他输入法未提交 preedit 时启动语音：提交后 preedit 清空、无重复字符。</li>
+<li>语音中切换焦点窗口：文本不得落到错误窗口。</li>
+<li>密码框 / 安全输入：拒绝上屏。</li>
+</ul>
+<h3 id="53">5.3 设备与音频环境（宿主 + 库）</h3>
+<ul>
+<li>蓝牙耳机连上/断开、USB 麦克风插拔、默认设备切换、睡眠唤醒后会话是否可用。</li>
+<li>采样率跳变走 <code>INPUT_FORMAT_CHANGED</code>：断音、爆音、时间轴跳变三项都看。</li>
+<li>96k 设备（很多 USB 麦默认 96k）：按契约返回 <code>1012</code>，宿主给出可用提示，而不是静默不出字。</li>
+<li>增益过低（近乎静默）与过高（clipping）时，<code>RMS</code> 指示是否足以让用户判断"它在工作"。</li>
+</ul>
+<h3 id="54">5.4 常驻资源（库）</h3>
+<p>输入法是一天开十几小时不重启的进程：4 小时、2000 次会话后 RSS / 线程 / fd 不增长；库内 panic 不带走输入法进程（每个 C ABI 入口过 <code>catch_unwind</code>，用测试钩子注入 panic 验证错误码路径）。</p>
+<h3 id="55">5.5 异常与降级（库 + 宿主）</h3>
+<p>断网、切 WiFi、代理/VPN 阻断：输入法 UI 不卡死；重连期间是否缓存音频要同时回答隐私问题（不落盘）；取消（ESC）后无残留文本、不再上行。</p>
+<h3 id="56">5.6 感知体验（宿主）</h3>
+<p>开口到第一个字出现在屏幕上的时间（含渲染，不等于回调时刻）；短噪声片段是否被识别成字。这两条只能靠人工，但必须记录，否则数字再准也不代表体验。</p>
+<hr>
+<h2 id="6">6. 阈值表（占位，待第一轮实测后修订）</h2>
+<p><strong>当前数值全部是占位，不是验收标准。</strong> 正确顺序：先测实际值与噪声底，再留 2 倍余量作为门槛；阈值修订必须记录在 §9 变更记录里。</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>占位值</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>feed_pcm_ex</code> P99.9</td>
+<td>≤ 1 ms（128 ms 块）</td>
+<td>待测</td>
+</tr>
+<tr>
+<td>块发出节奏抖动 P99</td>
+<td>≤ ±5 ms</td>
+<td>待测</td>
+</tr>
+<tr>
+<td>样本连续性（≤1.5x 送法）</td>
+<td>0 丢 0 重</td>
+<td>T0 可先按此执行</td>
+</tr>
+<tr>
+<td>FTL 相对 2.0.4 增量</td>
+<td>≤ +40 ms（初值）</td>
+<td>待测噪声底后改</td>
+</tr>
+<tr>
+<td>EUL</td>
+<td>≤ 550 ms</td>
+<td>沿用设计文档</td>
+</tr>
+<tr>
+<td>30 min / ±200 ppm</td>
+<td>队列不无界增长</td>
+<td>待测</td>
+</tr>
+<tr>
+<td>4 小时老化</td>
+<td>RSS 增长 &lt; 5%，fd/线程不增长</td>
+<td>待测</td>
+</tr>
+<tr>
+<td>CER 回归（同素材同参数）</td>
+<td>绝对值 ≤ +1%，且置信区间不重叠</td>
+<td>待测</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="7">7. 排除项</h2>
+<p>不做，且写明理由，避免以后被反复提起：</p>
+<ul>
+<li><strong>吞吐上限竞赛</strong>：本库是单会话导向，压到多少倍速没有产品意义；过载只测"补发是否还清"与"是否仍非阻塞"。</li>
+<li><strong>多会话高并发</strong>：输入法一进程一套会话；并发只做隔离性验证（两个 session 不串音），不做 QPS 压测。</li>
+<li><strong>服务端模型能力评价</strong>：CER 只用于回归对比，不用于给模型打分。</li>
+<li><strong>&gt;48k 输入</strong>：按契约拒绝，不实现。</li>
+<li><strong>音频落盘 / 回放质量主观评分</strong>：用斜坡信号与频谱客观量替代。</li>
+</ul>
+<hr>
+<h2 id="8">8. 结果归档</h2>
+<h3 id="81-csv">8.1 CSV 字段</h3>
+<pre><code>run_id, config_id, case_id, event, session_id,
+audio_sample_idx, wall_ns, delta_ms, note
+</code></pre>
+<p><code>event</code> ∈ {feed, block_queued, write_done, first_text, final, gate_toggle, format_change}。所有组共用一套 schema，便于横向比较。</p>
+<h3 id="82">8.2 报告结构</h3>
+<ol>
+<li>环境摘要（§2 全表）</li>
+<li>T0 结果（通过/失败矩阵，失败必须带最小复现）</li>
+<li>T1 矩阵（块长 × 回调周期）与延迟预算分解</li>
+<li>补发矩阵（积压 × 排空时间 × 完整性）</li>
+<li>质量对比（1.0x vs 补发、3.0 vs 2.0.4、CER 与置信区间）</li>
+<li>T2 清单与人工记录</li>
+<li>风险与结论（含阈值修订）</li>
+</ol>
+<hr>
+<h2 id="9">9. 未决与风险</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>状态</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>finish_task</code> 后 WS 连接是否复用</td>
+<td><strong>待核实代码</strong></td>
+<td>决定每句是否付 300 ms 握手费，也决定补发路径的重要性</td>
+</tr>
+<tr>
+<td>2× 补发是否影响服务端切句</td>
+<td>假设，待验证</td>
+<td>若成立，补发策略要改（限速或分段）</td>
+</tr>
+<tr>
+<td>服务端 61–66 s 空闲断开与长句间静默的交互</td>
+<td>待测</td>
+<td>输入法连续口述的真实痛点</td>
+</tr>
+<tr>
+<td>96k 设备的拒绝路径是否给出可用提示</td>
+<td>待测</td>
+<td>很多 USB 麦默认 96k</td>
+</tr>
+<tr>
+<td>上云量级与配额</td>
+<td>待预算</td>
+<td>决定 T1 每组可跑次数</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="10">10. 变更记录</h2>
+<table>
+<thead>
+<tr>
+<th>版本</th>
+<th>日期</th>
+<th>变更</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1.0</td>
+<td>2026-12-05</td>
+<td>按 T0/T1/T2 分层重写；过压改为"握手积压补发"口径；差分收窄为四量；阈值标注为占位；明确库与宿主责任边界</td>
+</tr>
+<tr>
+<td>v1.1</td>
+<td>2026-12-05</td>
+<td>追加 §11：3.0.6 增量验收（帧长 / 尾帧 / 续跑 / close 码 / lag_frames），A-09 真云倍率待做</td>
+</tr>
+</tbody>
+</table>
+<hr>
+<h2 id="11-306-v112026-12-05">11. 3.0.6 增量验收（v1.1，2026-12-05 追加）</h2>
+<p>本节只列 3.0.6 新增 / 变更的行为判据，前置章节的 T0/T1/T2 框架沿用。</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>项</th>
+<th>做法</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A-01</td>
+<td>帧长契约</td>
+<td><code>feed_pcm_frame</code> 在 128 ms 档分别传 3000 / 4096 / 8192 B</td>
+<td>3000 与 8192 返回 <code>1002</code> 且不上行；4096 返回 0 并上行 1 帧（黑盒 case13 已覆盖）</td>
+</tr>
+<tr>
+<td>A-02</td>
+<td>尾帧收尾</td>
+<td><code>tail_frames=2</code>，喂 3 帧后 <code>flush_and_finish</code>，再喂 2 帧</td>
+<td><code>finish-task</code> 在 5 帧全部上行之后才发出；<code>tail_frames=0</code> 时松手即发</td>
+</tr>
+<tr>
+<td>A-03</td>
+<td>尾帧窗口内再按键</td>
+<td><code>tail_frames=3</code>，收尾窗口内 <code>start_task</code></td>
+<td>撤销收尾、任务继续，不新建 <code>task_id</code></td>
+</tr>
+<tr>
+<td>A-04</td>
+<td>启动期续跑</td>
+<td>首帧上行即失败（mock 断链），积压 ≤ 8 帧</td>
+<td>新链路 + 新 <code>task_id</code>，只重放未上行帧，只续一次；第二句不再续</td>
+</tr>
+<tr>
+<td>A-05</td>
+<td>续跑放弃</td>
+<td>断链时积压 &gt; 8 帧</td>
+<td>直接 <code>TASK_FAILED(code=RESUME_ABANDONED)</code>，不重放</td>
+</tr>
+<tr>
+<td>A-06</td>
+<td>对端拒绝</td>
+<td>mock 以 <code>1009 message too big</code> 关闭，<code>auto_reconnect=true</code></td>
+<td><code>TASK_FAILED(code=CLOSE_1009)</code>，只建链 1 次（黑盒 case14 已覆盖）</td>
+</tr>
+<tr>
+<td>A-07</td>
+<td>同类重复</td>
+<td>mock 连续两次以相同 <code>code|reason</code> 关闭（非 1008/1009/1011/4xxx）</td>
+<td>第二次升级 fatal，停止重连</td>
+</tr>
+<tr>
+<td>A-08</td>
+<td>积压峰值</td>
+<td>启动期积压 8 帧后排空</td>
+<td><code>get_stats.lag_frames ≥ 8</code> 且回落不覆盖峰值；<code>queue_depth</code> 归零</td>
+</tr>
+<tr>
+<td>A-09</td>
+<td>真云倍率</td>
+<td>2× / 3× / 5× / 10× 实时入站，8 s 与 60 s 两档语料，记录 close code 与拒绝时机</td>
+<td>产出 <code>1008 / 1009 / 4xxx</code> 的实际形态表，据此定 <code>flush_catchup_x</code> 默认</td>
+</tr>
+<tr>
+<td>A-10</td>
+<td>idle 双窗口</td>
+<td>持续上行、服务端全程不回，<code>idle_timeout_ms=500</code></td>
+<td>不得在首窗（500 ms）到点即失败；最早 ~1.0 s 才允许判死（回归 <code>idle_double_window_survives_continuous_sending</code>）</td>
+</tr>
+<tr>
+<td>A-11</td>
+<td>1× 真云回归</td>
+<td>4.4 s 真人语料按实时推送</td>
+<td>不得在 3 s 判死；应正常 <code>sentence-final</code> + <code>task-finished</code>（<code>cloud_rate_probe.py</code> 已验）</td>
+</tr>
+<tr>
+<td>A-12</td>
+<td>硬阻断判死</td>
+<td><code>nft</code> 按本进程真实对端 IP <code>drop</code>，切链后继续 1× 推帧</td>
+<td>1.0–10.0 s 内出 <code>CONNECTION_LOST</code> + <code>TASK_FAILED</code>；触发层如实记录（实测 3.65 s，走 <code>send_timeout_ms</code> 路径）</td>
+</tr>
+<tr>
+<td>A-13</td>
+<td>断链重连</td>
+<td><code>ss -K</code> 对本进程 443 socket 发 RST，<code>auto_reconnect=true</code></td>
+<td>1 s 退避内出 <code>RECONNECTED</code>；已过启动缓冲期的旧任务按设计落 <code>CONNECTION_LOST</code>，不续跑</td>
+</tr>
+<tr>
+<td>A-14</td>
+<td>192 ms 帧档</td>
+<td>白名单加 192 后，按 1× 推 10 s / 17.9 s 真云语料</td>
+<td>无 <code>1002</code>、无 close，partial 间隔正常，<code>task-finished</code> 收尾（实测两档均正常）</td>
+</tr>
+<tr>
+<td>A-15</td>
+<td>代理半开</td>
+<td><code>half_open_proxy.py --pause-down-at 1.6 --pause-down-for 10</code>：只停下行，上行照常成功</td>
+<td>3.5–11 s 内判死且走 <code>idle</code> 路径（实测 6.16 s，“服务端静默超过 6000 ms”，丢弃入站 10 条）</td>
+</tr>
+<tr>
+<td>A-16</td>
+<td>服务端 close 1008</td>
+<td>代理在 1.5 s 注入 close 1008，<code>auto_reconnect=true, reconnect_max_attempts=3</code></td>
+<td><code>TASK_FAILED(code=CLOSE_1008)</code>，建链次数 1、<code>Reconnected</code> 0（fatal 不重连）</td>
+</tr>
+<tr>
+<td>A-17</td>
+<td>上行慢于实时</td>
+<td>代理 <code>--throttle-x 0.5</code>，6 s 语料</td>
+<td>积压增长但不丢帧（<code>queue_dropped=0</code>、<code>lag_frames&gt;0</code>），收尾仍 <code>finished</code></td>
+</tr>
+<tr>
+<td>A-18</td>
+<td>宿主端到端首字</td>
+<td><code>host_e2e_latency.py</code>：模拟宿主按整帧节奏喂，量“开口 → 首个非空 partial”</td>
+<td>冷启动 p50 397 ms（376–458）；<code>prewarm_connection=true</code> p50 361.5 ms（358–374）；单次 feed p99 ≤ 0.08 ms</td>
+</tr>
+<tr>
+<td>A-19</td>
+<td>1 h 浸泡</td>
+<td><code>accept_3_0_6.py t4 --minutes 60 --gap 2</code>：连续真云短任务</td>
+<td>零失败、<code>queue_dropped=0</code>、RSS 无单调上涨（Δ &lt; 2 MB）</td>
+</tr>
+</tbody>
+</table>
+<p>A-01 ~ A-08、A-10 已在 <code>tools/ci.sh</code>（单测 + 黑盒）内固化；A-11 / A-14 / A-18 用 <code>cloud_rate_probe.py</code> 与 <code>host_e2e_latency.py</code> 单跑；A-12 / A-13 走 <code>accept_3_0_6.py t2</code>（需 root）；A-15 ~ A-17 走 <code>accept_3_0_6.py t2b</code>（不需要 root，代理端口 8790–8792）；A-19 走 <code>accept_3_0_6.py t4</code>。</p>
+<p><strong>注入方式的三个坑</strong>（A-12/A-13 实测踩过，写进方案避免复踩）：</p>
+<ol>
+<li>按域名解析结果注入会打偏——<code>dashscope.aliyuncs.com</code> 有 4 条 A 记录且每次会话可能换 IP；要按本进程 fd 的 socket inode 认领真实对端，或按 <code>dport 443</code> 全拦。</li>
+<li><code>DROP</code> 会被内核发送缓冲吸收——小体量音频下写调用全成功、<code>frames_sent</code> 继续涨，故障只是“晚到”，因此 A-12 验的是 <code>send_timeout_ms</code>，不是 <code>idle</code>；<code>idle</code> 双窗口由 A-10（mock）覆盖。</li>
+<li><code>reject with tcp reset</code> 在 OUTPUT 钩子上不产生本地可见错误；要本端立刻收 RST 只能用 <code>ss -K</code>。</li>
+</ol>
+<p><strong>为什么还要代理层注入</strong>：网络层只能“整条链路切断”，而半开（只断下行、上行继续成功）、服务端主动 close、上行慢于实时这三类故障必须单方向/单方向速率地做手脚。<code>half_open_proxy.py</code> 把库的明文 <code>ws://127.0.0.1:&lt;port&gt;</code> 接到真云 <code>wss://</code>，透传 <code>Authorization</code>，用命令行参数控制注入时序；库本身零改动（tungstenite 对 <code>ws://</code> 走明文 TcpStream）。</p>
+</section></main></body></html>

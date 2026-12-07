@@ -1,0 +1,19 @@
+{
+  global:
+    apx_version;
+    apx_abi_version;
+    apx_new;
+    apx_free;
+    apx_configure;
+    apx_update_config;
+    apx_set_callback;
+    apx_feed_pcm;
+    apx_set_emit_gate;
+    apx_flush_tail;
+    apx_reset;
+    apx_get_effective;
+    apx_get_stats;
+    apx_get_build_info;
+  local:
+    *;
+};

@@ -1,0 +1,2425 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>AudioPreprocessor 设计规范</title><style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2329;--line:#e4e7ec;--accent:#2563d8;--accent-soft:#eaf1fe;--code-bg:#1e2430;--code-ink:#e6ebf2;--th-bg:#f0f3f8;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:15px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 28px 80px}
+header.hero{background:linear-gradient(135deg,#1f3a6e,#2563d8);color:#fff;padding:36px 0 30px}
+header.hero .wrap{padding-bottom:0}
+header.hero h1{margin:0 0 10px;font-size:25px}
+header.hero p{margin:4px 0;color:#dbe7ff;font-size:14px}
+.meta-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.meta-tags span{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:3px 12px;font-size:12.5px}
+main{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px 34px 40px;margin-top:-18px;box-shadow:0 6px 24px rgba(20,40,80,.06)}
+main>h1{display:none}
+h2{font-size:19px;margin:32px 0 12px;padding-left:10px;border-left:4px solid var(--accent)}
+h3{font-size:16px;margin:22px 0 8px;color:#1b3f7a}
+table{border-collapse:collapse;width:100%;margin:12px 0 16px;font-size:13px}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th:first-child,td:first-child{min-width:64px}
+th{background:var(--th-bg);font-weight:600}
+tbody tr:nth-child(even){background:#fafbfd}
+code{background:#f1f3f7;border-radius:4px;padding:1px 5px;font-size:12.8px;font-family:ui-monospace,Menlo,Consolas,monospace;color:#33415c}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:14px 16px;overflow:auto;font-size:12.6px;line-height:1.6}
+pre code{background:transparent;color:inherit;padding:0}
+blockquote{border-left:3px solid var(--accent);background:var(--accent-soft);margin:12px 0;padding:10px 16px;border-radius:0 6px 6px 0;color:#26406e;font-size:14px}
+hr{border:none;border-top:1px solid var(--line);margin:26px 0}
+figure{margin:16px 0;padding:10px;background:#fbfcfe;border:1px solid var(--line);border-radius:8px}
+figure svg{max-width:100%;height:auto;display:block;margin:0 auto}
+</style></head><body>
+<header class="hero"><div class="wrap"><h1>AudioPreprocessor 设计规范</h1>
+<p>转码 + VAD + RMS + 分帧聚合 · audio-preprocessor 2.0.2（C ABI v1）</p>
+<div class="meta-tags"><span>规范 v2.2</span><span>ApxEvent 72 B</span><span>flush 边界</span></div>
+</div></header><div class="wrap"><main><h1>AudioPreprocessor 设计规范</h1>
+<h1 id="audiopreprocessor-vad-rms">AudioPreprocessor 设计规范（转码 + VAD + RMS + 分帧聚合）</h1>
+<blockquote>
+<p>定位：<code>qwen-asr-core</code> 之上的<strong>宿主音频接入层</strong>实现规范。本文既是行为规范，也是接口契约；所有条款以能与 <code>qwen-asr-core 2.0.2</code>（C ABI v1）对接且无冲突为前提。</p>
+</blockquote>
+<h2 id="1">1. 文档信息</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>组件名</td>
+<td><code>AudioPreprocessor</code>（C ABI 前缀 <code>apx_</code>）</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td><code>qwen-asr-core 2.0.2</code>，<code>ABI_VERSION = 1</code>；Silero VAD v6（ONNX，<strong>模型内嵌</strong>，约 2 MB）；onnxruntime（<strong>系统动态库</strong>，CPU 版，约 20–30 MB，<strong>必须是 ORT 1.22.x / C API v22</strong>）；libfvad（<strong>仅降级</strong>）</td>
+</tr>
+<tr>
+<td>交付形态</td>
+<td>独立动态库 <code>libaudio_preprocessor.so.1</code>（纯 C ABI，符号隐藏 + 版本脚本），见 §17</td>
+</tr>
+<tr>
+<td>ABI 状态</td>
+<td><strong>v1 布局定稿（未对外发布过旧布局）</strong>：<code>struct_size</code> + <code>reserved</code> 已就位，自首发起只允许尾部追加字段</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>规范 v2.2（含 §18 图示、§19 实现基线、§20.7–§20.9 迭代记录）；代码 <code>audio-preprocessor</code> 2.0.2</td>
+</tr>
+<tr>
+<td>实现依赖</td>
+<td><strong>零第三方依赖（std-only）</strong>：重采样、JSON 解析、VAD 兜底、探针均自实现；ORT / libfvad 只在运行时 <code>dlopen</code> 探测，不链接</td>
+</tr>
+<tr>
+<td>目标平台</td>
+<td>Linux / Deepin，Fcitx5 插件进程内加载</td>
+</tr>
+<tr>
+<td>输入</td>
+<td>麦克风 16k / 32k / 44.1k / 48k，1–2 声道，s16le 裸 PCM</td>
+</tr>
+<tr>
+<td>输出</td>
+<td>16 kHz / 单声道 / s16le，档位块 100 / 128 ms（Route B：由 VAD 后端决定）</td>
+</tr>
+<tr>
+<td>不在本文范围</td>
+<td>ASR 网络协议、事件归一化、UI 渲染、密钥管理</td>
+</tr>
+</tbody>
+</table>
+<p>术语：</p>
+<ul>
+<li><strong>VAD 推理帧</strong>：送进 VAD 模型的固定长度音频块（Silero 512 样本 / WebRTC 160·320·480 样本）。</li>
+<li><strong>ASR 发送块</strong>：聚合后送入 <code>qwen_asr_session_feed_pcm_frame()</code> 的块（100 / 128 ms）。</li>
+<li><strong>对齐</strong>：ASR 发送块样本数能被 VAD 推理帧样本数整除。</li>
+<li><strong>残帧</strong>：<code>flush</code> 时不足一个 ASR 发送块的尾部音频。</li>
+</ul>
+<h2 id="2">2. 职责边界</h2>
+<p>做：</p>
+<ul>
+<li>声道混合、重采样到 16 kHz 单声道 s16（支持 16k / 32k / 44.1k / 48k，1–2 声道；&gt;2 声道拒绝并返回 <code>2004</code>）；</li>
+<li>10 / 20 / 32 ms 粒度的帧切分与再聚合；</li>
+<li>VAD 推理、语音段状态机、pre-roll、hangover；</li>
+<li>RMS 音量计算与事件上报；</li>
+<li>输出门控（ASR 未就绪时暂存）、残帧 flush、复位。</li>
+</ul>
+<p>不做：</p>
+<ul>
+<li>不做 ASR 协议、不直接发起 <code>run-task</code> / <code>finish-task</code>（由宿主按事件驱动）；</li>
+<li>不做降噪、不做 AGC、不做回声消除（可作为前置可选插件，需在本文之外另行评估）；</li>
+<li>不做网络重试与背压退让（1004 退让由宿主执行）；</li>
+<li>不持有 <code>queue_capacity</code>（该参数属 <code>qwen-asr-core</code>，见 §3.5）。</li>
+</ul>
+<p>硬约束：</p>
+<ul>
+<li><strong>放弃 AGC</strong>：增益变化会改变 VAD 概率分布，降级/切换后端时行为不可比。</li>
+<li><strong>不做降噪</strong>：降噪引入相位与时延，会破坏样本索引时间基准。</li>
+<li><strong>下混公式</strong>：<code>s = (int32_t)L + (int32_t)R</code>，输出 <code>clamp(s / 2, -32768, 32767)</code>；不做限幅以外的任何加权（防止"只取左声道"这类隐性错误）。</li>
+</ul>
+<h2 id="3-qwen-asr">3. 与 Qwen ASR 的契约对齐</h2>
+<h3 id="31">3.1 喂帧接口</h3>
+<p><code>qwen_asr_session_feed_pcm_frame(session, data, len)</code> 不校验帧长，只校验空指针与 <code>len == 0</code>，内部 <code>to_vec()</code> 后入 64 槽命令通道（<code>try_send</code>，非阻塞）。因此本组件的任何档位输出都必须满足：</p>
+<ul>
+<li><code>len</code> 为偶数（s16le，<code>len == samples * 2</code>）；</li>
+<li>单块样本数 = <code>audio_frame_ms × 16</code>（100→1600、128→2048）；块边界按样本精确切分，不要求与 VAD 帧整除；</li>
+<li>不得为零长度块（空块返回 <code>INVALID_CONFIG</code>）。</li>
+</ul>
+<h3 id="32">3.2 状态门禁</h3>
+<p><code>qwen-asr-core</code> 仅在 <code>TaskStarting</code> / <code>TaskStreaming</code> 接收帧，<code>Connecting</code> 及以后状态返回 <code>1003</code>。本组件用<strong>输出门控</strong>承担这一职责（见 §9.5 <code>apx_set_emit_gate</code>）：</p>
+<ul>
+<li>宿主在任务态为 <code>Starting</code> / <code>Streaming</code> 时置 <code>gate = 1</code>；其余（<code>Idle</code> / <code>Connecting</code> / <code>Finishing</code> / <code>Failed</code>）保持 <code>gate = 0</code>；</li>
+<li><strong>如何得知进入 <code>Starting</code></strong>：<code>qwen-asr-core</code> 不提供连接态变更事件，且 <code>Connecting</code> 期间 <code>get_states</code> 把任务态回填为 <code>Idle</code>。宿主必须在 <code>start_task()</code> 之后以 <strong>10–20 ms 周期轮询 <code>get_states</code></strong>（只在这一个窗口内轮询，进入 <code>Starting</code> 即停），不得把轮询常驻；</li>
+<li>组件内部有界输出缓冲（默认 <strong>3 s</strong>，只作握手抖动的兜底容量，<strong>不追求覆盖连接超时</strong>）暂存，超限按 <code>DropOldest</code> 丢最旧并计数，同时发 <code>GATE_OVERFLOW</code>；</li>
+<li><strong>等待时限由宿主控制</strong>：<code>session_connect_deadline_ms</code>（默认 2500 ms）从 <code>start_task()</code> 起计时，到点仍未进入 <code>Starting</code> 就 <code>cancel()</code> + <code>apx_reset()</code> + 明确报错，<strong>不靠加大缓冲硬扛</strong>——慢到秒级的握手大概率是断网/拦截/服务侧异常，继续等只会积累失败时长；</li>
+<li><code>gate</code> 由 0 转 1 时，组件按 ≤2× 实时补发积压块（历史缓冲补发上限与 <code>qwen-asr-core</code> §8.1.1 一致）。</li>
+</ul>
+<blockquote>
+<p>为什么不等到 <code>TaskStarted</code> 才放行：<code>qwen-asr-core</code> 在 <code>TaskStarting</code> 阶段已有启动缓冲，早放行能把“按下即说”的头几十到几百毫秒直接交给库内缓冲，少一次本地搬运。</p>
+</blockquote>
+<h3 id="33">3.3 残帧</h3>
+<p><code>qwen-asr-core</code> 不补零、不自动 flush。本组件 <code>apx_flush_tail()</code> 必须：</p>
+<ol>
+<li><strong>先 drain 重采样器</strong>：把 rubato 内部延迟缓冲按 <code>flush</code> 语义取出（不足一帧的输出也要写出），否则尾部固定丢 1–2 ms；</li>
+<li>把不足一块的尾部音频按<strong>实际样本数</strong>直接输出（不补零，允许最后一块短于 <code>audio_frame_ms</code>）；</li>
+<li>同步跑完 VAD 状态机，必要时发出 <code>SPEECH_END</code>；</li>
+<li>返回后保证"音频已全部交付"，宿主方可调用 <code>finish_task()</code>。</li>
+</ol>
+<p>事件顺序固定为 <code>AUDIO_BLOCK</code>（含短残块）→ <code>SPEECH_END</code>（若段未闭合）→ <code>FLUSH_COMPLETED</code>；三段都走同一回调线程，不发异步补发。</p>
+<p>边界行为：</p>
+<ul>
+<li><code>flush_tail</code> 是<strong>显式交付</strong>语义，绕过 gate：残块与 <code>gate_buf</code> 中积压块都直接回调交付，再发 <code>FLUSH_COMPLETED</code>。宿主只在任务态可接收（<code>Starting/Streaming</code>）时调用；<code>Connecting/Failed</code> 直接 <code>cancel/reset</code>，不 flush。</li>
+<li>重复调用严格幂等：第二次及以后直接返回 <code>APX_OK</code>，不产生音频、不再发 <code>FLUSH_COMPLETED</code>（重复事件会被宿主误判为第二个任务边界）；</li>
+<li>未 <code>reset</code> 前再次 <code>feed</code> 属于新会话，组件要求先 <code>apx_reset()</code>，否则返回 <code>2003</code>。</li>
+<li>配置热更/冷配置若触发 VAD 或重采样重建，新 <code>Pipeline</code> 继承旧句柄的 flush 标志；<strong>重建不等于 reset</strong>，仍须显式 <code>apx_reset()</code> 后才能 feed。</li>
+</ul>
+<h3 id="34">3.4 背压</h3>
+<p><code>1004</code> 由宿主处理：退让重试，不重复上行已确认入队的帧。<strong>本组件不链接 core、不调用 <code>feed_pcm_frame</code>，因此根本感知不到 1004</strong>——退让、丢弃、计数全部发生在宿主的 ASR 适配层，组件只负责不阻塞、不内置重试。队列满的语义在 <code>qwen-asr-core</code> 内部按 <code>DropOldest</code> / <code>DropNewest</code> / <code>Reject</code> 处理，组件不感知。</p>
+<p>退让参数（默认值如下；宿主可整体覆盖为一组自定义序列，但必须单调递增且总时长 ≤ 150 ms）：</p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首次退让</td>
+<td>10 ms</td>
+</tr>
+<tr>
+<td>退让策略</td>
+<td>每次翻倍：10 → 20 → 40 ms</td>
+</tr>
+<tr>
+<td>最多重试</td>
+<td>3 次（累计约 70 ms）</td>
+</tr>
+<tr>
+<td>执行线程</td>
+<td><strong>必须在 ASR 适配线程</strong>；禁止在音频工作线程里 sleep——70 ms 阻塞会让 VAD/RMS/聚合全停，采集环可能溢出</td>
+</tr>
+<tr>
+<td>抖动</td>
+<td>每级退让叠加 ±20% 随机抖动，避免多会话同步尖峰</td>
+</tr>
+<tr>
+<td>仍失败</td>
+<td>丢弃该块，计入宿主侧 <code>drop_output</code>，置 <code>1004_exhausted</code> 标志（<strong>宿主侧指标，不进 <code>ApxEventType</code></strong>）</td>
+</tr>
+<tr>
+<td>禁止</td>
+<td>无限重试、跨任务重放、把已确认入队的帧重发</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>为什么封顶：输入法场景里连续丢弃 3 次（约 70 ms 音频）远好于无限重试导致队列越堆越旧——滞后吐字比少几个字更伤体验。</p>
+</blockquote>
+<h3 id="35">3.5 队列容量</h3>
+<p><code>queue_capacity</code> 单位是<strong>帧数</strong>，属 <code>qwen-asr-core</code> 配置：</p>
+<ul>
+<li>未显式配置 → 按 <code>20000 / audio_frame_ms</code> 自动折算（200 / 156 / 125）；</li>
+<li>显式配置 → 固定，不随档位变化。</li>
+</ul>
+<p>本组件<strong>不写</strong>该字段，只负责在档位变化时把生效的 <code>audio_frame_ms</code> 通知宿主（§9.6 事件），由宿主在任务边界写回 ASR 配置。</p>
+<h3 id="36">3.6 复位</h3>
+<p><code>qwen_asr_session_reset()</code> 清链路与队列，但<strong>清不到本组件内部状态</strong>。因此：</p>
+<ul>
+<li>一段录音结束，宿主必须同时调用 <code>apx_reset()</code> 与 <code>qwen_asr_session_reset()</code>；</li>
+<li><code>apx_reset()</code> 清空：重采样器相位、对齐残块、输出缓冲、VAD 隐状态（Silero RNN state / fvad 实例）、静音计数器、pre-roll 环、统计计数；</li>
+<li>遗漏任一侧都会导致下一段首字被上一段残音污染。</li>
+</ul>
+<h3 id="37">3.7 错误码隔离</h3>
+<p><code>qwen-asr-core</code> 使用 <code>1001–1011</code>。本组件使用 <code>2001–2011</code> 独立段，宿主按前缀区分来源，禁止混判。</p>
+<h2 id="4">4. 数据流与线程模型</h2>
+<pre><code>设备回调线程（RT）      工作线程（普通优先级）                  ASR 内部线程池
+─────────────────     ─────────────────────────────────        ────────────────
+采集 → 宿主环形缓冲 ──→ 重采样 → 对齐切帧 → VAD 推理
+                        ├→ RMS 计算          ──→ 事件回调
+                        ├→ 语音状态机        ──→ 事件回调
+                        └→ 聚合 100/128ms（精确切块）──→ 门控缓冲 ──→ feed_pcm_frame()
+</code></pre>
+<p>线程纪律：</p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>线程</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集回调</td>
+<td>设备 RT 线程</td>
+<td>只入宿主环形缓冲；禁止重采样、推理、分配、日志、锁</td>
+</tr>
+<tr>
+<td>重采样</td>
+<td>工作线程</td>
+<td>每路一路，串行流水</td>
+</tr>
+<tr>
+<td>对齐切帧</td>
+<td>工作线程</td>
+<td>单线程持有残块，无锁</td>
+</tr>
+<tr>
+<td>VAD 推理</td>
+<td>工作线程</td>
+<td>Silero / WebRTC 同线程串行，天然无竞态</td>
+</tr>
+<tr>
+<td>RMS</td>
+<td>工作线程</td>
+<td>复用 VAD 同一块样本，不重复拷贝</td>
+</tr>
+<tr>
+<td>聚合与门控</td>
+<td>工作线程</td>
+<td>输出块在本线程构造，回调同线程抛出</td>
+</tr>
+<tr>
+<td>ASR 发送</td>
+<td>ASR 内部线程池</td>
+<td>组件只投递，不阻塞网络</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>组件<strong>不创建任何线程</strong>；<code>apx_feed_pcm</code> 与所有回调都在调用方工作线程执行。</li>
+<li><strong><code>apx_feed_pcm</code> 只允许在专用工作线程调用</strong>（不得在 UI 线程、设备 RT 回调线程调用）：虽然它非阻塞，但内部同步跑 VAD 推理，会占用调用线程。</li>
+<li>回调内<strong>允许</strong>：读取事件字段、拷贝 <code>pcm</code>、置标志位、投递到宿主自己的队列。<strong>禁止</strong>：阻塞、操作 UI、重入 <code>apx_feed_pcm</code>、<code>apx_free</code>、<code>apx_reset</code>、<code>apx_update_config</code>。白名单之外按未定义行为处理。</li>
+</ul>
+<h3 id="41-vad">4.1 VAD 推理预算与降级阈值（正式条款）</h3>
+<p><strong>预算定义</strong>：单帧 Silero 推理（512 样本，window = hop）从进入到返回的<strong>墙上时间 ≤ 3 ms</strong>，基准硬件 14600K。该值是<strong>交互档策略值，不是硬件能力值</strong>——低端 ARM 上可标定为 5–8 ms（<code>infer_budget_ms</code> 可配，范围 2–8），否则弱设备会稳定超预算、每次都降级。只计推理本身，不含重采样、状态机、事件回调。</p>
+<p>这个 3 ms 不是该 CPU 的能力极限（实测远低于此），而是为输入法插件预留的隔离预算：超了说明运行环境出了问题，不是模型慢。</p>
+<table>
+<thead>
+<tr>
+<th>会超预算的典型场景</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU 被抢占（最常见）</td>
+<td>编译、视频编码、打包等占满核心，线程拿不到时间片，推理中途被挂起</td>
+</tr>
+<tr>
+<td>ORT 内部抖动</td>
+<td>全局锁、内存分配、缓存回收、线程池临时争抢（已配 <code>intra_op=1</code> 仍可能有尖峰）</td>
+</tr>
+<tr>
+<td>低性能设备</td>
+<td>老的 ARM / 弱嵌入式，算力本身就不够，稳定超预算</td>
+</tr>
+<tr>
+<td>内存压力</td>
+<td>模型页被换出到 swap，推理触发缺页中断</td>
+</tr>
+</tbody>
+</table>
+<p><strong>判定规则</strong>：</p>
+<ol>
+<li>单帧偶发超时 → 允许，只计 <code>infer_overrun_count</code>，不降级；</li>
+<li><strong>连续 3 帧超预算</strong> → 判定为持续异常，触发降级（不是调度毛刺）；</li>
+<li><strong>连续 3 次推理返回错误</strong> → 同样触发降级；</li>
+<li><strong>两条路径必须分开读</strong>（v2.0.x 明确）：
+   - <strong>构造期缺依赖</strong>：<code>apx_new</code> / <code>apx_configure</code> 时 ORT 不可用、模型加载失败。走"同档位换后端"——128 ms 内 Silero → Energy，<strong>不改档位</strong>，只发 <code>BACKEND_FALLBACK</code>；<code>audio_frame_ms=100</code> 时 WebRTC 不可用直接 <code>2002</code>。
+   - <strong>运行期失效</strong>：推理连续 3 次超预算或连续 3 次返回错误。走阶梯 <code>Silero → WebRTC(100 ms) → Energy</code>，<strong>改档位</strong>，因此在任务边界同时发 <code>FRAME_TIER_CHANGED</code> + <code>BACKEND_FALLBACK</code>。WebRTC 未接线时直接落到 Energy（仍是 128 ms）。</li>
+<li>降级只在<strong>任务边界生效</strong>：本任务继续用当前后端（允许碎片），下一任务开始前整体切到 <code>webrtc + 100 ms</code>。
+    <strong>"任务边界"在组件里只有两个可观测信号</strong>：<code>apx_flush_tail</code> 返回（本次任务音频已全部交付完）与 <code>apx_reset</code>（宿主宣告任务切换）。降级判定可以在 <code>feed</code> 里累积，但<strong>切换动作只允许发生在这两处</strong>——绝不在 <code>feed</code> 中途清缓冲或改档位，否则连续 <code>Streaming</code> 会丢音频。</li>
+<li>降级后按实际是否改档发出 <code>BACKEND_FALLBACK</code>（必发）与 <code>FRAME_TIER_CHANGED</code>（改档才发），并把 <code>infer_overrun_count</code> 写进日志与统计。</li>
+</ol>
+<p><strong>计时要求</strong>：必须用单调时钟（<code>Instant</code> / <code>CLOCK_MONOTONIC</code>），不得用墙钟；每帧结束记录一次耗时，<code>ApxStats.infer_time_p95_us</code> 取最近 256 帧滑动窗口。</p>
+<h2 id="5-route-b">5. 分帧与对齐矩阵（Route B：后端与档位强绑定）</h2>
+<p>VAD 推理帧（16 kHz，由后端决定，组件不可改）：</p>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>推理帧样本数</th>
+<th>对应时长</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Silero v6</td>
+<td>512（固定）</td>
+<td>32 ms</td>
+</tr>
+<tr>
+<td>WebRTC</td>
+<td>320（本设计固定用 20 ms 档）</td>
+<td>20 ms</td>
+</tr>
+<tr>
+<td>Energy（兜底，非规范）</td>
+<td>512</td>
+<td>32 ms</td>
+</tr>
+</tbody>
+</table>
+<p><strong>配对规则（硬约束，配置层直接拒绝交叉组合）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>唯一允许的 ASR 块</th>
+<th>块样本数</th>
+<th>关系</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>silero_v6</code></td>
+<td>128 ms</td>
+<td>2048</td>
+<td>4 × 512</td>
+</tr>
+<tr>
+<td><code>webrtc</code></td>
+<td>100 ms</td>
+<td>1600</td>
+<td>5 × 320</td>
+</tr>
+<tr>
+<td><code>auto</code></td>
+<td>100 或 128（由最终选中的后端决定）</td>
+<td>—</td>
+<td>见下</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>显式写 <code>vad_backend=silero_v6</code> 却配 <code>audio_frame_ms=100</code> → <code>2002</code>；</li>
+<li>显式写 <code>vad_backend=webrtc</code> 却配 <code>128</code> → <code>2002</code>；</li>
+<li><strong>160 ms 在 Route B 下关闭</strong>：它与两套 VAD 都无法形成稳定配对（Silero 5×512 勉强整数，但 160 档首字实测更慢且下游无对应 ASR 版本），如确有批量实验需求，另行开白名单，不默认放开。</li>
+</ul>
+<p><strong>为什么强绑定</strong>：两套 VAD 各自对应不同版本的 ASR 侧配置（<code>audio_frame_ms</code> 与队列容量一起变），交叉组合会让宿主在两个时间假设之间来回切，联调与计费口径都难对齐。绑死之后，宿主只需按"后端 = 档位 = ASR 版本"三元组配置。</p>
+<p><strong>块切分与 VAD 帧解耦（v0.2.0 起）</strong>：</p>
+<ul>
+<li>输出块按"还差多少样本到 <code>bs</code>"从当前 VAD 帧里精确切出，剩余部分留给下一块；</li>
+<li>因此块长与 VAD 帧长<strong>不再要求整除</strong>，<code>end - begin</code> 恒等于 <code>frame_ms × 16</code>；</li>
+<li>整除性从"正确性要求"降级为"调用节奏的偏好"：整除时每个 VAD 帧恰好整块进出，非整除时会有一帧被拆到两个块里，仅影响实现路径，不影响时间戳。</li>
+</ul>
+<p><strong>核心正确性原则</strong>：时间基准一律是全局样本索引（<code>begin_sample</code> / <code>end_sample</code>），不是"第几个 VAD 窗口"。任何切分都必须满足 <code>end - begin = 块样本数</code>。</p>
+<h2 id="6-vad">6. VAD 后端策略</h2>
+<h3 id="61-silero-vad-v6">6.1 默认：Silero VAD v6</h3>
+<ul>
+<li>推理帧 512 样本（window = hop = 512，16 kHz）；换模型导致 hop ≠ 512 时须重算 §5 矩阵，实现不得静默沿用。</li>
+<li><strong>Silero 与 WebRTC 互斥</strong>：任一时刻只有一个后端在运行，不存在两个后端并行打分再合并；切换是替换，不是叠加。</li>
+<li>参数：<code>threshold = 0.5</code>、<code>min_speech_ms = 96</code>、<code>speech_pad_ms = 96</code>、<code>pre_roll_ms = 192</code>（对齐核心 §8.1.1 的 150–250 ms）。</li>
+<li>有状态：每路独立 RNN 隐状态；模型会话可多路共享。</li>
+</ul>
+<h3 id="62-webrtc-vad">6.2 降级：WebRTC VAD</h3>
+<p>触发条件（任一）：模型文件缺失 / 校验失败、ONNX Runtime 初始化失败、推理连续异常、显式配置 <code>vad_backend = "webrtc"</code>。</p>
+<p><strong>定位</strong>：WebRTC 只作<strong>降级兜底</strong>，不作日常默认后端。<code>vad_backend = "webrtc"</code> 的唯一正当用途是诊断与降级验证（例如现场复现、A/B 排查），不得写进任何默认配置模板；正常配置只允许 <code>auto</code> 或 <code>silero_v6</code>。</p>
+<ul>
+<li>推理帧 320 样本（20 ms），敏感度 2（中等）。</li>
+<li>概率阈值不适用，<code>is_speech()</code> 由后端内部实现，上层只消费布尔结果。</li>
+<li>生命周期：降级时 <code>fvad_new()</code>，切换/销毁时 <code>fvad_free()</code>。</li>
+<li>降级是<strong>整套参数联动切换</strong>（后端 + ASR 档位 + 队列容量重算 + 事件通知），不允许只换后端不改档位——那是隐性 bug 的来源（见 §6.3、§11）。</li>
+</ul>
+<h3 id="63-route-b">6.3 档位联动规则（Route B）</h3>
+<p><code>audio_frame_ms</code> 取值：<code>"auto"</code>（默认）/ <code>100</code> / <code>128</code>。</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>生效后端</th>
+<th>实际档位</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auto</code> + <code>auto</code></td>
+<td>Silero（可用时）</td>
+<td>128 ms</td>
+<td>首选组合，4×512</td>
+</tr>
+<tr>
+<td><code>auto</code> + <code>auto</code></td>
+<td>Silero 不可用时 → Energy</td>
+<td><strong>仍为 128 ms</strong></td>
+<td>只换后端不换档位，仅发 <code>BACKEND_FALLBACK</code>（v0.2.2 修正）</td>
+</tr>
+<tr>
+<td><code>auto</code> + <code>100</code></td>
+<td>WebRTC（可用时）</td>
+<td>100 ms</td>
+<td>显式档位在 <code>auto</code> 下是筛选条件；WebRTC 不可用 → <code>2002</code></td>
+</tr>
+<tr>
+<td><code>silero_v6</code> + <code>128</code></td>
+<td>Silero</td>
+<td>128 ms</td>
+<td>合法；后端未接线时构造返回 <code>2005</code></td>
+</tr>
+<tr>
+<td><code>webrtc</code> + <code>100</code></td>
+<td>WebRTC</td>
+<td>100 ms</td>
+<td>合法；后端未接线时构造返回 <code>2005</code></td>
+</tr>
+<tr>
+<td>其他交叉组合</td>
+<td>—</td>
+<td>—</td>
+<td><code>2002</code>，配置层拒绝</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>不再有"锁定档位允许碎片"这条路径：Route B 下档位由后端决定，<code>vad_fallback_policy</code> 只决定<strong>降级到哪个后端</strong>（<code>linked</code> 跟随配对 / <code>off</code> 直接失败），不决定档位。</li>
+<li>档位变化必须以 <code>FRAME_TIER_CHANGED</code> 通知宿主，由宿主在<strong>任务边界</strong>写回 <code>qwen_asr_session_update_config()</code> 的 <code>audio_frame_ms</code>（ASR 侧容量只在任务边界生效）。</li>
+<li>降级链<strong>只在运行期生效</strong>：<code>Silero → WebRTC（若已接线）→ Energy</code>。构造期（<code>apx_new</code> / <code>apx_configure</code>）不做跨档位挑选——<code>auto</code> 只在 128 ms 内换后端（Silero → Energy），100 ms 只有显式要求时才出现（§4.1 第 4 条）。每次切换都发 <code>BACKEND_FALLBACK</code>，不允许静默替换。</li>
+<li>切换瞬间保持语音段状态，但 <code>pre_roll</code> 历史环必须清空重预热（新后端帧边界不同，旧样本不能混用）。</li>
+<li><strong><code>auto</code> 不在档位维度上静默漂移</strong>（v0.2.2 修正）：<code>audio_frame_ms="auto"</code> 视为 128，优先 Silero，Silero 不可用则退 Energy（同为 128），绝不因为"WebRTC 恰好可用"就把宿主悄悄切到 100 ms。宿主按 128 配了 ASR 队列容量，若实际收到 100 ms 块，capacity 与首字延迟都会无声变差，且没有任何档位事件可依。</li>
+</ul>
+<h2 id="7">7. 语音段状态机与输出语义</h2>
+<h3 id="71">7.1 输出语义（先定这条，其余由此推导）</h3>
+<p><code>AUDIO_BLOCK</code> 默认是<strong>连续输出</strong>：除 <code>gate=0</code> 暂存期外，每 <code>audio_frame_ms</code> 无条件输出一块，本地 VAD <strong>不裁剪上行音频</strong>。</p>
+<table>
+<thead>
+<tr>
+<th>语义</th>
+<th>对 ASR</th>
+<th>对计费</th>
+<th>对本地 VAD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>连续输出（默认）</strong></td>
+<td>端点上由服务端裁决，本地 VAD 只做 UI 与事件</td>
+<td>静音也上行，音频秒数按实际录音计</td>
+<td>误判不影响识别结果</td>
+</tr>
+<tr>
+<td>门控输出（可选）</td>
+<td>本地先裁剪再上行，被裁掉的音频云端收不到，可能缺字</td>
+<td>静音不上行，省音频秒数</td>
+<td>误判直接伤识别</td>
+</tr>
+</tbody>
+</table>
+<p>定这条的理由：</p>
+<ol>
+<li><strong>本地裁剪不可逆</strong>：服务端本身也要判断句尾，但它只能在收到的音频上判断。本地若先裁一遍，被裁掉的起音、气声服务端直接看不到，识别结果里就是缺字，且无法事后修复。本地 VAD 只看不裁时不存在这个问题；</li>
+<li><strong>计费未对账</strong>：静音帧服务端接受，但静音是否计入音频秒数尚未实测对账，不能以"省费用"为默认理由；</li>
+<li><strong>首字优先</strong>：裁掉的每一毫秒都是首字延迟的净损失，而输入法场景首字就是全部体验。</li>
+</ol>
+<p>因此配置项 <code>vad_gate_audio</code>：</p>
+<ul>
+<li><code>false</code>（<strong>默认</strong>）：连续输出；VAD 只产生 <code>SPEECH_START</code> / <code>SPEECH_END</code> / RMS，供 UI 与后续持续监听使用；</li>
+<li><code>true</code>：门控输出，只上行语音段（含 <code>pre_roll_ms</code> 前导与 <code>speech_pad_ms</code> 拖尾）；启用即视为<strong>性能优先、识别质量自负</strong>，日志与 <code>apx_get_effective</code> 返回的 <code>gated</code> 必须为 1；</li>
+<li>门控模式仍保证块边界：段内不足一块时，在 <code>SPEECH_END</code> 处输出一个短块（不补零），<code>end_sample</code> 取真实结束位置。</li>
+</ul>
+<blockquote>
+<p>结论一句话：默认把"什么时候算说完"交给服务端，本地 VAD 只负责让 UI 立刻有反馈。</p>
+</blockquote>
+<h3 id="72">7.2 状态机</h3>
+<p>状态：<code>Idle → Pending → Speech → Ending → Idle</code>。</p>
+<ol>
+<li><strong>pre-roll</strong>：始终保留最近 <code>pre_roll_ms</code> 音频（默认 192 ms，按样本计数；对齐核心设计 §8.1.1 建议的 150–250 ms）。历史环按<strong>块</strong>存储，容量 <code>ceil(pre_roll_ms×16 / block_samples)</code>，因此实际保留量会按块向上取整（192 ms 在 128 ms 档为 2 块 = 256 ms，多 64 ms），多出的 64 ms 是<strong>真实音频</strong>（不是静音），gated 模式下表现为段起点更早 64 ms，属可接受偏差。<code>vad_gate_audio = true</code> 时，<code>SPEECH_START</code> 判定成立即把该段一并上行为本段首块；<code>false</code> 时该缓冲不参与上行，只用于把 <code>begin_sample</code> 回填到真正的起音点。</li>
+<li><strong>判入</strong>：连续语音帧累计 ≥ <code>min_speech_ms</code> 才进入 <code>Speech</code>，过滤键盘、碰麦等短促噪声。</li>
+<li><strong>判出</strong>：最后一个人声帧之后，连续静音 ≥ <code>speech_pad_ms</code> 才发 <code>SPEECH_END</code>；期间若有新语音则回退到 <code>Speech</code>，不切段。</li>
+<li><strong>段切分</strong>：静音超过 <code>speech_pad_ms + 最小句间隔</code> 才开新段；否则合并。</li>
+<li><strong>时间戳</strong>：事件携带 <code>begin_sample</code> / <code>end_sample</code>（全局样本索引，<code>u64</code>），宿主换算毫秒用于显示。</li>
+<li><strong>丢帧标记</strong>：<code>AUDIO_BLOCK</code> 每条带<strong>累计</strong> <code>dropped_samples</code>（自上次 <code>apx_reset</code> 起），<code>SPEECH_END</code> 另带<strong>本段累计</strong>值；两个口径同时在头文件注释写明，避免宿主误用。</li>
+</ol>
+<h3 id="73">7.3 时间戳与重采样群延迟</h3>
+<ul>
+<li><code>begin_sample</code> / <code>end_sample</code> 是<strong>输出域（16 kHz）样本索引</strong>，从 <code>apx_reset</code> 起单调递增；只有真实丢弃（门控溢出 / 输入溢出）才产生跳变。</li>
+<li>rubato 存在固定群延迟（典型 &lt; 2 ms，取决于配置的 sinc 长度）。本期<strong>不做逐块补偿</strong>，而是把它当作常量偏移记录在 <code>apx_get_effective().latency_samples</code> 中；UI 显示到毫秒级时该偏移不可感知。</li>
+<li><strong>宿主换算麦克风时间的规则</strong>：<code>begin_sample/end_sample</code> 是重采样<strong>输出域</strong>索引；要还原到采集时刻必须减去 <code>latency_samples</code> 再除以 16 kHz，否则 UI 时间戳会整体偏几毫秒。两处必须用同一规则，不允许一处减一处不减。</li>
+</ul>
+<h2 id="8-rms-ui">8. RMS 与 UI</h2>
+<ul>
+<li>计算位置：重采样之后、VAD 推理之前，复用同一块样本，不额外拷贝。</li>
+<li>计算式：<code>RMS = sqrt(sum(x²)/N)</code>，s16 归一化到 <code>[0,1]</code>；可选输出平方和（跳过 sqrt）以省算力。</li>
+<li>输出节奏：默认 <code>rms_emit_ms = 32</code>，与 VAD 推理节奏一致；<strong>与 ASR 档位无关</strong>，避免切换档位时 UI 波形跳变。</li>
+<li>静音段同样输出（音量为 0 附近），由 UI 自行平滑 / 降频刷新；组件不做插值、不做节流。</li>
+</ul>
+<h2 id="9-c-abi">9. C ABI 接口规范</h2>
+<h3 id="91">9.1 版本与自检</h3>
+<pre><code class="language-c">const char* apx_version(void);   // 静态 NUL 结尾，长期有效
+int apx_abi_version(void);       // 本期 1
+</code></pre>
+<h3 id="92">9.2 生命周期</h3>
+<pre><code class="language-c">ApxHandle* apx_new(void);
+void apx_free(ApxHandle* h);      // 阻塞，禁止在 UI 线程调用
+</code></pre>
+<h3 id="93">9.3 配置</h3>
+<pre><code class="language-c">int apx_configure(ApxHandle* h, const char* json);      // 冷配置，失败 2002
+int apx_update_config(ApxHandle* h, const char* json);  // 仅 Idle，部分 merge
+</code></pre>
+<h3 id="94">9.4 回调</h3>
+<pre><code class="language-c">typedef enum {
+    APX_EVT_AUDIO_BLOCK = 0,      // 16k/mono/s16le，供 feed_pcm_frame
+    APX_EVT_VAD_SPEECH_START,
+    APX_EVT_VAD_SPEECH_END,
+    APX_EVT_RMS,
+    APX_EVT_FRAME_TIER_CHANGED,   // 生效档位变化，宿主需同步 ASR 配置
+    APX_EVT_BACKEND_FALLBACK,     // 已切到降级后端
+    APX_EVT_GATE_OVERFLOW,        // 门控缓冲溢出丢最旧（原名 INPUT_OVERFLOW，v1 冻结前改名）
+    APX_EVT_FLUSH_COMPLETED,      // flush_tail 完成
+} ApxEventType;
+
+typedef struct {
+    uint32_t struct_size;      // 恒为 sizeof(ApxEvent)
+    ApxEventType type;
+    const uint8_t* pcm;        // 仅 APX_EVT_AUDIO_BLOCK 有效
+    size_t pcm_len;            // 字节数
+    uint64_t begin_sample;
+    uint64_t end_sample;
+    uint32_t rms_permille;     // 0–1000
+    int32_t frame_ms;
+    int32_t vad_backend;       // 0=silero 1=webrtc 2=energy
+    uint64_t dropped_samples;  // BLOCK=自 reset 起累计；SPEECH_END=本段累计
+    uint32_t reserved[2];
+} ApxEvent;
+
+typedef void (*apx_event_cb)(void* user, const ApxEvent* evt);
+
+int apx_set_callback(ApxHandle* h, apx_event_cb cb, void* user);
+</code></pre>
+<p>内存契约：<code>pcm</code> 指针<strong>仅在回调执行期间有效</strong>；需要延长生命周期必须由宿主拷贝或移交所有权。</p>
+<h3 id="95">9.5 数据入口与门控</h3>
+<pre><code class="language-c">int apx_feed_pcm(ApxHandle* h, const uint8_t* data, size_t len); // 任意长度，非阻塞
+int apx_set_emit_gate(ApxHandle* h, int enabled);                // 0=暂存 1=输出
+</code></pre>
+<p><code>apx_feed_pcm</code> 接受任意字节长度的原始 PCM（采样率限 16k / 32k / 44.1k / 48k，声道 1–2），内部自行累积到"输入帧边界"；宿主无需对齐。不支持的输入格式返回 <code>2004</code>。</p>
+<p>⚠ "非阻塞"指<strong>不阻塞在 IO 上</strong>，不等于零耗时：内部同步跑 VAD 推理，必须在专用工作线程调用（见 §4 的单帧推理预算）。</p>
+<h3 id="96">9.6 尾部与复位</h3>
+<pre><code class="language-c">int apx_flush_tail(ApxHandle* h);  // 输出残帧 + 必要时 SPEECH_END
+int apx_reset(ApxHandle* h);       // 全量清理，回 Idle
+</code></pre>
+<h3 id="97">9.7 状态查询</h3>
+<pre><code class="language-c">typedef struct {
+    uint32_t struct_size;              // 恒为 sizeof(ApxStats)；调用方先写此字段
+    uint64_t input_samples;
+    uint64_t output_blocks;
+    uint64_t vad_frames;
+    uint64_t speech_segments;
+    uint64_t dropped_input_samples;
+    uint64_t dropped_output_samples;
+    uint64_t residual_flushes;
+    uint32_t backend_switches;
+    uint32_t infer_time_avg_us;
+    uint32_t infer_time_p95_us;        // 最近 256 帧滑动窗口
+    uint32_t infer_overrun_count;      // 单帧推理超预算次数（偶发不降级，只计数）
+    uint32_t reserved[3];              // reserved[0] = VAD 推理失败次数；reserved[1..] 保留
+} ApxStats;
+
+// 句柄级生效参数：gated / latency_samples 属于&quot;这个句柄现在是什么状态&quot;，
+// 因此放在这里而不是进程级的 ApxBuildInfo（后者没有句柄，回答不了这个问题）。
+typedef struct {
+    uint32_t struct_size;      // 恒为 sizeof(ApxEffective)；调用方先写
+    int32_t  frame_ms;         // 实际生效档位（与块样本数严格自洽）
+    int32_t  backend;          // 0 Silero / 1 WebRTC / 2 Energy
+    int32_t  vad_samples;      // 该后端推理帧样本数（512 / 320 / 512）
+    int32_t  gated;            // 1 = 本句柄 vad_gate_audio 生效
+    int32_t  latency_samples;  // 重采样群延迟（16 kHz 样本数）；16k 输入直通时为 0
+    uint32_t reserved[2];
+} ApxEffective;
+
+int apx_get_effective(ApxHandle* h, ApxEffective* out);
+int apx_get_stats(ApxHandle* h, ApxStats* out);
+</code></pre>
+<p><strong><code>struct_size</code> 兼容规则</strong>（三个结构体一致）：</p>
+<ul>
+<li>库产出的 <code>ApxEvent</code>：<code>struct_size</code> 恒等于库自身的 <code>sizeof(ApxEvent)</code>，宿主据此判断可见字段；</li>
+<li>宿主调用 <code>apx_get_stats</code> / <code>apx_get_build_info</code>：必须先写 <code>struct_size</code>，库只写 <code>min(传入值, 库 sizeof)</code> 的前缀，<strong>绝不越过调用方声明边界</strong>；</li>
+<li>传入 <code>struct_size &lt; 4</code> → 返回 <code>2011</code>；</li>
+<li>传入 <code>struct_size</code> 大于库 <code>sizeof</code>：只写库自己的前 <code>sizeof</code> 字节并返回 <code>OK</code>（多出来的尾部保持调用方原值），<strong>不视为错误</strong>（已由 <code>tests/c/smoke.c</code> 实测覆盖）；</li>
+<li>旧宿主（结构体更小）读新库：缺失字段按 0 解释，不视为错误；库回写 <code>struct_size</code> 时保留调用方声明值，不会把更大的布局塞回旧结构体。</li>
+</ul>
+<p><code>reserved[0]</code> 自 v0.2.2 起承载 <code>vad_error_count</code>（累计 VAD 推理失败帧数）：ABI v1 布局不动，只给保留位定语义。它与 <code>backend_switches</code> 配合可区分"降过级但没切成功"与"根本没出错"。</p>
+<h3 id="98">9.8 错误码</h3>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>名称</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2001</td>
+<td><code>APX_ERR_INVALID_HANDLE</code></td>
+<td>句柄无效</td>
+</tr>
+<tr>
+<td>2002</td>
+<td><code>APX_ERR_INVALID_CONFIG</code></td>
+<td>配置非法 / JSON 错误 / 未知档位</td>
+</tr>
+<tr>
+<td>2003</td>
+<td><code>APX_ERR_INVALID_STATE</code></td>
+<td>当前状态不允许该操作</td>
+</tr>
+<tr>
+<td>2004</td>
+<td><code>APX_ERR_UNSUPPORTED_FORMAT</code></td>
+<td>输入采样率 / 声道 / 位深不支持</td>
+</tr>
+<tr>
+<td>2005</td>
+<td><code>APX_ERR_VAD_BACKEND</code></td>
+<td>主后端不可用且降级策略为 off</td>
+</tr>
+<tr>
+<td>2006</td>
+<td><code>APX_ERR_RESAMPLER</code></td>
+<td>重采样器初始化失败</td>
+</tr>
+<tr>
+<td>2007</td>
+<td><code>APX_ERR_INTERNAL</code></td>
+<td>内部错误 / panic 隔离</td>
+</tr>
+<tr>
+<td>2008</td>
+<td><code>APX_ERR_MODEL_INVALID</code></td>
+<td>内嵌模型摘要校验失败 / 外部模型不可解析（触发降级，不致命）</td>
+</tr>
+<tr>
+<td>2011</td>
+<td><code>APX_ERR_ABI_MISMATCH</code></td>
+<td>头文件与库 ABI 版本不匹配</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>2009–2010 预留（推理超时、内存不足）。</p>
+</blockquote>
+<p><strong>错误优先级</strong>（同一时刻多因共存时按此顺序返回）：<code>2005</code>（<code>vad_fallback_policy = off</code> 且主后端不可用）&gt; <code>2008</code>（模型本身不可用）&gt; <code>2007</code>。<code>off</code> 策略下返回 <code>2005</code> 时，配置错误详情里必须带上 <code>2008</code> 的原始原因，避免"只说不能降级、不说为什么"。</p>
+<h3 id="99">9.9 构建信息</h3>
+<pre><code class="language-c">typedef struct {
+    uint32_t struct_size;             // 恒为 sizeof(ApxBuildInfo)
+    const char* version;              // 库语义化版本
+    const char* silero_model_source;  // &quot;embedded&quot; / &quot;external&quot; / &quot;none&quot;
+    const char* silero_model_sha256;  // 实际加载模型的完整 SHA256（小写十六进制）；未加载为空串
+    int32_t onnxruntime_available;    // 1 = 运行期能 dlopen 到 ORT（不表示模型加载成功）
+    int32_t webrtc_available;         // 1 = 运行期能 dlopen 到 libfvad
+    int32_t silero_adapter_ready;     // 1 = 编译期接入 silero feature 且 运行期 ORT 可加载
+    int32_t webrtc_adapter_ready;     // 1 = 编译期接入 且 运行期 libfvad 可加载
+    uint32_t reserved[4];
+} ApxBuildInfo;
+
+int apx_get_build_info(ApxBuildInfo* out);   // 进程级只读，不依赖句柄
+</code></pre>
+<p>语义（v0.2.2 收紧，修正"编译期常量冒充运行期能力"）：</p>
+<ul>
+<li><code>*_adapter_ready</code> = <strong>编译期接入 &amp;&amp; 运行期依赖可加载</strong>，是与关系，不是或关系。契约不变量：<code>silero_adapter_ready &lt;= onnxruntime_available</code>、<code>webrtc_adapter_ready == webrtc_available</code>（C 冒烟里已断言）。</li>
+<li>反例（v0.2.1 上传版的缺陷）：库用 <code>cfg!(feature = "silero")</code> 与常量 <code>1</code> 填 ready，于是在没有 ORT、没有 libfvad 的机器上仍然打印 <code>silero_ready=1 webrtc_ready=1</code>，宿主 UI 把点不亮的选项点亮。</li>
+<li><code>*_available</code> 只回答"依赖能否加载"；两者都为 1 才可能真正跑该后端。宿主判据统一为"看 ready，不看 feature"。</li>
+<li><code>silero_model_source</code> 与 <code>silero_model_sha256</code> 描述<strong>实际加载成功的那一份模型</strong>，由加载器在成功后回写（<code>OnceLock</code> 记录），而不是编译期常量：</li>
+<li>内嵌模型加载成功 → <code>"embedded"</code> + 内嵌 SHA256；</li>
+<li>外部文件加载成功 → <code>"external"</code> + 该文件实测 SHA256；</li>
+<li>尚未加载（如 ORT 缺失、构造失败、进程还没建句柄） → <code>"none"</code> + 空串，合法取值。</li>
+<li><code>reserved[0]</code>（v2.0.x 起）：已满足的 ORT C API 版本（当前为 <code>22</code>），<code>0</code> 表示没装/版本不够；</li>
+<li><code>reserved[1]</code>（v2.0.x 起）：<code>1</code> 表示本进程<strong>确有 Silero 会话成功建立过</strong>。这是"真能跑"的证据，<code>ready</code> 只是"应该能跑"的推断。宿主若要严格判定，用 <code>ready &amp;&amp; reserved[1]</code>，或者直接读 <code>apx_get_effective().backend == 0</code>；</li>
+<li>字符串生命周期与库相同，宿主不得释放；<code>silero_model_sha256</code> 为 NUL 结尾的完整 64 字符十六进制（不是前 16 位）；</li>
+<li>用途：启动时判断是否需要在 UI 提示"语音检测已降级"，以及日志自证"内嵌模型 + 系统 ORT"是否真的生效。</li>
+</ul>
+<h3 id="910">9.10 事件顺序契约（重要）</h3>
+<p><code>flush_tail</code> 的固定顺序是：<strong>全部分块 → <code>SPEECH_END</code>（若有）→ <code>FLUSH_COMPLETED</code> → 降级事件（<code>BACKEND_FALLBACK</code> / <code>FRAME_TIER_CHANGED</code>）</strong>。</p>
+<p><code>FLUSH_COMPLETED</code> 不是"回调结束"的信号，它只表示"本次任务的音频已全部交付"。因此：</p>
+<ul>
+<li>宿主<strong>不得</strong>在 <code>FLUSH_COMPLETED</code> 回调内部立刻固化下一任务的 ASR 配置；</li>
+<li>同一批回调里若随后出现 <code>BACKEND_FALLBACK</code> / <code>FRAME_TIER_CHANGED</code>，以最后一条为准；</li>
+<li><code>apx_reset</code> 同样会补发挂起的降级事件（在 reset 之后、函数返回之前发出）。</li>
+</ul>
+<p>这样安排的原因：<code>FLUSH_COMPLETED</code> 携带的 <code>frame_ms</code> / <code>backend</code> 描述的是<strong>刚刚交付那批音频</strong>，而降级描述的是<strong>下一个任务</strong>。如果把降级提前，<code>FLUSH_COMPLETED</code> 的状态字段就会与刚交付的音频自相矛盾。</p>
+<h2 id="10">10. 配置项</h2>
+<pre><code class="language-json">{
+  &quot;in_sample_rate&quot;: 48000,
+  &quot;in_channels&quot;: 2,
+  &quot;in_format&quot;: &quot;s16le&quot;,
+
+  &quot;audio_frame_ms&quot;: &quot;auto&quot;,
+  &quot;vad_backend&quot;: &quot;auto&quot;,
+  &quot;vad_fallback_policy&quot;: &quot;linked&quot;,
+
+  &quot;silero_model_path&quot;: &quot;&quot;,          // 空 = 用内嵌模型；非空 = 覆盖加载
+  &quot;silero_model_sha256&quot;: &quot;&quot;,        // 可选；非空则强校验，不匹配即降级
+  &quot;silero_threshold&quot;: 0.5,
+  &quot;min_speech_ms&quot;: 96,
+  &quot;speech_pad_ms&quot;: 96,
+  &quot;pre_roll_ms&quot;: 192,
+  &quot;webrtc_sensitivity&quot;: 2,
+
+  &quot;infer_budget_ms&quot;: 3,
+  &quot;rms_emit_ms&quot;: 32,
+  &quot;output_buffer_ms&quot;: 3000,
+  &quot;log_level&quot;: &quot;info&quot;
+}
+</code></pre>
+<p><code>vad_gate_audio</code>（默认 <code>false</code>）<strong>不进公开配置模板</strong>：能力保留、示例不列，避免集成方随手打开；需要时由实现方显式写入。</p>
+<p>校验规则（越界返回 <code>2002</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>取值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>in_sample_rate</code></td>
+<td>16000 / 32000 / 44100 / 48000</td>
+</tr>
+<tr>
+<td><code>in_channels</code></td>
+<td>1 / 2（&gt;2 拒绝）</td>
+</tr>
+<tr>
+<td><code>in_format</code></td>
+<td>本期仅 <code>s16le</code></td>
+</tr>
+<tr>
+<td><code>audio_frame_ms</code></td>
+<td><code>"auto"</code> / <code>100</code> / <code>128</code>；<strong>160 已关闭</strong>（Route B）</td>
+</tr>
+<tr>
+<td><code>vad_backend</code></td>
+<td><code>auto</code>（默认，Silero 优先）/ <code>silero_v6</code>（强制）/ <code>webrtc</code>（降级与诊断）</td>
+</tr>
+<tr>
+<td><code>auto</code> + 显式档位</td>
+<td>显式档位在 <code>auto</code> 下是<strong>筛选条件</strong>：只在能产出该档位的后端里挑（<code>auto+100</code> 只会选 WebRTC，<code>auto+128</code> 会选 Silero/Energy）；无候选则 <code>2002</code>（<code>auto+100</code> 在 libfvad 不可加载时即属此类）</td>
+</tr>
+<tr>
+<td><strong>配对约束</strong></td>
+<td><code>silero_v6</code> 只允许 128；<code>webrtc</code> 只允许 100；交叉组合返回 <code>2002</code></td>
+</tr>
+<tr>
+<td><code>vad_fallback_policy</code></td>
+<td><code>linked</code>（跟随配对换后端）/ <code>off</code>（不降级，返回 <code>2005</code>）；<code>keep</code> 在 Route B 下等价于 <code>linked</code>（档位由后端决定，不存在"保持档位换后端"）</td>
+</tr>
+<tr>
+<td>数值字段</td>
+<td>一律先做范围校验再转换：<code>in_channels</code>/<code>webrtc_sensitivity</code> 超出 <code>u8</code>、<code>audio_frame_ms</code> 带小数、<code>in_channels=2.7</code> 全部拒绝，不做静默截断</td>
+</tr>
+<tr>
+<td><code>log_level</code></td>
+<td><code>error</code> / <code>warn</code> / <code>info</code> / <code>debug</code>，写入 <code>Config.log_level</code> 供宿主统一日志级别</td>
+</tr>
+<tr>
+<td><code>silero_model_path</code></td>
+<td>空串 = 内嵌模型；非空 = 外部文件覆盖，必须是可读的 <code>.onnx</code></td>
+</tr>
+<tr>
+<td><code>silero_model_sha256</code></td>
+<td>空串 = 不做强校验；64 位十六进制 = 强校验，不匹配按 <code>2008</code> 降级</td>
+</tr>
+<tr>
+<td><code>min_speech_ms</code> / <code>speech_pad_ms</code> / <code>pre_roll_ms</code></td>
+<td>32–2000，且 <code>pre_roll_ms</code> 不超过 <code>output_buffer_ms</code></td>
+</tr>
+<tr>
+<td><code>infer_budget_ms</code></td>
+<td>2–8（默认 3）；交互档策略值，弱设备按实测标定，不是硬件能力上限</td>
+</tr>
+<tr>
+<td><code>output_buffer_ms</code></td>
+<td>1000–5000（默认 3000）；该值只决定容量，不决定等待时长，不得用「拉大容量」替代超时控制</td>
+</tr>
+<tr>
+<td><code>vad_gate_audio</code></td>
+<td><code>false</code>（默认）/ <code>true</code>（门控）；属内部高级项，不进公开模板，<code>true</code> 时日志与 <code>apx_get_effective().gated</code> 标记</td>
+</tr>
+</tbody>
+</table>
+<h3 id="101-apx">10.1 宿主侧策略参数（不在 apx 配置内）</h3>
+<p>这两项由宿主持有，组件不解析、不落实，但契约上必须成对使用：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>默认</th>
+<th>含义</th>
+<th>超限动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>session_connect_deadline_ms</code></td>
+<td>2500（交互档）；弱网可配 3000–5000</td>
+<td>从 <code>start_task()</code> 起，到必须进入 <code>Starting</code> 的时限</td>
+<td><code>cancel()</code> + <code>apx_reset()</code> + 上报 <code>CONNECT_TIMEOUT</code>，缓冲清空</td>
+</tr>
+<tr>
+<td><code>task_started_timeout_ms</code></td>
+<td>15000（核心默认）</td>
+<td>已进 <code>Starting</code> 后等 <code>TaskStarted</code> 的时限</td>
+<td>由核心置 <code>Failed</code>，宿主不再重试本次输入</td>
+</tr>
+</tbody>
+</table>
+<p><strong>UI 总预算</strong>：交互模式下两个时限相加最长可达 17.5 s（2.5 + 15），对输入法不可接受。宿主必须再设一层 UI 总预算 3–5 s（到点必须 <code>cancel()</code> + <code>apx_reset()</code> 后再提示，不允许只关 UI、留下在途任务），核心的 <code>task_started_timeout_ms = 15000</code> 保留给批量转写场景使用。</p>
+<p>原则：<strong>容量与耐心分开</strong>。<code>output_buffer_ms</code> 决定“最多存多少”（3 s），<code>session_connect_deadline_ms</code> 决定“最多等多久”（2.5 s）。二者不可互相替代——调大容量不解决慢握手，只会让失败来得更晚、账单更长。</p>
+<blockquote>
+<p>为什么不是 12 s：正常握手 250–300 ms，链路只要通，长音频的端到端延迟也稳定在 2–3 s；一旦超过秒级还没建链，基本都是断网、防火墙拦截或服务侧异常。硬等 10 s 既吊着用户，又把大段静音上行计费，收益为零。</p>
+</blockquote>
+<h2 id="11-asr">11. 与 ASR 的联动时序</h2>
+<p>正常路径：</p>
+<ol>
+<li>宿主 <code>start_task()</code> → <code>Connecting</code> 期保持 <code>gate=0</code>（组件暂存，容量 3 s），同时启动 <code>session_connect_deadline_ms = 2500 ms</code> 计时；宿主以 10–20 ms 周期轮询 <code>get_states</code>，任务态进入 <code>Starting</code> 即置 <code>gate=1</code> 并停止轮询；</li>
+<li>组件正常输出并支持 ≤2× 实时补发；同时宿主确保 ASR 配置里 <code>audio_frame_ms</code> 与 <code>apx_get_effective()</code> 一致；</li>
+<li>稳态：组件每 <code>audio_frame_ms</code> 输出一块（默认连续输出，见 §7.1），宿主 <code>feed_pcm_frame</code>；</li>
+<li><code>SPEECH_END</code> → 宿主按交互策略决定 <code>finish_task()</code>（PTT 模式下由按键决定）；</li>
+<li><code>finish_task()</code> 前：宿主先 <code>apx_flush_tail()</code>，再 finish；</li>
+<li>结束后：<code>apx_reset()</code> + <code>qwen_asr_session_reset()</code>。</li>
+</ol>
+<p><strong>PTT 提前松开的处理</strong>（核心 <code>finish_task</code> 只在 <code>TaskStreaming</code> 允许，<code>Starting</code> 下返回 <code>1003</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>松手时状态</th>
+<th>宿主动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Streaming</code></td>
+<td><code>flush_tail()</code> → <code>finish_task()</code>，正常路径</td>
+</tr>
+<tr>
+<td><code>Starting</code></td>
+<td><code>flush_tail()</code> 先把音频送入核心启动缓冲，然后<strong>等 <code>TaskStarted</code></strong>（上限 <code>task_started_timeout_ms</code>）再 <code>finish_task()</code>；等待期不得再喂新音频</td>
+</tr>
+<tr>
+<td><code>Connecting</code></td>
+<td>直接 <code>cancel()</code> + <code>apx_reset()</code>，不重试本次输入（核心允许此状态 cancel）</td>
+</tr>
+<tr>
+<td><code>Connected + TaskIdle</code></td>
+<td>只 <code>apx_reset()</code>；<strong>不调用 <code>cancel()</code></strong>——核心此时会返回 <code>1003</code>（<code>cancel</code> 仅 <code>Connecting</code> / <code>Starting</code> 可用）</td>
+</tr>
+<tr>
+<td><code>Connecting</code> 且已超 <code>session_connect_deadline_ms</code></td>
+<td>立即 <code>cancel()</code> + <code>apx_reset()</code>，UI 提示"网络异常，请重试"；不得等到核心的 10 s 连接超时</td>
+</tr>
+<tr>
+<td><code>Failed</code></td>
+<td>记录 <code>TaskFailed</code>，<code>apx_reset()</code>，由 UI 提示重试</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><code>Starting</code> 期松手是"短促按键"的常见路径（用户说完比 <code>task-started</code> 先到），必须按上表处理，否则会静默丢掉整句。</p>
+</blockquote>
+<p>降级路径：VAD 后端切换 → 组件发 <code>BACKEND_FALLBACK</code> + <code>FRAME_TIER_CHANGED(100)</code> → 宿主在<strong>当前任务结束后、下一任务开始前</strong>写回 ASR 配置；不允许在 <code>Streaming</code> 中途改档位（ASR 侧容量只在任务边界生效）。</p>
+<h2 id="12">12. 可观测性</h2>
+<p>必打日志字段：</p>
+<ul>
+<li><code>effective_frame_ms</code> / <code>vad_backend</code> / <code>vad_infer_samples</code> / <code>alignment</code>（<code>exact</code> / <code>fragmented</code>）；</li>
+<li><code>speech_range</code>（样本索引）、<code>rms</code> 采样、<code>infer_us</code> 均值与 p95；</li>
+<li><code>drop_input</code> / <code>drop_output</code> 计数、<code>gate_overflow</code> 计数、<code>backend_switch</code> 计数；</li>
+<li><code>gated</code>（<code>vad_gate_audio</code> 是否生效）、<code>infer_overrun_count</code>、<code>alignment</code>。</li>
+</ul>
+<p>宿主侧指标（<strong>不属于 apx 日志</strong>，由 ASR 适配层自行上报）：<code>1004</code> 次数、退让次数、<code>1004_exhausted</code>、丢弃块数。</p>
+<p>关键区分：<code>vad_infer_samples</code>（32 ms 或 20 ms）与 <code>asr_send_samples</code>（128 ms 等）<strong>不得混用</strong>，日志字段名必须分开。</p>
+<h2 id="13">13. 测试矩阵</h2>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>用例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>对齐</td>
+<td>128+Silero（4×512）、100+WebRTC（5×320）；块长与 <code>frame_ms×16</code> 逐块核对（含被拆分的 VAD 帧）；交叉配对必须 <code>2002</code></td>
+</tr>
+<tr>
+<td>输入格式</td>
+<td>48k/44.1k/32k/16k，1/2 声道，非 16k 立体声混音后 VAD 一致性</td>
+</tr>
+<tr>
+<td>音频内容</td>
+<td>纯静音、稳态噪声、键盘敲击、轻声起音、句中短停顿、背景音乐、双人交替</td>
+</tr>
+<tr>
+<td>状态机</td>
+<td>pre-roll 句首完整性、<code>min_speech_ms</code> 过滤、<code>speech_pad_ms</code> 不截尾、段合并</td>
+</tr>
+<tr>
+<td>边界</td>
+<td><code>flush_tail</code> 残块长度精确（补零不进输出）、1 样本残帧、<code>reset</code> 后门控/位置/计数全清、<code>reset</code> 后可立即热更</td>
+</tr>
+<tr>
+<td>降级</td>
+<td>模型缺失自动降级、降级瞬间不丢音频、切档必发 <code>FRAME_TIER_CHANGED</code> / <code>BACKEND_FALLBACK</code>、恢复后切回</td>
+</tr>
+<tr>
+<td>依赖缺失</td>
+<td>删除 <code>libonnxruntime.so.1</code> 后 <code>dlopen</code> 成功、<code>onnxruntime_available = 0</code>、全链路走 WebRTC + 100 ms</td>
+</tr>
+<tr>
+<td>构建契约</td>
+<td><code>nm -D</code> 恰 14 个 <code>apx_*</code>、无 <code>_ZN</code> 泄漏、SONAME <code>so.1</code>、<code>ldd</code> 不含 <code>libqwen_asr</code></td>
+</tr>
+<tr>
+<td>云端验证 <strong>[发版阻塞]</strong></td>
+<td>部分尾帧（37 ms / 1184 B、1 样本）+ <code>finish_task</code> 是否被端点接受；静音连续上行是否计费</td>
+</tr>
+<tr>
+<td>慢握手 <strong>[发版阻塞]</strong></td>
+<td>人为延迟握手至 1.5 s：不丢首句；延迟至 4 s：2.5 s 到点即 cancel 并报错，不静默堆积</td>
+</tr>
+<tr>
+<td>背压</td>
+<td>命令通道打满触发 <code>1004</code>，退让重试后账单音频秒数与文本无重复</td>
+</tr>
+<tr>
+<td>中途降级</td>
+<td><code>Streaming</code> 中切 WebRTC：切换点不切段、<code>pre_roll</code> 重预热、块长仍精确、下一任务走 5×320</td>
+</tr>
+<tr>
+<td>输出语义 A/B</td>
+<td>同一段音频，"连续输出"与"门控输出"各跑一轮，比较识别结果、首字、账单音频秒数</td>
+</tr>
+<tr>
+<td>门控</td>
+<td><code>gate=0</code> 期间缓冲与溢出（<code>GATE_OVERFLOW</code>）、<code>gate=1</code> 补发不重复、<strong>flush 必须排空 <code>gate_buf</code></strong>、gated 模式 pre-roll 不得绕过门控</td>
+</tr>
+<tr>
+<td>超时</td>
+<td><code>session_connect_deadline_ms</code> 到点：缓冲清空、任务 cancel、UI 报失败，且音频不再上行</td>
+</tr>
+<tr>
+<td>Starting 松手</td>
+<td><code>Starting</code> 期 PTT 松开：flush 后等 <code>TaskStarted</code> 再 finish，无 <code>1003</code>、尾音不丢</td>
+</tr>
+<tr>
+<td>1004 归属</td>
+<td>确认组件路径内无 <code>feed_pcm_frame</code> 调用；1004 只出现在宿主适配层日志</td>
+</tr>
+<tr>
+<td>能力位一致性</td>
+<td><code>silero_adapter_ready &lt;= onnxruntime_available</code>、<code>webrtc_adapter_ready == webrtc_available</code>；未加载模型时 <code>model_source == "none"</code> 且 SHA 为空串（C 冒烟 + 集成测试双覆盖）</td>
+</tr>
+<tr>
+<td>VAD 错误通道</td>
+<td>推理返回错误时计 <code>reserved[0]</code> 且不判为"静默"；连续 3 次失败在任务边界降级（<code>fvad_process=-1</code> 不再被吞）</td>
+</tr>
+<tr>
+<td>轻量热更新</td>
+<td>仅改 <code>log_level</code> / <code>rms_emit_ms</code> / <code>infer_budget_ms</code> 时不重建 VAD、不重置流位置；改阈值/档位/后端必须重建</td>
+</tr>
+<tr>
+<td>档位不漂移</td>
+<td><code>auto</code> + <code>auto</code> 在仅有 libfvad 的机器上仍出 128 ms 块（不得静默落到 100 ms）</td>
+</tr>
+<tr>
+<td>构建变体</td>
+<td><code>--no-default-features</code> 必须能编译并跑 28 + 23；<code>model_meta_pointers</code> 不得被外层 <code>#[cfg]</code> 裁掉</td>
+</tr>
+<tr>
+<td>元信息字符串</td>
+<td><code>silero_model_sha256</code> 为 NUL 结尾、长度 64；同一进程换模型后 <code>source</code>/<code>SHA</code> 必须更新为最新一份</td>
+</tr>
+<tr>
+<td>ORT 版本判据</td>
+<td>仅 <code>OrtGetApiBase</code> 存在但 <code>GetApi(22)</code> 返回空 → <code>onnxruntime_available=0</code>、<code>silero_ready=0</code></td>
+</tr>
+<tr>
+<td>契约</td>
+<td>所有输出块 <code>len % 2 == 0</code> 且 <code>len/2 == frame_ms×16</code>（残块除外）；<code>struct_size &gt; sizeof</code> 返回 <code>OK</code> 且不越界；<code>feed_pcm_frame</code> 零返回</td>
+</tr>
+</tbody>
+</table>
+<h2 id="14-qwen-asr">14. 与 Qwen ASR 规范的冲突核查结论</h2>
+<table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>Qwen ASR 侧</th>
+<th>本组件</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帧长</td>
+<td>不校验、任意长度</td>
+<td>固定 100/128 ms（Route B 配对）</td>
+<td>无冲突</td>
+</tr>
+<tr>
+<td>帧时长枚举</td>
+<td><code>audio_frame_ms</code> ∈ {100,128,160}</td>
+<td>组件只用 100/128（按后端配对），<code>auto</code> 解析后下发具体值</td>
+<td>无冲突（核心的 160 档本组件不再请求）</td>
+</tr>
+<tr>
+<td>队列容量单位</td>
+<td>帧数</td>
+<td>不持有该参数</td>
+<td>无冲突</td>
+</tr>
+<tr>
+<td>队列容量默认</td>
+<td><code>20000 / frame_ms</code></td>
+<td>切档时通知宿主，宿主写回</td>
+<td>无冲突（需宿主执行）</td>
+</tr>
+<tr>
+<td>握手期音频</td>
+<td>组件外（宿主）负责</td>
+<td>输出门控 3 s 容量 + 宿主 2.5 s 等待时限</td>
+<td>职责归位，无冲突</td>
+</tr>
+<tr>
+<td>残帧</td>
+<td>不补零、不 flush</td>
+<td><code>apx_flush_tail</code> 明确 flush</td>
+<td>无冲突</td>
+</tr>
+<tr>
+<td>状态门禁</td>
+<td><code>Starting</code>/<code>Streaming</code> 才收帧</td>
+<td>门控保证只在可接收时投递</td>
+<td>无冲突</td>
+</tr>
+<tr>
+<td>1004 背压</td>
+<td>宿主退让重试（10 / 20 / 40 ms，最多 3 次，超限丢块）</td>
+<td>不感知、不重试、不链接 core</td>
+<td>无冲突（职责在宿主）</td>
+</tr>
+<tr>
+<td>复位</td>
+<td>清库内状态</td>
+<td><code>apx_reset</code> 清组件状态</td>
+<td>需成对调用，已写入规范</td>
+</tr>
+<tr>
+<td>错误码</td>
+<td>1001–1011</td>
+<td>2001–2011</td>
+<td>段隔离，无冲突</td>
+</tr>
+<tr>
+<td>内存契约</td>
+<td>回调内有效</td>
+<td>同</td>
+<td>一致</td>
+</tr>
+<tr>
+<td>线程</td>
+<td>库自持线程池</td>
+<td>组件无线程</td>
+<td>一致</td>
+</tr>
+<tr>
+<td>依赖形态</td>
+<td>独立 <code>libqwen_asr.so.1</code></td>
+<td>独立 <code>libaudio_preprocessor.so.1</code>，上游关系，不互相加载</td>
+<td>无冲突</td>
+</tr>
+<tr>
+<td>运行时依赖缺失</td>
+<td>连接失败返回错误码，不崩溃</td>
+<td>ORT 用 <code>dlopen</code> 延迟加载，缺失即降级 WebRTC</td>
+<td>无冲突（失败可降级）</td>
+</tr>
+</tbody>
+</table>
+<p>本次核查发现并已修正的两处问题：</p>
+<ol>
+<li><strong>WebRTC 原生帧（10/20/30 ms）与 32 ms 链路不兼容</strong>：直接喂 512 样本会报错。→ 降级改用 320 样本（20 ms），并联动 ASR 档位到 100 ms（5× 整数）。</li>
+<li><strong>降级若只换后端不改档位</strong>：20 与 128 不整除（6.4），产生持续碎片。→ 改为整体组合降级；显式锁定档位时允许碎片但必须记 <code>fragmented</code>。</li>
+</ol>
+<h3 id="141-p0-2">14.1 版本前提核实（针对评审 P0-2）</h3>
+<p>以 <code>qwen-asr-core 2.0.2</code> 源码为准逐条核对，结论：<strong>本规范的前提成立，0.1.1 不可用</strong>。本表<strong>只核核心库能力</strong>；组件侧行为（门控语义、事件、<code>gated</code> 标记）由 §7.1 / §9.4 / §9.9 与 §13 测试矩阵约束，不在此表重复声明。</p>
+<table>
+<thead>
+<tr>
+<th>能力</th>
+<th>0.1.3 实际实现</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>audio_frame_ms</code> 字段</td>
+<td><code>src/config.rs:99</code> 有字段，默认 128，<code>ALLOWED = [100,128,160]</code>，越界返回 <code>InvalidConfig</code></td>
+<td>存在</td>
+</tr>
+<tr>
+<td>未显式配置容量时自动折算</td>
+<td><code>src/config.rs:132</code> 默认 <code>capacity_for_frame_ms(128) = 156</code>；<code>queue_capacity</code> 显式配置则 <code>auto=false</code></td>
+<td>存在</td>
+</tr>
+<tr>
+<td><code>Starting</code> 期收帧</td>
+<td><code>src/session.rs</code> <code>feed()</code>：<code>Starting</code> 入 <code>startup_buffer</code>（满则拒新帧），<code>Streaming</code> 入主队列</td>
+<td>存在启动缓冲</td>
+</tr>
+<tr>
+<td><code>finish_task</code> 状态门禁</td>
+<td>仅 <code>TaskStreaming</code> 允许，否则 <code>1003</code></td>
+<td>已核对，写入 §11</td>
+</tr>
+<tr>
+<td><code>Connecting</code> 期状态查询</td>
+<td><code>raw_states()</code> 返回握手期任务态 <code>Idle</code></td>
+<td>已核对，写入 §3.2 轮询方案</td>
+</tr>
+<tr>
+<td>连接/任务态变更事件</td>
+<td>无（只有 <code>TaskStarted</code> 等任务事件）</td>
+<td>已核对，靠轮询</td>
+</tr>
+</tbody>
+</table>
+<p>因此 <code>FRAME_TIER_CHANGED → 宿主写回 audio_frame_ms</code> 是可落地的；若对接的是 0.1.1（无该字段、容量固定 200），退化方案为：宿主收到事件后自行重算 <code>queue_capacity = ceil(20000 / frame_ms)</code> 并显式写入，不再依赖 <code>audio_frame_ms</code>。</p>
+<h2 id="15">15. 风险与契约边界</h2>
+<ul>
+<li>128 ms 首字最优是<strong>单区域 / 单端点 / 当前模型版本</strong>的实测结果，不是协议承诺；换模型或区域需复测。</li>
+<li>128 ms 偏离官方"每包约 100 ms"的推荐口径（4096 B 仍在 1 KB–16 KB 区间内）。</li>
+<li>Silero 推理占用约 0.3%–1.5% 单核；不可放在采集 RT 回调线程。</li>
+<li>降级后 VAD 检测特性变化属<strong>质量降级</strong>，不是流水线错误；日志与 UI 必须可见。</li>
+<li>碎片组合（3.125× / 6.4×）正确性不受影响，仅判定延迟上限增加 1 个 VAD 帧。</li>
+<li>组件不承诺降噪、不承诺回声消除；强噪声环境需另行评估前置插件。</li>
+<li>内嵌模型使 <code>.so</code> 体积增加约 2 MB，且模型更新需随库重新发版（无法热替换，除非显式配置 <code>silero_model_path</code>）。</li>
+<li>系统 ORT 版本漂移会让数值结果轻微变化（同一模型、不同 ORT 小版本）；要求 ORT ≥ 1.16 且锁 CPU EP，pinning 由打包层负责。</li>
+<li><strong>门控模式（<code>vad_gate_audio = true</code>）的计费收益未经实测对账</strong>：本规范默认连续输出，门控属实验性开关，开启前必须先跑 §13 的 A/B 用例。</li>
+<li>3 s 容量 + 2.5 s 等待时限是一组刻意收紧的参数：握手超过 2.5 s 即快速失败而不是攒音频，代价是极慢但最终成功的链路会被放弃（按实测这类占比极低）。</li>
+<li>快速失败的收益是双份的：不吊用户 10 s，也不把 8 s 静音上行去计费。</li>
+</ul>
+<h2 id="16">16. 演进</h2>
+<ol>
+<li>增加多路并发会话（每路独立句柄 + 独立状态）；</li>
+<li>VAD 后端插件化（YAMNet 音频分类、双门限 VAD）；</li>
+<li>输出端增加可选 AEC 前置槽位（需重新评估时间基准与延迟预算）；</li>
+<li>统计指标增加 ABI 出口，供宿主做弱网自适应；</li>
+<li><strong>连接预热</strong>：空闲期维持已建链的 WS 会话（或至少预热 TLS），把常态握手压到接近 0，3 s 门控缓冲基本不会被触及——这是解决慢握手的主手段，缓冲只是兜底。</li>
+</ol>
+<h2 id="17">17. 构建与交付形态</h2>
+<p>本节为<strong>已拍板方案</strong>：独立动态库发布 + 模型编译期内嵌 + 系统 onnxruntime 依赖。</p>
+<h3 id="171">17.1 产物清单</h3>
+<table>
+<thead>
+<tr>
+<th>产物</th>
+<th>内容</th>
+<th>安装路径（Debian 惯例）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libaudio_preprocessor.so.1</code></td>
+<td>主体，含内嵌 Silero 模型；文件名主版本按 <strong>ABI 主版本</strong>，不按产品版本</td>
+<td><code>/usr/lib/x86_64-linux-gnu/</code></td>
+</tr>
+<tr>
+<td><code>libaudio_preprocessor.so</code> → <code>…so.1</code></td>
+<td>开发期链接名</td>
+<td>同上（<code>-dev</code> 包）</td>
+</tr>
+<tr>
+<td><code>audio_preproc.h</code></td>
+<td>C ABI 头文件</td>
+<td><code>/usr/include/</code></td>
+</tr>
+<tr>
+<td><code>audio-preprocessor.pc</code></td>
+<td>pkg-config：<code>-laudio_preprocessor</code></td>
+<td><code>/usr/lib/pkgconfig/</code></td>
+</tr>
+<tr>
+<td>打包：<code>libaudio-preprocessor1</code> / <code>libaudio-preprocessor-dev</code></td>
+<td>运行时 / 开发</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>产品版本与 SONAME 分离</strong>：2.0.2 是发版号（<code>apx_version()</code> 返回值）；SONAME 固定 <code>libaudio_preprocessor.so.1</code>，与 <code>APX_ABI_VERSION = 1</code> 一一对应。本次 0.2.3 → 2.0.x 未改结构体布局、未改枚举、未改函数签名，因此<strong>不升 SONAME</strong>；只有 ABI 破坏性变更才升到 <code>.2</code>。</li>
+<li>2.0.0 起与 <code>qwen-asr-core 2.0.2</code> 采用<strong>同一发版号、同一个发行包</strong>（见 §17.10），但两个 <code>.so</code> 仍独立、互不链接。</li>
+<li>不做静态库发布：静态库会让 ORT 的链接方式被迫改成静态嵌入，构建复杂度收益不匹配；确有静态需求时由宿主自行把 <code>.so</code> 静态链接进插件（见 17.6）。</li>
+</ul>
+<h3 id="172">17.2 符号可见性</h3>
+<ul>
+<li>编译期 <code>#[no_mangle] pub extern "C"</code> 仅用于 14 个 ABI 函数，其余全部 <code>pub(crate)</code>；</li>
+<li>链接参数 <code>-Wl,--exclude-libs,ALL -Wl,--version-script=apx.map -Wl,-z,defs -Wl,-z,relro,-z,now</code>；</li>
+<li><code>apx.map</code> 只列 <code>apx_*</code>，并用 <code>local: *;</code> 兜底；</li>
+<li>验收命令：<code>nm -D --defined-only libaudio_preprocessor.so.1 | grep -c ' T apx_'</code> 必须等于 <strong>14</strong>（§9.1–§9.9 合计），不得出现 Rust 内部符号（<code>_ZN…</code>）。</li>
+</ul>
+<h3 id="173">17.3 模型内嵌</h3>
+<pre><code class="language-rust">// src/vad/silero.rs
+const MODEL_BYTES: &amp;[u8] = include_bytes!(&quot;../../models/silero_vad.onnx&quot;);
+pub const EMBEDDED_SHA256: &amp;str =
+    &quot;f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31&quot;;
+</code></pre>
+<ul>
+<li>实际路径是 <code>audio-preprocessor/models/silero_vad.onnx</code>（2,204,103 B），SHA256 常量在源码里与文件实测一致；<strong>运行期加载后仍重算比对</strong>，不匹配返回 <code>2008</code> 并走降级，不崩溃；</li>
+<li><code>silero_model_path</code> 非空时优先加载外部文件（便于换模型验证），此时 <code>silero_model_source = "external"</code>；<strong>任何情况下都不会出现 <code>"file"</code></strong>——历史文档里的该取值是早期草案，已废弃；</li>
+<li><code>silero_model_source</code> / <code>silero_model_sha256</code> 由<strong>加载成功后</strong>回写（见 §9.9），不是编译期常量；</li>
+<li>内嵌模型常驻 <code>.rodata</code>，不额外拷贝到堆；ORT 的 <code>Session</code> 从 <code>&amp;[u8]</code> 直接构建，避免写临时文件；</li>
+<li>单份 <code>.rodata</code> 约 2 MB，计入库体积，不计入常驻堆。</li>
+</ul>
+<h3 id="174-onnxruntime">17.4 onnxruntime 依赖策略</h3>
+<ul>
+<li><strong>动态加载（<code>dlopen</code>）而非链接期依赖</strong>：库本身必须能在"系统没有 ORT"的机器上被 <code>dlopen</code> 成功，否则 Fcitx5 插件会整体加载失败，连降级都做不到；</li>
+<li>实现上使用 ORT 的延迟加载能力（<code>ort</code> crate 的 <code>load-dynamic</code> 特性），首次使用时 <code>dlopen("libonnxruntime.so.1")</code>；</li>
+<li><strong>可用性判据不止"能 dlopen"</strong>（v2.0.x）：探针拿到 <code>OrtGetApiBase</code> 后调用 <code>GetApi(22)</code>，返回非空才算 <code>onnxruntime_available = 1</code>。只装了 ORT 1.21 的机器会如实报 0，而不是"亮绿灯却永远落 Energy"；</li>
+<li><strong>加载路径受限</strong>：只允许 <code>ldconfig</code> 缓存（<code>libonnxruntime.so.1</code> 裸名）+ <code>$ORIGIN</code> 同级目录，<strong>不搜索当前工作目录、不搜索用户可写的 <code>$HOME</code> 路径</strong>，并优先使用进程已加载的 ORT（<code>RTLD_NOLOAD</code> 语义）避免重复映射两个版本；这是防低权限目录劫持的基本要求；</li>
+<li>加载失败 → <code>onnxruntime_available = 0</code> → 自动降级 WebRTC + 100 ms，日志与 <code>BACKEND_FALLBACK</code> 事件可见；</li>
+<li>版本要求：ORT ≥ 1.16，<strong>仅 CPU ExecutionProvider</strong>；会话参数 <code>intra_op_num_threads = 1</code>、<code>inter_op_num_threads = 1</code>、<code>execution_mode = Sequential</code>——输入法插件进程里不能因 ORT 默认线程数把 CPU 打满；</li>
+<li>体积预算：<code>libonnxruntime.so</code> 约 20–30 MB（拆出 <code>providers_*</code> 后更大），已确认接受；打包层建议只装 CPU EP，不装 CUDA/TensorRT provider 子包。</li>
+</ul>
+<h3 id="175">17.5 构建与验收</h3>
+<pre><code class="language-bash">export PATH=$HOME/.cargo/bin:$PATH
+cargo build --release            # profile: lto=&quot;thin&quot;, panic=&quot;unwind&quot;
+cargo test                       # 29 单测 + 23 集成
+cargo clippy --all-targets -- -D warnings
+./scripts/dist.sh                # 产物 + 导出符号数（内置 14 校验） + SONAME 软链
+nm -D --defined-only dist/lib/libaudio_preprocessor.so.1 | grep -c ' T apx_'   # = 14
+readelf -d dist/lib/libaudio_preprocessor.so.1 | grep SONAME                   # so.1
+gcc -std=c99 -I include tests/c/smoke.c -Ltarget/release -laudio_preprocessor -lm -o /tmp/apx_smoke
+LD_LIBRARY_PATH=target/release /tmp/apx_smoke                                     # SMOKE OK
+</code></pre>
+<ul>
+<li><code>panic = "unwind"</code> 保留，每个 <code>extern "C"</code> 入口用 <code>catch_unwind</code> 兜住并返回 <code>2007</code>；不能用 <code>panic = "abort"</code>，否则一次内部 panic 会连带杀掉宿主输入法进程；</li>
+<li>不启用 <code>-C target-cpu=native</code>（发行包必须能在老 CPU 上跑），如需针对特定机型优化，走独立构建通道并明确标注；</li>
+<li>依赖策略：<strong>当前实现零第三方依赖（std-only）</strong>，重采样、扁平 JSON 解析、能量 VAD、<code>dlopen</code> 探针均自实现，因此 <code>cargo build</code> 在无网络环境也可完成；</li>
+<li>推理层接线时才引入依赖：<code>ort</code>（<code>load-dynamic</code>，动态加载 ORT）与 <code>sha2</code>（模型摘要）；建议用 <code>features = ["silero"]</code> 门控，让无模型构建仍可产出可用 <code>.so</code>；</li>
+<li>不允许把 <code>libonnxruntime.so</code> 静态链进本库（体积与许可证都会失控），只允许运行期 <code>dlopen</code>。</li>
+</ul>
+<h3 id="176-asr">17.6 与宿主、与 ASR 库的关系</h3>
+<table>
+<thead>
+<tr>
+<th>关系</th>
+<th>形态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>与 <code>qwen-asr-core</code></td>
+<td>两个独立 <code>.so</code>，运行时各自加载</td>
+<td>本库只产出 PCM 与事件，不链接 ASR 库；两者无共享全局状态</td>
+</tr>
+<tr>
+<td>与 Fcitx5 插件</td>
+<td>插件 <code>dlopen</code> 本库（或链接期依赖）</td>
+<td>插件崩溃隔离由厂商层决定；本库保证不 panic 出界</td>
+</tr>
+<tr>
+<td>静态链接</td>
+<td><strong>不提供</strong></td>
+<td>共享对象（<code>.so</code>）无法被静态链接；若宿主坚持单文件分发，必须由本库另行产出 <code>.a</code>（并静态化 ORT，构建复杂度高），本期不做，也不在文档里承诺</td>
+</tr>
+<tr>
+<td>ABI 演进</td>
+<td>只增不改</td>
+<td>新增函数/结构体尾字段；<code>struct_size</code> + <code>reserved</code> 已内建（§9.4/§9.7/§9.9）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="177">17.7 交付自检清单</h3>
+<ol>
+<li><code>nm -D</code> 导出符号恰为 14 个，无 <code>_ZN</code> 泄漏；</li>
+<li><code>readelf -d</code> SONAME 为 <code>so.1</code>；</li>
+<li>拔掉 <code>libonnxruntime.so</code> 后 <code>dlopen</code> 仍成功、<code>apx_get_build_info</code> 报 <code>onnxruntime_available = 0</code>、录音走 WebRTC + 100 ms 且不报错；</li>
+<li>篡改内嵌模型一个字节后启动，返回 <code>2008</code> 且走降级，不崩溃；</li>
+<li><code>ldd</code> 不出现对 <code>libqwen_asr.so</code> 的依赖。</li>
+</ol>
+<h3 id="178-notice">17.8 许可证与 NOTICE</h3>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>许可证</th>
+<th>义务</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Silero VAD（模型权重 + 代码）</td>
+<td>MIT</td>
+<td>随包附 <code>LICENSE-silero</code>，<code>.so</code> 内嵌模型时在 NOTICE 中声明</td>
+</tr>
+<tr>
+<td>onnxruntime</td>
+<td>MIT（<code>libonnxruntime.so</code>，系统包提供）</td>
+<td>我方不重分发；打包层声明系统依赖即可</td>
+</tr>
+<tr>
+<td>libfvad</td>
+<td>BSD-3-Clause</td>
+<td>随包附版权声明，注意其源自 WebRTC 的专利声明段落</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>发行包必须带 <code>NOTICE</code>，列出以上四项 + 本项目自身许可证；</li>
+<li>内嵌模型属"重分发模型权重"，MIT 要求保留版权与许可原文，不得只写"使用了 Silero"；</li>
+<li>打包步骤必须生成 <code>NOTICE</code> 与 Debian <code>debian/copyright</code>（<code>dh_make --copyright mit</code> 或手写 <code>Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/</code>），并把四份许可证原文放进 <code>/usr/share/doc/libaudio-preprocessor1/</code>。</li>
+</ul>
+<h3 id="179-idle-apx_update_config">17.9 "Idle" 的定义（<code>apx_update_config</code> 前置条件）</h3>
+<p>满足以下全部条件才算 Idle，否则返回 <code>2003</code>：</p>
+<ol>
+<li><code>gate = 0</code>（不在 Any 任务可输出态）；</li>
+<li>门控缓冲为空、无在途 <code>AUDIO_BLOCK</code> 回调；</li>
+<li>无待执行的 <code>flush_tail</code>，且上一次 <code>flush_tail</code> 已返回 <code>FLUSH_COMPLETED</code>。</li>
+</ol>
+<h3 id="1710-voice-stack-202">17.10 联合发行包（voice-stack 2.0.2）</h3>
+<p>自 2.0.0 起，本库与 <code>qwen-asr-core</code> <strong>同版本号、同一发行包交付</strong>，避免"库升了、头文件还是旧版、文档对不上"的三方漂移。</p>
+<p>包形态 <code>voice-stack-2.0.2.tar.gz</code>（打包入口 <code>build_bundle.sh</code>，两库版本不一致时直接拒绝）：</p>
+<pre><code class="language-text">voice-stack-2.0.2/
+├── VERSION                 # product_version / abi_version / soname 三元组
+├── MANIFEST.sha256         # 全文件校验和（含自身之外的所有文件）
+├── README.md               # 包级说明：链接方式、加载顺序、版本绑定规则
+├── CHANGELOG.md            # 两库合并的发布记录
+├── include/                # audio_preproc.h + qwen_asr.h
+├── lib/                    # 两个 .so + libfvad.so
+├── docs/                   # 设计规范、测试方案、联调路线图（md + html）
+├── src/                    # 两库源码（不含 target/）
+├── examples/               # 两个 C 冒烟示例
+└── scripts/verify.sh       # 校验符号数、SONAME、头文件版本、可链接性
+</code></pre>
+<p>版本绑定规则：</p>
+<ol>
+<li><code>VERSION.product_version</code> 必须同时等于两个 <code>Cargo.toml</code> 的 <code>version</code>、<code>apx_version()</code>、<code>qwen_asr_version()</code>；</li>
+<li><code>VERSION.abi_version</code> 分别对应 <code>APX_ABI_VERSION</code> 与 <code>ABI_VERSION</code>，两者当前都是 1；包版本 2.0.2 <strong>不代表</strong> ABI 2；</li>
+<li>包内头文件必须与 <code>src/</code> 同源同版，<code>verify.sh</code> 用 <code>apx_version()</code>/<code>qwen_asr_version()</code> 实跑比对，不靠人工看文件；</li>
+<li>文档随包走，不接受"文档另行发送"；包外单独发的文档一律标注所绑定的 <code>product_version</code>。</li>
+</ol>
+<h2 id="18">18. 流程与状态图</h2>
+<p>图示分两套，<strong>语义必须一致</strong>：SVG 给人看（评审、评审记录、发布页），mermaid 源码给 AI/工具读（便于后续修改与再生成）。改图时两套一起改，不允许只改一套。</p>
+<p>源码位置：<code>diagrams/*.svg</code>（手写矢量，无外部依赖，可离线渲染）。</p>
+<h3 id="181-1">18.1 图 1：线程边界与数据流</h3>
+<p><figure><svg xmlns="http://www.w3.org/2000/svg" width="1360" height="600" viewBox="0 0 1360 600" role="img" aria-label="线程边界与数据流">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1360" height="600" fill="#ffffff"/>
+<text x="40" y="46" class="tb" font-size="21">图 1　线程边界与数据流（组件内部不建线程、不跨进程）</text>
+<text x="40" y="72" class="cap">采集回调只入环形缓冲；预处理线程串行跑下混/重采样/VAD/RMS/聚合/门控；ASR 适配线程在宿主侧</text>
+<rect x="40" y="110" width="210" height="170" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="145.0" y="144" class="tb" text-anchor="middle">麦克风采集</text>
+<text x="145.0" y="170" class="s" text-anchor="middle">Fcitx5 / PipeWire</text>
+<text x="145.0" y="188" class="s" text-anchor="middle">48k · 立体声 i16</text>
+<rect x="183.51999999999998" y="250" width="56.480000000000004" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="211.76" y="264" class="m" text-anchor="middle" font-size="11">RT 线程</text>
+<rect x="270" y="110" width="190" height="170" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="365.0" y="144" class="tb" text-anchor="middle">环形缓冲</text>
+<text x="365.0" y="170" class="s" text-anchor="middle">只做 memcpy</text>
+<text x="365.0" y="188" class="s" text-anchor="middle">无锁 / 单写单读</text>
+<rect x="404.52" y="250" width="45.480000000000004" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="427.26" y="264" class="m" text-anchor="middle" font-size="11">RT 侧</text>
+<rect x="500" y="110" width="300" height="170" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="650.0" y="144" class="tb" text-anchor="middle">AudioPreprocessor</text>
+<text x="650.0" y="170" class="s" text-anchor="middle">下混 (L+R)/2 → 重采样 16k 单声道</text>
+<text x="650.0" y="188" class="s" text-anchor="middle">VAD 帧分类 + RMS</text>
+<text x="650.0" y="206" class="s" text-anchor="middle">段状态机 + 聚合块</text>
+<text x="650.0" y="224" class="s" text-anchor="middle">门控 / 历史环</text>
+<rect x="719.0" y="250" width="71.0" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="754.5" y="264" class="m" text-anchor="middle" font-size="11">单线程串行</text>
+<rect x="840" y="110" width="250" height="170" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="965.0" y="144" class="tb" text-anchor="middle">事件回调</text>
+<text x="965.0" y="170" class="s" text-anchor="middle">ApxEvent* 借用指针</text>
+<text x="965.0" y="188" class="s" text-anchor="middle">回调返回即失效</text>
+<rect x="1020.0" y="250" width="60.0" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1050.0" y="264" class="m" text-anchor="middle" font-size="11">宿主线程</text>
+<rect x="1130" y="110" width="190" height="170" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1225.0" y="144" class="tb" text-anchor="middle">ASR 适配线程</text>
+<text x="1225.0" y="170" class="s" text-anchor="middle">连接 / 发送</text>
+<text x="1225.0" y="188" class="s" text-anchor="middle">1004 退让</text>
+<rect x="1261.0" y="250" width="49.0" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1285.5" y="264" class="m" text-anchor="middle" font-size="11">宿主侧</text>
+<line x1="250" y1="195" x2="268" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="460" y1="195" x2="498" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="800" y1="195" x2="838" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<line x1="1090" y1="195" x2="1128" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="40" y="320" width="400" height="54" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="54" y="344" class="s">输出域样本索引：begin/end 原点 = reset 后第 0 个输出样本</text>
+<text x="54" y="362" class="s">；换算麦克风时间需减去 latency_samples</text>
+<rect x="470" y="320" width="400" height="54" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="484" y="344" class="s">3ms/帧预算：连续 3 帧超时 → 任务边界降档（与 1004 背压分</text>
+<text x="484" y="362" class="s">开）</text>
+<rect x="900" y="320" width="420" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="914" y="344" class="s">回调内禁止阻塞与重入；重活丢回宿主队列，事件指针返回即失效</text>
+<line x1="40" y1="430" x2="1320" y2="430" stroke="#c9d2e3"/>
+<text x="40" y="462" class="tb" font-size="16">跨进程边界：组件不链接 core，阈值与背压均不越过此线</text>
+<rect x="40" y="490" width="560" height="90" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="320.0" y="524" class="tb" text-anchor="middle">qwen-asr-core 0.1.3</text>
+<text x="320.0" y="550" class="s" text-anchor="middle">一级命令通道 64 槽，满 → 1004</text>
+<text x="320.0" y="568" class="s" text-anchor="middle">feed / finish_task / cancel 由核心管</text>
+<rect x="760" y="490" width="560" height="90" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="1040.0" y="524" class="tb" text-anchor="middle">1004 退让（宿主 ASR 适配层）</text>
+<text x="1040.0" y="550" class="s" text-anchor="middle">10/20/40ms、最多 3 次、±20% 抖动</text>
+<text x="1040.0" y="568" class="s" text-anchor="middle">必须在适配线程执行</text>
+<line x1="600" y1="535" x2="758" y2="535" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="619.52" y="512.0" width="118.96000000000001" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="679.0" y="527.0" class="lbl" text-anchor="middle">背压信号只到适配层</text>
+</svg></figure></p>
+<pre><code class="language-mermaid">flowchart LR
+    A[&quot;麦克风采集&lt;br/&gt;48k 立体声 i16&lt;br/&gt;RT 线程&quot;] --&gt;|memcpy| B[&quot;环形缓冲&lt;br/&gt;无锁 单写单读&quot;]
+    B --&gt; C[&quot;AudioPreprocessor 工作线程&lt;br/&gt;下混 (L+R)/2 → 重采样 16k 单声道&lt;br/&gt;VAD 帧分类 + RMS&lt;br/&gt;段状态机 + 聚合块&lt;br/&gt;门控 / 历史环&quot;]
+    C --&gt; D[&quot;事件回调 ApxEvent*&lt;br/&gt;借用指针，返回即失效&quot;]
+    D --&gt; E[&quot;宿主 ASR 适配线程&lt;br/&gt;连接 / 发送 / 1004 退让&quot;]
+    E -.背压只到适配层.-&gt; F[&quot;qwen-asr-core 2.0.1&lt;br/&gt;命令通道 64 槽，满 → 1004&quot;]
+    style C fill:#eaf1fe,stroke:#2563d8
+</code></pre>
+<p>要点：组件自身<strong>不建线程</strong>、<strong>不链接 core</strong>、<strong>不跨进程</strong>；3 ms/帧预算的降级判定与 1004 背压是两条互不相干的路径（§4.1 / §3.4）。</p>
+<h3 id="182-2">18.2 图 2：语音段状态机</h3>
+<p><figure><svg xmlns="http://www.w3.org/2000/svg" width="1240" height="470" viewBox="0 0 1240 470" role="img" aria-label="语音段状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1240" height="470" fill="#ffffff"/>
+<text x="40" y="46" class="tb" font-size="21">图 2　语音段状态机（min_speech / speech_pad / pre_roll）</text>
+<text x="40" y="72" class="cap">帧级推进：Idle → Pending → Speech →（静音满 pad）→ Idle；flush 强制闭合</text>
+<rect x="70" y="92" width="520" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="84" y="116" class="s">pre_roll=192ms：Speech 起点前回填 192ms，首字不被切</text>
+<rect x="640" y="92" width="530" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="654" y="116" class="s">裁剪/回填不让时间戳漂移：靠 dropped_samples 与 begin/end 一起补偿</text>
+<rect x="70" y="160" width="190" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="165.0" y="194" class="tb" text-anchor="middle">Idle</text>
+<text x="165.0" y="220" class="s" text-anchor="middle">无候选段</text>
+<text x="165.0" y="238" class="s" text-anchor="middle">保留 pre_roll 帧</text>
+<rect x="221.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="235.84" y="274" class="m" text-anchor="middle" font-size="11">S0</text>
+<rect x="400" y="160" width="240" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="520.0" y="194" class="tb" text-anchor="middle">Pending</text>
+<text x="520.0" y="220" class="s" text-anchor="middle">连续有声帧 &lt; min_speech</text>
+<text x="520.0" y="238" class="s" text-anchor="middle">未满则丢弃，不构成段</text>
+<rect x="601.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="615.84" y="274" class="m" text-anchor="middle" font-size="11">S1</text>
+<rect x="810" y="160" width="240" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="930.0" y="194" class="tb" text-anchor="middle">Speech</text>
+<text x="930.0" y="220" class="s" text-anchor="middle">已达 min_speech</text>
+<text x="930.0" y="238" class="s" text-anchor="middle">向 ASR 连续供块</text>
+<rect x="1011.68" y="260" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1025.84" y="274" class="m" text-anchor="middle" font-size="11">S2</text>
+<line x1="262" y1="205" x2="398" y2="205" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="304.84" y="182.0" width="50.32" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="330.0" y="197.0" class="lbl" text-anchor="middle">有声帧</text>
+<line x1="642" y1="205" x2="808" y2="205" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="694.12" y="182.0" width="61.760000000000005" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="725.0" y="197.0" class="lbl" text-anchor="middle">计数达标</text>
+<line x1="520" y1="292" x2="520" y2="330" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="520" y1="330" x2="166" y2="330" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5"/>
+<line x1="166" y1="330" x2="166" y2="312" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<text x="540" y="322" class="lbl" text-anchor="start">静音且未达 min_speech → 丢弃候选</text>
+<line x1="930" y1="292" x2="930" y2="392" stroke="#2563d8" stroke-width="2"/>
+<line x1="930" y1="392" x2="166" y2="392" stroke="#2563d8" stroke-width="2"/>
+<line x1="166" y1="392" x2="166" y2="312" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<text x="540" y="384" class="lbl" text-anchor="start">静音满 speech_pad → SPEECH_END</text>
+<text x="70" y="446" class="cap">flush_tail()：不受 pad 约束，直接闭合语音段并补短残块 → FLUSH_COMPLETED</text>
+</svg></figure></p>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; Idle
+    Idle --&gt; Pending: 有声帧
+    Pending --&gt; Idle: 静音且未达 min_speech（丢弃候选）
+    Pending --&gt; Speech: 连续有声帧 ≥ min_speech
+    Speech --&gt; Idle: 静音满 speech_pad（发 SPEECH_END）
+    Speech --&gt; Idle: flush_tail()（强制闭合）
+    Idle --&gt; Idle: 保留 pre_roll 帧
+</code></pre>
+<p><code>pre_roll = 192 ms</code> 在 Speech 起点前回填；时间戳不因裁剪/回填漂移，由 <code>dropped_samples</code> 与 <code>begin/end</code> 一起补偿（§7.3）。</p>
+<h3 id="183-3">18.3 图 3：输出门控状态机</h3>
+<p><figure><svg xmlns="http://www.w3.org/2000/svg" width="1300" height="560" viewBox="0 0 1300 560" role="img" aria-label="输出门控状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
+<text x="40" y="46" class="tb" font-size="21">图 3　输出门控状态机（vad_gate_audio 关闭时门控处于直通）</text>
+<text x="40" y="72" class="cap">CLOSED 期间只缓冲；OPEN 立即放行新块并按 ≤2× 补发历史块；溢出丢最旧</text>
+<rect x="80" y="150" width="250" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="205.0" y="184" class="tb" text-anchor="middle">CLOSED（缓冲）</text>
+<text x="205.0" y="210" class="s" text-anchor="middle">块进 gate_buf</text>
+<text x="205.0" y="228" class="s" text-anchor="middle">容量 = output_buffer_ms</text>
+<rect x="291.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="305.84" y="264" class="m" text-anchor="middle" font-size="11">G0</text>
+<rect x="560" y="150" width="270" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="695.0" y="184" class="tb" text-anchor="middle">OPEN（直通）</text>
+<text x="695.0" y="210" class="s" text-anchor="middle">新块立即回调</text>
+<text x="695.0" y="228" class="s" text-anchor="middle">历史块 ≤2× 补发</text>
+<rect x="791.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="805.84" y="264" class="m" text-anchor="middle" font-size="11">G1</text>
+<rect x="980" y="150" width="250" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1105.0" y="184" class="tb" text-anchor="middle">OVERFLOW</text>
+<text x="1105.0" y="210" class="s" text-anchor="middle">满则丢最旧块</text>
+<text x="1105.0" y="228" class="s" text-anchor="middle">发 GATE_OVERFLOW</text>
+<rect x="1191.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1205.84" y="264" class="m" text-anchor="middle" font-size="11">G2</text>
+<line x1="332" y1="195" x2="558" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="363.2208" y="172.0" width="163.5584" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="445.0" y="187.0" class="lbl" text-anchor="middle">set_emit_gate(1)</text>
+<path d="M 558 265 Q 420 340 205 285" fill="none" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<text x="380" y="332" class="lbl" text-anchor="middle">set_emit_gate(0)</text>
+<line x1="832" y1="200" x2="978" y2="200" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="874.12" y="177.0" width="61.760000000000005" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="905.0" y="192.0" class="lbl" text-anchor="middle">缓冲写满</text>
+<path d="M 978 250 Q 900 295 834 255" fill="none" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<text x="905" y="292" class="lbl" text-anchor="middle">累计 dropped</text>
+<rect x="80" y="370" width="540" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="94" y="394" class="s">开门首块立即放行（预算 = 1 块），避免“等满 2× 才出声”</text>
+<rect x="660" y="370" width="560" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="674" y="394" class="s">补发不另起线程/定时器：每次 feed 与 set_gate 顺带推进 pump_gate</text>
+</svg></figure></p>
+<pre><code class="language-mermaid">stateDiagram-v2
+    [*] --&gt; Closed
+    Closed --&gt; Open: apx_set_emit_gate(1)
+    Open --&gt; Closed: apx_set_emit_gate(0)
+    Closed --&gt; Overflow: gate_buf 写满（容量 output_buffer_ms）
+    Overflow --&gt; Closed: 丢最旧块并累计 dropped_output_samples
+    Open --&gt; Open: 新块直发 / 历史块 ≤2× 补发
+</code></pre>
+<p><code>vad_gate_audio=false</code>（默认）时门控恒为 Open；门控只影响上行节奏，不改块内容与时间戳。</p>
+<h3 id="184-4">18.4 图 4：后端 × 档位决策与降级</h3>
+<p><figure><svg xmlns="http://www.w3.org/2000/svg" width="1320" height="680" viewBox="0 0 1320 680" role="img" aria-label="后端与档位决策">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1320" height="680" fill="#ffffff"/>
+
+<rect x="50" y="150" width="190" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="145" y="184" class="tb" text-anchor="middle">启动探针</text>
+<text x="145" y="212" class="s" text-anchor="middle">OrtGetApiBase → GetApi(22)</text>
+<text x="145" y="234" class="s" text-anchor="middle">libfvad 查 fvad_new</text>
+<text x="145" y="256" class="s" text-anchor="middle">只判"能加载且版本够"</text>
+<rect x="188" y="266" width="46" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="211" y="280" class="m" text-anchor="middle" font-size="11">probe</text>
+
+<rect x="310" y="96" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="130" class="tb" text-anchor="middle">Silero 32ms × 128ms</text>
+<text x="460" y="156" class="s" text-anchor="middle">4 帧/块，整除 ／ 默认首选</text>
+<text x="460" y="178" class="s" text-anchor="middle">block = 2048 样本</text>
+<rect x="576" y="186" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="200" class="m" text-anchor="middle" font-size="11">A</text>
+
+<rect x="310" y="250" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="284" class="tb" text-anchor="middle">Energy × 128ms（同档位）</text>
+<text x="460" y="310" class="s" text-anchor="middle">ORT/模型不可用：只换后端</text>
+<text x="460" y="332" class="s" text-anchor="middle">不发 FRAME_TIER_CHANGED</text>
+<rect x="576" y="340" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="354" class="m" text-anchor="middle" font-size="11">B</text>
+
+<rect x="310" y="404" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="438" class="tb" text-anchor="middle">WebRTC 20ms × 100ms</text>
+<text x="460" y="464" class="s" text-anchor="middle">5 帧/块，整除 ／ 仅 100ms 档</text>
+<text x="460" y="486" class="s" text-anchor="middle">auto+100 或运行期阶梯第二档</text>
+<rect x="576" y="494" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="508" class="m" text-anchor="middle" font-size="11">C</text>
+
+<rect x="760" y="150" width="270" height="150" rx="10" fill="#fff8ef" stroke="#e8cfa9" stroke-width="1.4"/>
+<text x="895" y="184" class="tb" text-anchor="middle">运行期降级（仅任务边界）</text>
+<text x="895" y="212" class="s" text-anchor="middle">连续 3 帧超 3ms 预算</text>
+<text x="895" y="234" class="s" text-anchor="middle">或连续 3 次推理返回错误</text>
+<text x="895" y="256" class="s" text-anchor="middle">Silero → WebRTC(100) → Energy</text>
+<rect x="928" y="266" width="48" height="20" rx="6" fill="#fff1dc" stroke="#e8cfa9"/>
+<text x="952" y="280" class="m" text-anchor="middle" font-size="11">degrade</text>
+
+<rect x="1100" y="170" width="180" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1190" y="204" class="tb" text-anchor="middle">事件告知宿主</text>
+<text x="1190" y="232" class="s" text-anchor="middle">BACKEND_FALLBACK 必发</text>
+<text x="1190" y="254" class="s" text-anchor="middle">FRAME_TIER_CHANGED 改档才发</text>
+<rect x="1166" y="286" width="48" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1190" y="300" class="m" text-anchor="middle" font-size="11">event</text>
+
+<line x1="240" y1="200" x2="308" y2="165" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="252" y="150" class="lbl">ready=1</text>
+<line x1="240" y1="248" x2="308" y2="300" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="252" y="232" class="lbl">ready=0</text>
+<line x1="240" y1="290" x2="308" y2="458" stroke="#2563d8" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="252" y="362" class="lbl">显式 100</text>
+<line x1="610" y1="165" x2="758" y2="210" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="640" y="172" class="lbl">运行中</text>
+<line x1="1030" y1="232" x2="1098" y2="232" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<line x1="610" y1="470" x2="700" y2="470" stroke="#b08968" stroke-width="1.6" stroke-dasharray="5 4"/>
+<line x1="700" y1="470" x2="700" y2="300" stroke="#b08968" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="706" y="386" class="s" fill="#b08968">显式 webrtc</text>
+
+<text x="40" y="602" class="cap">Route B：Silero 只配 128ms、WebRTC 只配 100ms，交叉组合配置层直接 2002；160ms 已关闭。</text>
+<text x="40" y="628" class="cap">不产生 "20ms VAD + 128ms 块" 的 6.4 碎片组合：档位永远跟着后端走，降级时要么同档位换后端，要么整组合切换。</text>
+</svg>
+</figure></p>
+<pre><code class="language-mermaid">flowchart TD
+    P[&quot;启动探针&lt;br/&gt;OrtGetApiBase→GetApi(22) + libfvad 符号&quot;] --&gt;|ready=1| A[&quot;Silero 32ms × 128ms&lt;br/&gt;4 帧/块，block=2048&quot;]
+    P --&gt;|ready=0（构造期缺依赖）| B[&quot;Energy × 128ms（同档位）&lt;br/&gt;只换后端，不改档位&quot;]
+    P --&gt;|显式 audio_frame_ms=100 且 fvad 可用| C[&quot;WebRTC 20ms × 100ms&lt;br/&gt;5 帧/块，block=1600&quot;]
+    A --&gt; T[&quot;运行期降级判定&lt;br/&gt;连续 3 帧超预算 / 连续 3 次推理错误&quot;]
+    T --&gt;|任务边界，fvad 已接线| C
+    T --&gt;|再降级 / fvad 未接线| B
+    T --&gt; E[&quot;BACKEND_FALLBACK 必发&lt;br/&gt;FRAME_TIER_CHANGED 改档才发&quot;]
+</code></pre>
+<p>整组合降级的意义：不产生 <code>20 ms VAD + 128 ms 块</code> 的 6.4 碎片组合（§5、§6.3）。构造期缺依赖时<strong>档位不动、只换后端</strong>（128 ms 的 Silero → Energy）；只有显式 100 ms 或运行期阶梯降级才发生跨档位切换。</p>
+<h3 id="185-5mermaid-ai">18.5 图 5：单帧处理时序（mermaid 源码，供 AI 读）</h3>
+<pre><code class="language-mermaid">sequenceDiagram
+    participant RT as 采集 RT 线程
+    participant Ring as 环形缓冲
+    participant W as 预处理工作线程
+    participant CB as 宿主回调
+    participant ASR as ASR 适配线程
+    RT-&gt;&gt;Ring: push(48k stereo i16)
+    W-&gt;&gt;Ring: pop(块)
+    W-&gt;&gt;W: 下混 → 重采样(16k) → 入 pending
+    loop 每满 1 个 VAD 帧
+        W-&gt;&gt;W: VAD 分类 + RMS + 段状态推进
+        W-&gt;&gt;CB: RMS 事件（每 rms_emit_ms）
+        W-&gt;&gt;CB: AUDIO_BLOCK（聚合满 frame_ms）
+        CB-&gt;&gt;ASR: feed_pcm_frame(块)
+        ASR--&gt;&gt;CB: 1004 → 适配层退让 10/20/40ms（不进组件）
+    end
+    W-&gt;&gt;CB: SPEECH_END（pad 满足时）
+</code></pre>
+<h2 id="19-v202">19. 实现基线（v2.0.2）</h2>
+<p>本节把规范落到可执行代码，并<strong>如实标注未实现部分</strong>——宁可返回 <code>2005</code>，也不伪装后端。</p>
+<h3 id="191">19.1 交付物清单</h3>
+<table>
+<thead>
+<tr>
+<th>交付物</th>
+<th>路径</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>crate（cdylib + rlib）</td>
+<td><code>audio-preprocessor/</code></td>
+<td>✅ 编译通过（含 <code>--no-default-features</code>），<code>clippy -D warnings</code> 干净</td>
+</tr>
+<tr>
+<td>公开 C 头文件</td>
+<td><code>audio-preprocessor/include/audio_preproc.h</code></td>
+<td>✅ C99 / C++17 编译通过</td>
+</tr>
+<tr>
+<td>版本脚本</td>
+<td><code>audio-preprocessor/apx.map</code></td>
+<td>✅ 导出恰 14 个符号</td>
+</tr>
+<tr>
+<td>打包脚本</td>
+<td><code>audio-preprocessor/scripts/dist.sh</code></td>
+<td>✅ 生成 <code>dist/{lib,include}</code> + 符号数校验，随包带 <code>libfvad.so</code></td>
+</tr>
+<tr>
+<td>内嵌模型</td>
+<td><code>audio-preprocessor/models/silero_vad.onnx</code></td>
+<td>✅ 2,204,103 B，SHA256 与 <code>EMBEDDED_SHA256</code> 一致</td>
+</tr>
+<tr>
+<td>单测 / 集成测试</td>
+<td><code>tests/pipeline_tests.rs</code>、<code>tests/c/smoke.c</code></td>
+<td>✅ 29 单测 + 23 集成 + C 冒烟</td>
+</tr>
+<tr>
+<td>图示</td>
+<td><code>diagrams/*.svg</code></td>
+<td>✅ 4 张矢量图 + §18 mermaid 源码</td>
+</tr>
+</tbody>
+</table>
+<h3 id="192">19.2 代码地图（模块 ↔ 规范章节）</h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>文件</th>
+<th>对应章节</th>
+<th>关键实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配置</td>
+<td><code>src/config.rs</code></td>
+<td>§5 / §10 / §10.1</td>
+<td>手写扁平 JSON 解析；拒绝宿主侧参数混入（出现即 <code>2002</code>）；Route B 配对校验；<code>same_vad_setup()</code> 判定热更新轻路径</td>
+</tr>
+<tr>
+<td>重采样</td>
+<td><code>src/resample.rs</code></td>
+<td>§2 / §7.3</td>
+<td><code>(L+R)/2</code> 下混 + 32-tap Hann 窗多相 sinc；16 kHz 直通</td>
+</tr>
+<tr>
+<td>VAD 抽象</td>
+<td><code>src/vad/mod.rs</code></td>
+<td>§5 / §6</td>
+<td><code>Backend</code> 枚举、<code>Vad</code> trait、<code>is_speech -&gt; Result&lt;bool, VadError&gt;</code></td>
+</tr>
+<tr>
+<td>Silero 适配</td>
+<td><code>src/vad/silero.rs</code></td>
+<td>§6.1 / §17.3</td>
+<td>内嵌 V6；576 = 512 hop + 64 context；张量预分配；<code>stateN</code> 回拷；加载后回写元信息</td>
+</tr>
+<tr>
+<td>WebRTC 适配</td>
+<td><code>src/vad/webrtc.rs</code></td>
+<td>§6.2</td>
+<td>libfvad 六符号 dlopen、320 样本 / 20 ms、mode 1–3、<code>Drop</code> 释放</td>
+</tr>
+<tr>
+<td>VAD 兜底</td>
+<td><code>src/vad/energy.rs</code></td>
+<td>§6.4</td>
+<td>能量门限 18‰ / 释放 14‰ 迟滞，仅用于降级</td>
+</tr>
+<tr>
+<td>探针</td>
+<td><code>src/vad/probe.rs</code></td>
+<td>§17.4</td>
+<td><code>OrtGetApiBase</code> → <code>GetApi(22)</code> 才算可用；<code>libfvad.so*</code> 裸名探测</td>
+</tr>
+<tr>
+<td>段状态机</td>
+<td><code>src/segment.rs</code></td>
+<td>§7.2 / §7.3</td>
+<td><code>Idle/Pending/Speech</code>；<code>min_speech/pad/pre_roll</code> 按帧数换算；<code>close()</code> 供 flush 强制闭合</td>
+</tr>
+<tr>
+<td>流水线</td>
+<td><code>src/pipeline.rs</code></td>
+<td>§3 / §4 / §9.5 / §11</td>
+<td>feed → 下混 → 重采样 → 逐帧 VAD/RMS/段机 → 聚合 → 门控 → <code>pump_gate</code>；<code>pending_tier</code> 补发档位事件；运行期降级只在任务边界</td>
+</tr>
+<tr>
+<td>C ABI</td>
+<td><code>src/abi.rs</code></td>
+<td>§9</td>
+<td>14 个导出；<code>catch_unwind</code>；handle 魔数；<code>struct_size</code> 前缀写；<code>reserved[0]</code> 计 VAD 错误、<code>ApxBuildInfo.reserved[0/1]</code> 报 ORT API 与模型装载</td>
+</tr>
+<tr>
+<td>构建</td>
+<td><code>build.rs</code> + <code>apx.map</code></td>
+<td>§17.2 / §17.4</td>
+<td><code>--version-script</code> 隐藏内部符号，<code>SONAME=libaudio_preprocessor.so.1</code>，<code>-Wl,-rpath,$ORIGIN</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="193">19.3 能力矩阵（当前构建的真实能力）</h3>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>探测</th>
+<th>接线（推理适配层）</th>
+<th>实际行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Silero 32 ms（512 样本）</td>
+<td>ORT 可 dlopen <strong>且</strong> <code>GetApi(22)</code> 非空</td>
+<td>✅ 已接线（<code>src/vad/silero.rs</code>）</td>
+<td>ORT/模型都可用 → <code>backend=0</code>；任一不满足 → <code>auto</code> 走 Energy，显式 <code>silero_v6</code> 报 <code>2005/2008</code></td>
+</tr>
+<tr>
+<td>WebRTC 20 ms（320 样本）</td>
+<td><code>libfvad.so*</code> 可 dlopen 且有 <code>fvad_new</code></td>
+<td>✅ 已接线（<code>src/vad/webrtc.rs</code>）</td>
+<td>仅 <code>audio_frame_ms=100</code> 时使用；不可用时 <code>auto+100</code> → <code>2002</code>、显式 <code>webrtc</code> → <code>2005</code></td>
+</tr>
+<tr>
+<td>Energy 兜底</td>
+<td>无依赖</td>
+<td>✅ 已实现</td>
+<td>128 ms 内替代 Silero，并立刻发 <code>BACKEND_FALLBACK</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>关键行为</strong>：<code>auto</code> 不会让 <code>apx_new</code> 返回 <code>NULL</code>；构造期缺依赖时<strong>保持档位</strong>降后端（128 → Energy），不跨档位乱跳（§4.1 第 4 条）。运行期失效才走阶梯降级。</p>
+<p><code>apx_get_build_info</code> 的三层语义：<code>onnxruntime_available</code>（ORT 能加载且 API 版本够）→ <code>silero_adapter_ready</code>（编译期接入 &amp;&amp; 上面那条成立）→ <code>reserved[1]</code>（真有会话建起来过）。只看第一条会把 UI 点亮，只看第三条要知道进程是否已建句柄。</p>
+<h3 id="194">19.4 与规范的已知差异 / 未实现项</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>状态</th>
+<th>影响</th>
+<th>处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Silero v6 ONNX 推理适配层</td>
+<td>✅ 已接入</td>
+<td>无（真实语音行为需 128 ms 流联调复核）</td>
+<td>本机无 ORT，仅完成编译期与降级路径验证</td>
+</tr>
+<tr>
+<td>WebRTC（libfvad）推理层</td>
+<td>✅ 已接入</td>
+<td>仅 100 ms 档；默认路径不会走到</td>
+<td>作为运行期降级第二档</td>
+</tr>
+<tr>
+<td>模型内嵌与 SHA256 校验</td>
+<td>✅ 已实现</td>
+<td>外部模型可换；SHA 不符返回 <code>2008</code></td>
+<td><code>model_source</code> 取值 <code>embedded</code>/<code>external</code>/<code>none</code></td>
+</tr>
+<tr>
+<td><code>silence_hold_ms</code>（连续 N 块静音才停上传）</td>
+<td>未纳入</td>
+<td>与 <code>speech_pad_ms</code> 语义重叠</td>
+<td>待真实流验证后再定（§15）</td>
+</tr>
+<tr>
+<td>热路径 <code>ort::inputs!</code> 每帧构造 / p95 clone+sort</td>
+<td>未优化</td>
+<td>未测出瓶颈，属 P2</td>
+<td>需 128 ms 真实流 profile 后再动</td>
+</tr>
+<tr>
+<td>1004 退让</td>
+<td><strong>不在本组件</strong></td>
+<td>无</td>
+<td>由宿主 ASR 适配层执行（§3.4）</td>
+</tr>
+<tr>
+<td>门控 <code>vad_gate_audio=true</code> 的计费收益</td>
+<td>未实测</td>
+<td>默认关闭</td>
+<td>需 §13 的 A/B 对账</td>
+</tr>
+<tr>
+<td>构建可复现（离线 vendor）</td>
+<td>未做</td>
+<td>干净断网机器不可构建</td>
+<td>本地依赖 registry 缓存；发布前一并 <code>cargo vendor</code></td>
+</tr>
+</tbody>
+</table>
+<p>适配层契约（实现已遵循）：</p>
+<ol>
+<li><code>SileroVad::load</code> 完成 ORT 会话构建，失败返回 <code>2005</code> 或 <code>2008</code>（模型校验失败优先 <code>2008</code>）；</li>
+<li><code>is_speech</code> 只返回判决，不做平滑、不做 endpoint；阈值 <code>silero_threshold</code> 由配置注入；<strong>推理错误经 <code>Result</code> 上报</strong>，不再被当成静音；</li>
+<li>推理在预处理工作线程内完成，不另起线程（§4 线程纪律）；</li>
+<li>单帧耗时计入 <code>infer_time_*</code> 与 <code>infer_overrun_count</code>；连续 3 帧超预算或连续 3 次错误才置降级标记，且只在任务边界生效。</li>
+</ol>
+<h3 id="195-v202">19.5 验证证据（v2.0.2）</h3>
+<table>
+<thead>
+<tr>
+<th>验证项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo test</code></td>
+<td>29 单元 + 23 集成，全绿</td>
+</tr>
+<tr>
+<td><code>cargo test --no-default-features</code></td>
+<td>28 + 23 全绿（29 中的 Silero 元信息单测随 feature 关闭；v2.0.0 修掉了该变体此前的编译失败）</td>
+</tr>
+<tr>
+<td><code>cargo clippy --all-targets -- -D warnings</code></td>
+<td>0 error / 0 warning（两种 feature 组合都跑）</td>
+</tr>
+<tr>
+<td><code>nm -D</code> 导出 <code>apx_*</code></td>
+<td>14（<code>dist.sh</code> 强制校验，不为 14 直接失败）</td>
+</tr>
+<tr>
+<td><code>readelf</code> SONAME</td>
+<td><code>libaudio_preprocessor.so.1</code></td>
+</tr>
+<tr>
+<td>C 冒烟（<code>tests/c/smoke.c</code>）</td>
+<td>1 s 48k 立体声 → 8 块（128 ms）；<code>sizeof(ApxEvent)=72</code>、<code>sizeof(ApxBuildInfo)=64</code> 双端一致（注意 <code>dropped_samples</code> 前有 4 B 对齐填充）；能力位一致性断言；旧结构体前缀写后哨兵未被破坏</td>
+</tr>
+</tbody>
+</table>
+<p>C 冒烟实际输出（本机：无 ORT、<code>dist/lib</code> 内有 <code>libfvad.so</code>）：</p>
+<pre><code class="language-text">version=2.0.2 abi=1
+build=2.0.2 ort=0 fvad=1 silero_ready=0 webrtc_ready=1 struct=64/64
+effective frame_ms=128 backend=2 vad=512 gated=0 latency=5
+blocks=8 events_blocks=8 segments=1 overruns=0 residual=1 flush=1
+prefix struct_size=32 (caller value preserved)
+SMOKE OK
+</code></pre>
+<p>flush 语义实测（2.0.2，直接对包内 <code>.so</code> 跑 C 探针；1200 ms 输入）：</p>
+<pre><code class="language-text">flush1=0 audio_delta=3259 events_delta=1
+flush2=0 audio_delta=0 events_delta=0
+feed_after_flush=2003
+light_update=0 feed=2003
+rebuild_update=0 feed=2003 (expect 0/2003)
+configure_rebuild=0 feed=2003 (expect 0/2003)
+feed_after_reset=0
+event=72 stats=96
+</code></pre>
+<blockquote>
+<p>第二次 <code>apx_flush_tail</code> 严格 no-op：既不吐音频，也不再发 <code>FLUSH_COMPLETED</code>。另外，触发 VAD 重建的 <code>apx_update_config</code>（<code>output_buffer_ms</code> 3000→3001）与冷配置 <code>apx_configure</code>（→3002）也不得把 <code>flushed</code> 抹掉；实测 feed 仍为 2003，只有 <code>apx_reset</code> 后才回到 0。</p>
+<p>同一份二进制放到"有 ORT 1.22"的机器上应输出 <code>ort=1 ... backend=0</code>；只装 ORT 1.21 的机器输出 <code>ort=0</code>——这正是 §17.4 版本判据要的效果。</p>
+</blockquote>
+<h2 id="20-v020">20. v0.2.0 修订记录（对照第三方评审逐条闭环）</h2>
+<p>本轮的两条前提：<strong>(1) Route B —— 分帧档位与 VAD 后端强绑定；(2) 块切分与 VAD 帧解耦。</strong></p>
+<h3 id="201">20.1 评审项与处置</h3>
+<table>
+<thead>
+<tr>
+<th>评审项</th>
+<th>处置</th>
+<th>落点 / 证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0-2 100 ms 档位输出 128 ms 块</td>
+<td>改为按样本精确切块，<code>block_acc</code> 只在取满 <code>bs</code> 时切出，余量留在缓冲；<code>begin = acc_end - 剩余</code> 保证时间戳连续</td>
+<td><code>block_length_is_exact_for_declared_frame_ms</code>；<code>flush_residual_excludes_padding</code></td>
+</tr>
+<tr>
+<td>P0-3.1 flush 零填充进入输出</td>
+<td><code>handle_frame</code> 增加 <code>valid_len</code>，补零只服务 VAD 推理，聚合只用 <code>frame[..valid_len]</code></td>
+<td>同上（残块长度 704 样本可精确断言）</td>
+</tr>
+<tr>
+<td>P0-3.2 flush 不排空门控缓冲</td>
+<td>flush 第 4 步 drain <code>gate_buf</code>，块全部在 <code>FLUSH_COMPLETED</code> 之前交付</td>
+<td><code>flush_drains_gate_buffer</code></td>
+</tr>
+<tr>
+<td>P0-3.3 gated 残块丢进 <code>hist</code></td>
+<td><code>route_block</code> 增加 <code>bypass_gate</code>，flush 的残块强制交付，不进历史环</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>P0-3.4 SpeechEnd 起点错误</td>
+<td>flush 内 <code>SpeechEnd</code> 改用 <code>seg.begin()</code>（段起点），不再用最近块起点</td>
+<td>代码路径统一</td>
+</tr>
+<tr>
+<td>P0-4 pre-roll 绕过门控</td>
+<td>pre-roll 历史环改为走 <code>route_block</code>，<code>gate=0</code> 时进缓冲而非直发</td>
+<td><code>gated_pre_roll_respects_gate</code></td>
+</tr>
+<tr>
+<td>pre-roll 容量向下取整</td>
+<td><code>hist_cap_blocks = ceil(pre_roll_ms×16 / bs)</code>，192 ms 不再退化成 128 ms</td>
+<td>构造期计算</td>
+</tr>
+<tr>
+<td>P1 <code>reset</code> 不清 <code>gate_open</code></td>
+<td>reset 一并复位 <code>gate_open</code> / <code>gate_allowance_samples</code> / <code>gate_open_at</code></td>
+<td><code>reset_clears_position_and_counters</code>（reset 后立即热更应成功）</td>
+</tr>
+<tr>
+<td>P1 <code>FRAME_TIER_CHANGED</code> / <code>BACKEND_FALLBACK</code> 从不发</td>
+<td><code>apply_backend</code> 在档位/后端变化时各发一条；降级在<strong>任务边界</strong>（<code>flush_tail</code> 收尾 / <code>reset</code>）执行，<code>feed</code> 只累积判定，不再静默</td>
+<td><code>auto_degrades_instead_of_failing_when_adapter_missing</code></td>
+</tr>
+<tr>
+<td>P1 <code>struct_size &gt; sizeof</code> 与头文件冲突</td>
+<td>统一为"接受并只写前缀、返回 <code>OK</code>"，头文件同步改口径；中间尺寸按字节前缀写需宿主按 <code>struct_size</code> 判断可见字段</td>
+<td><code>oversized_struct_size_is_accepted</code> + C 冒烟</td>
+</tr>
+<tr>
+<td>P1 <code>gated</code> / <code>latency_samples</code> 硬编码 0 且语义错位</td>
+<td>迁到句柄级 <code>ApxEffective</code>（新增结构，<code>apx_get_effective</code> 改签名）；<code>ApxBuildInfo</code> 改为 <code>silero_adapter_ready</code> / <code>webrtc_adapter_ready</code></td>
+<td>C 冒烟 <code>effective frame_ms=128 backend=2 … latency=5</code></td>
+</tr>
+<tr>
+<td>P1 配置 cast 越界 / 小数截断</td>
+<td>新增 <code>take_u8</code> 先范围后转换；<code>take_u32</code> 拒绝小数；<code>audio_frame_ms</code> 拒绝 <code>128.5</code></td>
+<td><code>numeric_fields_are_range_checked_before_cast</code></td>
+</tr>
+<tr>
+<td>P1 <code>webrtc_sensitivity</code> 文案错误</td>
+<td>改为 1–3；<code>log_level</code> 真正存入 <code>Config</code></td>
+<td><code>config</code> 单测</td>
+</tr>
+<tr>
+<td>P1 <code>apx_configure</code> 无状态检查</td>
+<td>非 Idle 返回 <code>2003</code>，不允许静默丢弃在途音频</td>
+<td><code>configure_rejected_when_not_idle</code></td>
+</tr>
+<tr>
+<td>P1 <code>apply_backend</code> 恒切 Energy</td>
+<td>降级链 <code>Silero → WebRTC（已接线时）→ Energy</code>，按目标切换并清空缓冲/重预热 pre-roll</td>
+<td>代码路径</td>
+</tr>
+<tr>
+<td>P2 热路径分配 / p95 每帧排序</td>
+<td>本轮未做（不阻塞契约正确性），列入 §19.6</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h3 id="202">20.2 本轮新增的显式决策</h3>
+<table>
+<thead>
+<tr>
+<th>决策</th>
+<th>内容</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Route B</td>
+<td><code>silero_v6</code> ↔ 128 ms，<code>webrtc</code> ↔ 100 ms，交叉组合 <code>2002</code></td>
+<td>宿主只需按"后端 = 档位 = ASR 版本"三元组配置，避免两套时间假设在同一会话里切换</td>
+</tr>
+<tr>
+<td>关闭 160 ms</td>
+<td>配置层拒绝</td>
+<td>与两套 VAD 都配不出稳定组合，且实测首字更慢、下游无对应版本</td>
+</tr>
+<tr>
+<td>16 kHz 直通</td>
+<td><code>in_sample_rate=16000</code> 时不进滤波器：零延迟、零额外样本</td>
+<td>避免"本来不需要重采样却引入群延迟"，也让残块长度可精确断言</td>
+</tr>
+<tr>
+<td><code>ApxEffective</code></td>
+<td>门控 / 延迟 / 后端 / 档位改为句柄级查询</td>
+<td><code>ApxBuildInfo</code> 无句柄，回答不了"这个 handle 现在是什么状态"</td>
+</tr>
+</tbody>
+</table>
+<h3 id="203-v020">20.3 仍未闭环（v0.2.0 不含）</h3>
+<ul>
+<li>Silero / WebRTC 推理适配层（显式指定仍返回 <code>2005</code>，<code>auto</code> 落 Energy 并发 <code>BACKEND_FALLBACK</code>）；</li>
+<li>模型内嵌与 SHA256 校验（<code>model_source="none"</code>，<code>2008</code> 路径未跑通）；</li>
+<li>门控 A/B 计费对账、低端 ARM 的 3 ms 预算标定；</li>
+<li>P2 的热路径去分配与 p95 直方图。</li>
+</ul>
+<h3 id="204-v021-p1-p2">20.4 v0.2.1（第二轮复审闭环：三条 P1 + 七条 P2）</h3>
+<table>
+<thead>
+<tr>
+<th>复审项</th>
+<th>处置</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1 <code>auto</code> + 显式档位绕过 Route B</td>
+<td>显式档位改为 <code>auto</code> 的<strong>筛选条件</strong>，选中后端必须与之配对；无候选返回 <code>2002</code>（<code>auto+100</code> 当前无 WebRTC 即被拒）</td>
+<td><code>route_b_rejects_backend_tier_mismatch</code></td>
+</tr>
+<tr>
+<td>P1 降级在 <code>feed</code> 开头生效（与 §4.1 冲突、会中途清缓冲）</td>
+<td>切换动作只挂在两个任务边界：<code>flush_tail</code> 收尾与 <code>reset_with</code>；<code>feed</code> 只累积判定</td>
+<td><code>degradation_waits_for_task_boundary</code></td>
+</tr>
+<tr>
+<td>P1 <code>apply_backend</code> 恒构造 <code>EnergyVad</code>、<code>take_degrade</code> 恒返 Energy</td>
+<td>新增 <code>degrade_target()</code> 与 <code>make_vad()</code>：目标按后端解析，未接线则显式落 Energy（<code>unreachable!</code> 保证接线时必须补分支）；<code>take_degrade</code> 返回真实目标；目标与当前相同时不计数不发事件</td>
+<td><code>degrade_target_matches_reported_backend</code></td>
+</tr>
+<tr>
+<td>P1 头文件/设计残留 160</td>
+<td>头文件 <code>frame_ms</code> 注释改 100/128；设计 §10、§14、§19 同步</td>
+<td><code>grep 160</code> 仅剩刻意说明</td>
+</tr>
+<tr>
+<td>P2 <code>hist_cap</code> 向上取整过冲</td>
+<td>文档写明"按块向上取整，192 ms 在 128 ms 档实占 256 ms"，属可接受的多发少量静音</td>
+<td>本节</td>
+</tr>
+<tr>
+<td>P2 <code>record_infer</code> clone+sort、RMS 两次</td>
+<td>未改（P2），已记入待办；当前 3 ms 预算下实测影响 &lt; 0.1 ms</td>
+<td>§19.6</td>
+</tr>
+<tr>
+<td>P2 <code>apply_backend</code> 清空缓冲</td>
+<td>与降级改到任务边界配套：只在 flush/reset 发生，此时缓冲本应为空，不再丢音频</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>P2 <code>log_level</code> 无实际日志、<code>probe-runtime</code> feature 未用</td>
+<td>README 标注为"预留"</td>
+<td>README</td>
+</tr>
+<tr>
+<td>P2 无 <code>rust-version</code>、用了 1.87/1.88 API</td>
+<td>加 <code>rust-version = "1.85"</code>，<code>is_multiple_of</code> → <code>%</code>、<code>as_chunks</code> → <code>chunks_exact</code>，与核心库 MSRV 对齐</td>
+<td><code>cargo clippy</code> 无 <code>incompatible_msrv</code></td>
+</tr>
+<tr>
+<td>P2 C 冒烟需 <code>-lm</code></td>
+<td>README 示例补 <code>-lm</code> 并说明 <code>.so</code> 已自带 <code>libm</code> 依赖</td>
+<td>README</td>
+</tr>
+<tr>
+<td>P2 <code>model_source="none"</code> 无注释</td>
+<td>头文件注明 <code>"none"</code> 是合法取值</td>
+<td>头文件</td>
+</tr>
+</tbody>
+</table>
+<h3 id="205-v021">20.5 v0.2.1 文档/契约补丁（第三轮复审）</h3>
+<p>本轮不改行为，只把"容易被误读的地方"写死。</p>
+<table>
+<thead>
+<tr>
+<th>复审项</th>
+<th>处置</th>
+<th>落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1 当前构建 100 ms 实际不可用</td>
+<td>README 增"当前可用组合"表：仅 <code>auto + 128</code>；100 需 WebRTC 接线；头文件 <code>frame_ms</code> 注释补注</td>
+<td>README / 头文件</td>
+</tr>
+<tr>
+<td>P1 <code>FLUSH_COMPLETED</code> 后再发降级事件是否来不及</td>
+<td><strong>不改顺序，改为把顺序写成契约</strong>（§9.10）：<code>FLUSH_COMPLETED</code> 描述刚交付的音频，降级描述下一任务；宿主不得在该回调里固化下一任务配置，以最后一条事件为准</td>
+<td>§9.10 + 测试断言 <code>b &gt; f</code></td>
+</tr>
+<tr>
+<td>P2 <code>audio_frame_ms</code> 错误文案仍写 160</td>
+<td>改为 <code>100/128（160 已在 Route B 关闭）</code></td>
+<td><code>src/config.rs</code></td>
+</tr>
+<tr>
+<td>P2 <code>hist_cap</code> 向上取整未写明</td>
+<td>§6.3 写清"按块向上取整，192 ms 在 128 ms 档实占 256 ms，多出的是真实音频"</td>
+<td>§6.3</td>
+</tr>
+<tr>
+<td>P2 <code>record_infer</code> / RMS 重复计算</td>
+<td>继续保留（热路径性能，非契约），§19.6 待办</td>
+<td>§19.6</td>
+</tr>
+<tr>
+<td>P2 <code>log_level</code> / <code>probe-runtime</code> / <code>-lm</code> / <code>none</code> 注释</td>
+<td>上一轮已处理，本轮复核无遗漏</td>
+<td>README / 头文件</td>
+</tr>
+</tbody>
+</table>
+<p><strong>未采纳的建议</strong>：新增显式 <code>energy</code> 后端，或让 <code>auto + 100 ms</code> 在无 WebRTC 时落 Energy。理由：这两条都会把"后端决定档位"重新变回"档位可以脱离后端存在"，正是 Route B 要消除的歧义。宁可在配置层拒绝并让宿主读 <code>webrtc_adapter_ready</code> 置灰，也不要在运行时悄悄给一个 100 ms 选项却不满足 100 ms 的语义。</p>
+<h3 id="206-v2">20.6 第四轮复审：两条建议落地，两条留到 v2</h3>
+<table>
+<thead>
+<tr>
+<th>建议</th>
+<th>处置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>§9.10 的约定应写进 C 头文件</td>
+<td>已写入 <code>APX_EVT_FLUSH_COMPLETED</code> 注释（交付完成 ≠ 回调结束；以降级事件最后一条为准；不得在该回调内固化下一任务配置）</td>
+<td>宿主开发者不一定读 design.md，头文件是必读入口</td>
+</tr>
+<tr>
+<td><code>audio_frame_ms</code> 解析上界仍允许 160</td>
+<td>解析层上界由 <code>&lt;= 160.0</code> 收到 <code>&lt;= 128.0</code></td>
+<td>160 原先要在 validate 才被拒；现在解析阶段就拒，错误更早、文案一致</td>
+</tr>
+<tr>
+<td>可选：<code>apx_get_supported_frame_ms()</code> 能力查询</td>
+<td>不做</td>
+<td>现有 <code>silero_adapter_ready</code> / <code>webrtc_adapter_ready</code> + 一份 README 约定已够；新增导出符号会打穿 14 符号的发布契约，收益不抵成本</td>
+</tr>
+<tr>
+<td>可选（v2）：<code>TASK_BATCH_COMPLETE</code> 事件</td>
+<td>不做</td>
+<td>属 ABI 增量，v0.2.x 不动布局；若集成期确实出现"宿主提前收尾"实据，再在 v2 里随 ABI 变更一并加</td>
+</tr>
+</tbody>
+</table>
+<h3 id="207-v15-021-src-2026-12-04">20.7 迭代版（第三方 v1.5 文档 / 0.2.1-src-2026-12-04）</h3>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Silero V6 真正接线</td>
+<td>模型内嵌（2,204,103 B，SHA256 <code>f6f4407b…09b31</code> 实测一致）、512 hop + 64 context = 576 输入语义、RNN state 回拷</td>
+</tr>
+<tr>
+<td>WebRTC 接线</td>
+<td>libfvad 六符号 dlopen、320 样本 / 20 ms、mode 1–3、<code>Drop</code> 释放</td>
+</tr>
+<tr>
+<td>打包</td>
+<td><code>build.rs</code> 加 <code>-Wl,-rpath,$ORIGIN</code>，<code>dist.sh</code> 随包带 <code>libfvad.so</code>；实测同目录放置 + 清空环境变量仍可加载</td>
+</tr>
+<tr>
+<td>缺陷 ①</td>
+<td><code>ready</code> 为编译期常量，无依赖却报 1 → §20.8 修正</td>
+</tr>
+<tr>
+<td>缺陷 ②</td>
+<td>模型来源/SHA 为编译期常量，外部模型仍报 embedded → §20.8 修正</td>
+</tr>
+<tr>
+<td>缺陷 ③</td>
+<td><code>is_speech</code> 把推理错误吞成 <code>false</code>，<code>consecutive_errors</code> 成死计数器 → §20.8 修正</td>
+</tr>
+<tr>
+<td>缺陷 ④</td>
+<td>构造期 <code>auto</code> 降档只发 <code>BACKEND_FALLBACK</code> 不发 <code>FRAME_TIER_CHANGED</code> → §20.8 修正</td>
+</tr>
+<tr>
+<td>缺陷 ⑤</td>
+<td><code>apx_update_config</code> 全量重建句柄（重载 2 MB 模型） → §20.8 轻路径</td>
+</tr>
+</tbody>
+</table>
+<h3 id="208-v022">20.8 v0.2.2 修复记录（本轮闭环）</h3>
+<table>
+<thead>
+<tr>
+<th>缺陷</th>
+<th>落点</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① <code>ready</code> 语义撒谎</td>
+<td><code>src/abi.rs</code>：<code>silero_ready = feature &amp;&amp; ort</code>、<code>webrtc_ready = webrtc_available</code></td>
+<td>本机 <code>ort=0 fvad=1</code> 冒烟输出 <code>silero_ready=0 webrtc_ready=1</code>；集成测试 <code>build_info_capabilities_are_consistent_with_dependencies</code></td>
+</tr>
+<tr>
+<td>② 模型元信息来自编译期常量</td>
+<td><code>src/vad/silero.rs</code> 新增 <code>LOADED_META</code>/<code>loaded_meta()</code>；<code>src/abi.rs</code> 改 <code>model_meta_pointers()</code>，未加载返回 <code>none</code> + 空串</td>
+<td>同上测试；头文件取值同步为 <code>embedded</code>/<code>external</code>/<code>none</code></td>
+</tr>
+<tr>
+<td>③ VAD 错误被吞</td>
+<td><code>Vad::is_speech -&gt; Result&lt;bool, VadError&gt;</code>（energy/silero/webrtc 全部改造）；<code>pipeline</code> 计 <code>vad_error_count</code> 并在连续 3 次、任务边界降级</td>
+<td><code>cargo clippy -D warnings</code> 干净；单元测试 <code>.unwrap()</code> 覆盖三后端</td>
+</tr>
+<tr>
+<td>④ 构造期改档不发档位事件</td>
+<td><code>Pipeline::pending_tier</code> + <code>emit_pending_fallback()</code> 先 <code>FRAME_TIER_CHANGED</code> 再 <code>BACKEND_FALLBACK</code></td>
+<td><code>degradation_waits_for_task_boundary</code>、<code>degrade_target_matches_reported_backend</code></td>
+</tr>
+<tr>
+<td>⑤ 热更新重建句柄</td>
+<td><code>Config::same_vad_setup()</code> + <code>Pipeline::apply_runtime_config()</code>，<code>apx_update_config</code> 走轻路径</td>
+<td>集成测试 <code>light_config_fields_do_not_force_vad_rebuild</code></td>
+</tr>
+<tr>
+<td>⑥（本轮新发现）<code>auto</code> 档位静默漂移</td>
+<td><code>decide_backend</code>：<code>auto</code> 视 128 为默认档位，Silero 不可用退 Energy(128)，不再"WebRTC 可用就切 100"</td>
+<td>C 冒烟在含 <code>libfvad.so</code> 的目录下仍输出 <code>frame_ms=128 backend=2</code>；此前的上传版会输出 100/1</td>
+</tr>
+<tr>
+<td>⑦ <code>hist_cap</code> 语义误述</td>
+<td>文档写清"按块向上取整，多出的是更早的真实音频，不是静音填充"</td>
+<td>§6.3</td>
+</tr>
+<tr>
+<td>⑧ 无显式"连续 N 块静音"参数</td>
+<td>未纳入：<code>speech_pad_ms</code> 已覆盖"尾音保留 N ms"语义，再加 <code>silence_hold_ms</code> 会与之重叠；待宿主接入期用真实 128 ms 流验证后再定</td>
+<td>§15 风险边界</td>
+</tr>
+</tbody>
+</table>
+<p>本轮测试：<code>cargo test --offline</code> 29 单元 + 23 集成全绿，<code>cargo clippy --all-targets -D warnings</code> 0 告警，<code>nm -D</code> 恰 14 个 <code>apx_*</code>，C 冒烟 <code>SMOKE OK</code>。</p>
+<h3 id="209-v200">20.9 v2.0.0 评审修复（第五轮第三方复核）</h3>
+<table>
+<thead>
+<tr>
+<th>评审项</th>
+<th>定级</th>
+<th>事实核查</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--no-default-features</code> 编译失败</td>
+<td>P1</td>
+<td>成立：<code>#[cfg(feature="silero")]</code> 加在 <code>model_meta_pointers()</code> 外层，<code>apx_get_build_info</code> 无条件调用 → <code>E0425</code></td>
+<td>去掉外层 <code>#[cfg]</code>，feature 分支放函数体内；两种构建都跑 test + clippy</td>
+</tr>
+<tr>
+<td><code>silero_model_sha256</code> 非合法 C 字符串</td>
+<td>P1</td>
+<td>成立：返回 <code>String::as_ptr()</code>，64 字节十六进制无 <code>\0</code>，靠分配器运气</td>
+<td><code>LOADED_META</code> 改存 <code>&amp;'static CStr</code>（<code>CString</code> leak，终身有效），并加单测断言 <code>to_str().len() == 64</code></td>
+</tr>
+<tr>
+<td><code>silero_adapter_ready</code> 绿灯但不可用</td>
+<td>P2</td>
+<td>成立：只查 <code>OrtGetApiBase</code> 存在，ORT 1.21 也报可用</td>
+<td>探针改调 <code>GetApi(22)</code>，非空才算 <code>onnxruntime_available</code>；<code>reserved[0]</code> 回报已满足的 API 版本</td>
+</tr>
+<tr>
+<td><code>LOADED_META</code> 只记第一次</td>
+<td>P2</td>
+<td>成立：<code>OnceLock::set</code> 失败被忽略，换模型后仍报旧 source/SHA</td>
+<td>改 <code>Mutex&lt;Option&lt;..&gt;&gt;</code> 可覆盖；单测 <code>meta_is_nul_terminated_and_overwrites</code></td>
+</tr>
+<tr>
+<td>§19 仍写"基线 v1.4"、Silero/WebRTC 未接线</td>
+<td>文档</td>
+<td>成立</td>
+<td>§19 整体重写为 v2.0.0 实况</td>
+</tr>
+<tr>
+<td>§19.5 声称无 feature 构建可用</td>
+<td>文档</td>
+<td>与当时代码不符（正是上面 P1）</td>
+<td>修复后该声明才成立，并补 clippy 两种组合</td>
+</tr>
+<tr>
+<td>§17.3 路径 <code>assets/silero_vad_v6.onnx</code> / <code>"file"</code></td>
+<td>文档</td>
+<td>成立</td>
+<td>改为 <code>models/silero_vad.onnx</code> / <code>"external"</code></td>
+</tr>
+<tr>
+<td>§4.1 降级链与 §6.3 冲突</td>
+<td>文档</td>
+<td>成立（构造期与运行期混写）</td>
+<td>§4.1 拆成两条路径；§6.3 注明降级链只用于运行期</td>
+</tr>
+</tbody>
+</table>
+<p>测试计数：由 28 + 21 变为 <strong>29 + 21</strong>（新增元信息字符串用例）。</p>
+</main></div></body></html>

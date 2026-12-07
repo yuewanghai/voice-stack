@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="560" viewBox="0 0 1300 560" role="img" aria-label="输出门控状态机">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
+<text x="40" y="46" class="tb" font-size="21">图 3　输出门控状态机（vad_gate_audio 关闭时门控处于直通）</text>
+<text x="40" y="72" class="cap">CLOSED 期间只缓冲；OPEN 立即放行新块并按 ≤2× 补发历史块；溢出丢最旧</text>
+<rect x="80" y="150" width="250" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="205.0" y="184" class="tb" text-anchor="middle">CLOSED（缓冲）</text>
+<text x="205.0" y="210" class="s" text-anchor="middle">块进 gate_buf</text>
+<text x="205.0" y="228" class="s" text-anchor="middle">容量 = output_buffer_ms / frame_ms</text>
+<rect x="291.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="305.84" y="264" class="m" text-anchor="middle" font-size="11">G0</text>
+<rect x="560" y="150" width="270" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="695.0" y="184" class="tb" text-anchor="middle">OPEN（直通）</text>
+<text x="695.0" y="210" class="s" text-anchor="middle">新块立即回调</text>
+<text x="695.0" y="228" class="s" text-anchor="middle">历史块 ≤2× 补发</text>
+<rect x="791.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="805.84" y="264" class="m" text-anchor="middle" font-size="11">G1</text>
+<rect x="980" y="150" width="250" height="130" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1105.0" y="184" class="tb" text-anchor="middle">OVERFLOW</text>
+<text x="1105.0" y="210" class="s" text-anchor="middle">满则丢最旧块</text>
+<text x="1105.0" y="228" class="s" text-anchor="middle">发 GATE_OVERFLOW</text>
+<rect x="1191.68" y="250" width="28.32" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1205.84" y="264" class="m" text-anchor="middle" font-size="11">G2</text>
+<line x1="332" y1="195" x2="558" y2="195" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="363.22" y="172.0" width="163.56" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="445.0" y="187.0" class="lbl" text-anchor="middle">set_emit_gate(1)</text>
+<path d="M 558 265 Q 420 340 205 285" fill="none" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<text x="380" y="332" class="lbl" text-anchor="middle">set_emit_gate(0)</text>
+<line x1="832" y1="200" x2="978" y2="200" stroke="#2563d8" stroke-width="2" marker-end="url(#ah)"/>
+<rect x="874.12" y="177.0" width="61.76" height="22" rx="6" fill="#ffffff" stroke="#dbe4f4"/>
+<text x="905.0" y="192.0" class="lbl" text-anchor="middle">缓冲写满</text>
+<path d="M 978 250 Q 900 295 834 255" fill="none" stroke="#2563d8" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ah)"/>
+<text x="905" y="292" class="lbl" text-anchor="middle">累计 dropped</text>
+<rect x="80" y="370" width="540" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="94" y="394" class="s">开门首块立即放行（预算 = 1 块），避免“等满 2× 才出声”</text>
+<rect x="660" y="370" width="560" height="36" rx="8" fill="#fff8e6" stroke="#f0d9a8"/>
+<text x="674" y="394" class="s">补发不另起线程/定时器：只在 feed_pcm 与 set_emit_gate 内顺带推进 pump_gate</text>
+<rect x="80" y="424" width="1140" height="36" rx="8" fill="#f2f6fd" stroke="#d6e2f7"/>
+<text x="94" y="448" class="s">容量随帧长重算（2.0.3）：gate_cap = output_buffer_ms / frame_ms，默认 3000/128 = 23 块 = 2944 ms；切到 100 ms 档后 = 30 块</text>
+<rect x="80" y="478" width="1140" height="36" rx="8" fill="#f2f6fd" stroke="#d6e2f7"/>
+<text x="94" y="502" class="s">开门后不再喂帧，积压不会自动排空：需继续 feed 或再次 set_emit_gate(1)（flush_tail 走 bypass 直接交付）</text>
+</svg>

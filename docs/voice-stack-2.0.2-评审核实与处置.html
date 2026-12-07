@@ -1,0 +1,240 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>voice-stack 2.0.2 第二轮评审核实与处置</title><style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1f2329;--line:#e4e7ec;--accent:#2563d8;--accent-soft:#eaf1fe;--code-bg:#1e2430;--code-ink:#e6ebf2;--th-bg:#f0f3f8;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:15px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 28px 80px}
+header.hero{background:linear-gradient(135deg,#1f3a6e,#2563d8);color:#fff;padding:36px 0 30px}
+header.hero .wrap{padding-bottom:0}
+header.hero h1{margin:0 0 10px;font-size:25px}
+header.hero p{margin:4px 0;color:#dbe7ff;font-size:14px}
+.meta-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.meta-tags span{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:3px 12px;font-size:12.5px}
+main{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px 34px 40px;margin-top:-18px;box-shadow:0 6px 24px rgba(20,40,80,.06)}
+main>h1{display:none}
+h2{font-size:19px;margin:32px 0 12px;padding-left:10px;border-left:4px solid var(--accent)}
+h3{font-size:16px;margin:22px 0 8px;color:#1b3f7a}
+table{border-collapse:collapse;width:100%;margin:12px 0 16px;font-size:13px}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th:first-child,td:first-child{min-width:64px}
+th{background:var(--th-bg);font-weight:600}
+tbody tr:nth-child(even){background:#fafbfd}
+code{background:#f1f3f7;border-radius:4px;padding:1px 5px;font-size:12.8px;font-family:ui-monospace,Menlo,Consolas,monospace;color:#33415c}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:14px 16px;overflow:auto;font-size:12.6px;line-height:1.6}
+pre code{background:transparent;color:inherit;padding:0}
+blockquote{border-left:3px solid var(--accent);background:var(--accent-soft);margin:12px 0;padding:10px 16px;border-radius:0 6px 6px 0;color:#26406e;font-size:14px}
+hr{border:none;border-top:1px solid var(--line);margin:26px 0}
+figure{margin:16px 0;padding:10px;background:#fbfcfe;border:1px solid var(--line);border-radius:8px}
+figure svg{max-width:100%;height:auto;display:block;margin:0 auto}
+</style></head><body>
+<header class="hero"><div class="wrap"><h1>voice-stack 2.0.2 第二轮评审核实与处置</h1>
+<p>16 项判据逐条核实 · 1 个代码缺陷 · 2.0.2 闭环</p>
+<div class="meta-tags"><span>16/16 成立</span><span>2026-12-05</span></div>
+</div></header><div class="wrap"><main><h1>voice-stack 2.0.2 第二轮评审核实与处置</h1>
+<h1 id="voice-stack-202">voice-stack 2.0.2 第二轮评审核实与处置</h1>
+<blockquote>
+<ul>
+<li>复核对象：<code>voice-stack-2.0.1</code> 及测试方案 v2.1、路线图 v2.1</li>
+<li>产出对象：<code>voice-stack-2.0.2</code>（两库 <code>2.0.2</code>，ABI 均为 1，SONAME 均为 <code>.so.1</code>）</li>
+<li>核实方式：逐条读代码、跑测试、对包内 <code>.so</code> 跑 C 探针；不靠文档自证</li>
+<li>日期：2026-12-05</li>
+</ul>
+</blockquote>
+<h2 id="0">0. 结论</h2>
+<ul>
+<li>本轮 16 项判据<strong>全部成立</strong>：其中 1 项是代码缺陷（<code>flushed</code> 被配置重建绕过），其余 15 项是测试方案、路线图或注释的表述问题。</li>
+<li>上一轮 6 个实现缺陷的修复被独立确认，没有回退。</li>
+<li>唯一需要改代码的是第 5 项。已在 <code>apx_configure</code> / <code>apx_update_config</code> 的重建分支继承 <code>flushed</code>，并补了集成测试；C 探针实测轻路径与重建路径的 feed 都保持 2003。</li>
+<li>组件侧观测性（<code>gate_buf</code> 水位、分阶段耗时、overrun 游程）确认无出口；本轮不硬造读数，按评审给的第二条路径处理：相关判据标“不可判定”，并把“加 getter/日志”写成批次 3 的显式交付物。</li>
+</ul>
+<h2 id="1-6">1. 主要问题（6 项）</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>评审判据</th>
+<th>核实结论</th>
+<th>证据</th>
+<th>2.0.2 处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>B-05 启动缓冲满不会同步返回 1004；<code>TaskStarted</code> 后 core 无 2× 节流</td>
+<td>成立</td>
+<td><code>abi.rs</code> <code>post()</code> 对 <code>try_send</code> 成功返回 0；<code>session.rs</code> Starting 分支满时 <code>bump_queue_rejected()</code> 并丢弃，不回传调用方；<code>flush_startup_buffer()</code> 为 <code>while pop → send_binary</code> 直发</td>
+<td>B-05 改为“同步 0、异步拒绝看 <code>queue_rejected</code>/<code>last_error</code>；1004 仅命令通道满；core 直发 burst”。2× 只保留在宿主环缓存语境</td>
+</tr>
+<tr>
+<td>2</td>
+<td>§17.4 对账式漏了 500 ms</td>
+<td>成立</td>
+<td>§12.6 与 <code>qwen_asr.h</code> 均已写 <code>500 + frame_ms + 残帧</code>，§17.4 仍写 <code>frame_ms + 残帧</code></td>
+<td>§17.4 改为含 500 ms；与头文件、§12.6 三处一致</td>
+</tr>
+<tr>
+<td>3</td>
+<td>P/L/S 的组件侧水位、阶段耗时无出口</td>
+<td>成立</td>
+<td>组件无日志、无 getter；<code>ApxStats</code> 只有 <code>dropped_output_samples</code> / <code>infer_*</code> 总数，没有 <code>gate_buf</code> 深度与 stage timing</td>
+<td>P 队列水位、超预算游程、§5.3 分解、S-02/L-02 标“不可判定”；批次 3 增加“组件观测性交付”，工期由 3–4 调到 4–6 人日</td>
+</tr>
+<tr>
+<td>4</td>
+<td>S-06 的 0.5× 消费需要限定时长</td>
+<td>成立</td>
+<td>128 ms 档 <code>queue_capacity=156</code> 帧，约 20 s；0.5× 消费约 40 s 后必然 <code>DropOldest</code></td>
+<td>拆短窗（T≤30 s，<code>queue_dropped==0</code>）与长窗（T≥60 s，允许丢样但必须计数对账）；<code>frames_sent</code> 对账只在排空后做</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>flushed</code> 被配置重建绕过</td>
+<td>成立</td>
+<td><code>apx_configure</code>/<code>apx_update_config</code> 在 <code>same_vad_setup</code> 为假时新建 <code>Pipeline</code>，<code>flushed=false</code>；实测 <code>rebuild_update=0 feed=0</code></td>
+<td>重建时继承旧句柄 <code>flushed</code>；新增方法 <code>is_flushed()</code>/<code>inherit_flushed()</code>；集成测试与 C 探针均断言重建后 feed 仍 2003</td>
+</tr>
+<tr>
+<td>6</td>
+<td>§12.6 静默点等式漏“清理/断连丢失”</td>
+<td>成立</td>
+<td><code>clear_local_buffers()</code> 被 <code>TaskFinished</code>/<code>ConnectionLost</code>/<code>reset</code> 调用，只清队列、不计数</td>
+<td>§12.6 加范围：只对“正常完成、无断连、无 reset、结束前队列已排空”的任务成立；reset 时记录 <code>queue_depth</code> 快照，&gt;0 视为测试操作丢弃</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-10">2. 中低优先级（10 项）</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>评审判据</th>
+<th>核实结论</th>
+<th>2.0.2 处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>B-12 的 ±20% 抖动与“不断言速率”冲突</td>
+<td>成立</td>
+<td>删除抖动判据，只保留“进入 <code>Starting</code> 即停、不常驻”</td>
+</tr>
+<tr>
+<td>2</td>
+<td>B-13 的 <code>begin/end + dropped</code> 不是完整等式</td>
+<td>成立</td>
+<td>改为 <code>sum(AUDIO_BLOCK.pcm_len/2) + dropped_output_samples == ApxStats.input_samples</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>B-04 的“事件序列齐全”未定义，且 reset 不发事件</td>
+<td>成立</td>
+<td>四分支分别写清是否应有 <code>TaskFinished</code>；<code>reset</code> 本身不发事件；统一断言无残留段、gate 归零、<code>queue_depth==0</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>§17.1 第 16 条仍留在途命令帧</td>
+<td>成立</td>
+<td>改为静默点两条等式，删除“在途命令帧”，清理/断连另列范围</td>
+</tr>
+<tr>
+<td>5</td>
+<td>V-05 轻路径漏 <code>vad_gate_audio</code></td>
+<td>成立</td>
+<td><code>vad_gate_audio</code> 不在 <code>same_vad_setup</code>，会走原地热更；已补进 V-05</td>
+</tr>
+<tr>
+<td>6</td>
+<td>S-03“10 s feed 无 &gt;50 ms 毛刺”调用级不可判定</td>
+<td>成立</td>
+<td>改为“仍按 <code>frame_ms</code> 切块、总样本一致；不设调用级毛刺，延迟按 P95/P99”</td>
+</tr>
+<tr>
+<td>7</td>
+<td>S-10“计数与实际丢样相等”未区分事件数与样本数</td>
+<td>成立</td>
+<td>改为“事件次数 == 丢块数；<code>dropped_output_samples</code> 增量 == 事件 <code>dropped_samples</code> 末值差”</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>pipeline.rs</code> 注释仍写重复 flush 重发事件</td>
+<td>成立</td>
+<td>注释改为“完全 no-op”；与实现、设计 §3.3、V-07 一致</td>
+</tr>
+<tr>
+<td>9</td>
+<td>组件 README 与两个 <code>dist.sh</code> 注释仍写 2.0.0</td>
+<td>成立</td>
+<td>全部同步到 2.0.2；脚本版本仍从 <code>Cargo.toml</code> 读，不影响构建</td>
+</tr>
+<tr>
+<td>10</td>
+<td>测试方案引用的 <code>pipeline.rs:208/:717</code> 已漂移</td>
+<td>成立</td>
+<td>改为函数名 <code>Pipeline::gated()</code> / <code>Pipeline::degrade_target()</code>，不再依赖行号</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3">3. 评审未要求、但本轮一并做的</h2>
+<ul>
+<li>两库版本、头文件宏、包 <code>VERSION</code>、<code>verify.sh</code>、<code>build_bundle.sh</code> 统一到 <strong>2.0.2</strong>；ABI 仍未变。</li>
+<li>测试方案升到 <strong>v2.2</strong>、设计规范升到 <strong>v2.2</strong>、路线图基线改 2.0.2；门禁第 13 条仍由 <code>verify.sh</code> 实跑。</li>
+<li>V-07 增补“轻路径与重建路径都不得绕过 flush 边界”，与代码修复对应。</li>
+<li>组件测试新增重建分支断言，集成用例仍为 23 条（在原有用例内扩展，不新增编号）。</li>
+</ul>
+<h2 id="4">4. 验收结果</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>组件单测/集成</td>
+<td>29 + 23 全绿；<code>--no-default-features</code> 28 + 23 全绿</td>
+</tr>
+<tr>
+<td>core</td>
+<td>49 passed + 1 ignored</td>
+</tr>
+<tr>
+<td>clippy</td>
+<td>两库、两种 feature 组合 <code>-D warnings</code> 均 0 告警</td>
+</tr>
+<tr>
+<td>C 冒烟</td>
+<td><code>version=2.0.2 abi=1</code>、<code>SMOKE OK</code></td>
+</tr>
+<tr>
+<td>flush/重建探针</td>
+<td><code>flush2</code> 音频 0、事件 0；flush 后 feed 2003；轻路径后 2003；重建后 2003；reset 后 0</td>
+</tr>
+<tr>
+<td>包自检</td>
+<td><code>verify.sh</code> PASS：14/18 符号、SONAME <code>.so.1</code>、宏 2.0.2、<code>ApxEvent=72</code>、<code>ApxStats=96</code>、<code>QwenAsrStats=88</code>、软链、MANIFEST</td>
+</tr>
+</tbody>
+</table>
+<p>探针实际输出：</p>
+<pre><code class="language-text">flush1=0 audio_delta=3259 events_delta=1
+flush2=0 audio_delta=0 events_delta=0
+feed_after_flush=2003
+light_update=0 feed=2003
+rebuild_update=0 feed=2003 (expect 0/2003)
+feed_after_reset=0
+event=72 stats=96
+</code></pre>
+<h2 id="5">5. 仍未决</h2>
+<ol>
+<li><strong>组件观测性</strong>：批次 3 交付 <code>gate_buf</code> 水位、stage timing、overrun 游程；交付前 P/L/S 相关判据不得报绿。</li>
+<li><strong>I-09b</strong>：构造期缺 ORT 的失败被 <code>OnceLock&lt;Result&gt;</code> 永久缓存，同进程不能恢复；当前按“须重启进程”写。</li>
+<li><strong><code>usage.duration</code> 口径</strong>：是否只计语音段未标定；标定前只作告警。</li>
+<li><strong>Q 系列标注集</strong>：≥30 min、≥5 说话人、帧级，2–3 人日加成本，未排期。</li>
+<li><strong><code>silence_hold_ms</code></strong>：与 <code>speech_pad_ms</code> 语义重叠，是否新增未定。</li>
+<li><strong>每句柄一份 ORT 会话</strong>：与设计 §6.1“可共享”不一致，倾向改文档。</li>
+</ol>
+</main></div></body></html>

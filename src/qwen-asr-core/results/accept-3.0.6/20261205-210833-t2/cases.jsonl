@@ -1,0 +1,2 @@
+{"case": "cut_mid_task", "ok": true, "note": "判死 3.65s / 触发层=send_timeout/network / code=CONNECTION_LOST / sent=10 drop=0 inj=1"}
+{"case": "netem_100ms_1pct", "ok": true, "note": "finished hs=981.2 ftl=1194.0 eul=389.7 p99=69.6us"}

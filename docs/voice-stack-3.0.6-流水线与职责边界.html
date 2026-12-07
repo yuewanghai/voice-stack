@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.6 流水线与职责边界</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.6 流水线与职责边界</h1>
+  <div class="sub">谁负责哪一段音频 · 一次按键的时序 · 两条入口分工</div>
+  <div class="tags"><span class="tag">v1.0</span><span class="tag">2026-12-06</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-306">voice-stack 3.0.6 流水线与职责边界</h1>
+<ul>
+<li>版本：v1.0（2026-12-06）</li>
+<li>对应代码：<code>src/qwen-asr-core</code> 3.0.6</li>
+<li>用途：把“谁负责哪一段音频”画清楚，作为流水线集成测试的分段依据</li>
+<li>图：三张 PNG/SVG 在 <code>docs/img/</code>，绘图脚本 <code>docs/img/gen_pipeline_diagrams.py</code>；mermaid 源码见文末附录，供文本检索与 diff</li>
+</ul>
+<h2 id="_1">一、数据流与职责边界</h2>
+<p><img alt="图 1" src="https://aka.doubaocdn.com/s/HiYRUg94Nx"></p>
+<p>宿主的职责只有两件：按采集回调的节拍，把<strong>未经加工的原始块</strong>丢给 <code>feed_pcm_ex</code>；按键松开时调一次 <code>flush_and_finish</code>。下混、重采样、切帧、启动期缓冲都在库内完成。</p>
+<table>
+<thead>
+<tr>
+<th>环节</th>
+<th>归属</th>
+<th>代码位置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集 48 kHz / N ch / 20 ms</td>
+<td>宿主</td>
+<td>—</td>
+<td>块长不限，只要 <code>rate ∈ [8000,192000]</code>、<code>channels ∈ [1,8]</code></td>
+</tr>
+<tr>
+<td>下混 → 单声道</td>
+<td>库内</td>
+<td><code>abi.rs:679</code></td>
+<td><code>downmix_to_mono</code></td>
+</tr>
+<tr>
+<td>重采样 → 16 kHz</td>
+<td>库内</td>
+<td><code>abi.rs:682-693</code></td>
+<td><code>crate::input::Resampler</code>；采样率/声道变化时重建</td>
+</tr>
+<tr>
+<td>累积与切整帧</td>
+<td>库内</td>
+<td><code>abi.rs:737-745</code></td>
+<td>不足一帧的余量留在 <code>p.acc</code>，等下一块补齐</td>
+</tr>
+<tr>
+<td>启动期缓冲 / 上行积压</td>
+<td>库内</td>
+<td><code>post → Command::FeedPcm</code></td>
+<td>积压上限 <code>TARGET_QUEUE_MS = 20000</code></td>
+</tr>
+<tr>
+<td>整帧上行</td>
+<td>库内</td>
+<td>发送泵</td>
+<td>长度恒定 <code>audio_frame_ms × 32 B</code></td>
+</tr>
+<tr>
+<td>收尾</td>
+<td>库内 + 宿主触发</td>
+<td><code>abi.rs:793-833</code></td>
+<td>宿主调 <code>flush_and_finish</code>；库内排干重采样器与残块后再发 <code>finish-task</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="_2">二、一次按键的时序与延迟口径</h2>
+<p><img alt="图 2" src="https://aka.doubaocdn.com/s/wGptrmUCpL"></p>
+<p>四段指标必须分开报，不能相加成“一个延迟”：</p>
+<table>
+<thead>
+<tr>
+<th>段</th>
+<th>起点</th>
+<th>终点</th>
+<th>反映什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T1 握手</td>
+<td>按键</td>
+<td><code>TASK_STARTED</code></td>
+<td>建链 + <code>run-task</code> 往返</td>
+</tr>
+<tr>
+<td>T2 首字</td>
+<td>按键</td>
+<td>首个<strong>非空</strong> partial</td>
+<td>用户感知到的首字，含 T1、聚合余量与云端首帧</td>
+</tr>
+<tr>
+<td>T3 上屏收尾</td>
+<td>松手</td>
+<td>final 上屏</td>
+<td>松手后多久看到定稿文字</td>
+</tr>
+<tr>
+<td>T4 任务结束</td>
+<td>松手</td>
+<td><code>TASK_FINISHED</code></td>
+<td>比 T3 多一次 <code>finish-task</code> 应答往返</td>
+</tr>
+</tbody>
+</table>
+<p>T3 不能用 <code>TASK_FINISHED</code> 代替，否则把 <code>finish-task</code> 的往返算进用户感知延迟。</p>
+<h2 id="_3">三、两条入口的职责划分</h2>
+<p><img alt="图 3" src="https://aka.doubaocdn.com/s/OKPwThUcve"></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>A. <code>feed_pcm_ex</code>（推荐）</th>
+<th>B. <code>feed_pcm_frame</code>（旧契约）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>宿主做什么</td>
+<td>只送原始块</td>
+<td>下混 + 重采样 + 切整帧</td>
+</tr>
+<tr>
+<td>库做什么</td>
+<td>下混 / 重采样 / 切帧 / 缓冲</td>
+<td>只校验长度，不符 <code>1002</code></td>
+</tr>
+<tr>
+<td>长度约束</td>
+<td>无（任意块长）</td>
+<td>必须 <code>frame_ms × 32</code> 字节</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>能拿到原生采样率与声道</td>
+<td>宿主已自带重采样链</td>
+</tr>
+</tbody>
+</table>
+<p>两条路径共用同一个会话状态机与同一条 WS 链路，差别只在“谁负责把音频变成整帧”。同一件事不要做两遍。</p>
+<h2 id="_4">四、三处缓冲，三种失效模式</h2>
+<table>
+<thead>
+<tr>
+<th>缓冲</th>
+<th>位置</th>
+<th>深度</th>
+<th>防的是什么</th>
+<th>稳态是否在路径上</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>宿主 pre-roll ring</td>
+<td>宿主</td>
+<td>200–300 ms（若设）</td>
+<td>按键到会话建立之间丢音</td>
+<td>否</td>
+</tr>
+<tr>
+<td>启动缓冲</td>
+<td>库内</td>
+<td>同上窗口</td>
+<td><code>Starting</code> 期 <code>feed</code> 无处可去</td>
+<td>否</td>
+</tr>
+<tr>
+<td>上行积压队列</td>
+<td>库内</td>
+<td>≤ 20 s</td>
+<td>上行变慢</td>
+<td>是（仅网络慢时积起）</td>
+</tr>
+</tbody>
+</table>
+<p>前两者功能重叠，实际只有一段在起作用——这正是流水线 S1 要量的：两段叠加会不会把首帧推后。</p>
+<h2 id="_5">五、与测试分段的关系</h2>
+<table>
+<thead>
+<tr>
+<th>流水线场景</th>
+<th>主要读哪几段</th>
+<th>判据来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S1 单句</td>
+<td>T1 / T2 / T3</td>
+<td>图 2 的四段</td>
+</tr>
+<tr>
+<td>S2 连续多句</td>
+<td><code>task_id</code> 更替、每句 T3</td>
+<td>图 2 的松手路径</td>
+</tr>
+<tr>
+<td>S3 句中断链</td>
+<td><code>CONNECTION_LOST</code> → 重建 → <code>RESUME_ABANDONED</code></td>
+<td>图 1 的事件回流边</td>
+</tr>
+<tr>
+<td>S4 长跑</td>
+<td>T1 / T2 随任务数的漂移</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_6">六、两条待定项</h2>
+<ol>
+<li><strong>宿主 pre-roll ring 还要不要</strong>：库内已有启动缓冲，宿主那一段覆盖的窗口通常不到一帧。倾向不设，但这条改变的是宿主契约，需要确认。</li>
+<li><strong><code>idle_timeout_ms</code> 是否压到 1500</strong>：现有实测 partial 最大间隔 1146.6 ms，压到 1500 只剩 1.3 倍余量。倾向保持 3000，1500 作为可选激进档。</li>
+</ol>
+<h2 id="mermaid">附录：mermaid 源码</h2>
+<p>图 1 用 <code>flowchart LR</code> + 三个 <code>subgraph</code> 表达泳道；库内链是从 <code>feed_pcm_ex</code> 进来的单向下行。</p>
+<pre><code class="language-mermaid">flowchart LR
+  subgraph HOST[&quot;宿主 / 调用方&quot;]
+    direction LR
+    A1[&quot;采集回调&lt;br/&gt;48 kHz · N ch · 20 ms&quot;] --&gt; A2[&quot;feed_pcm_ex()&lt;br/&gt;原始块原样传入&quot;]
+    A3[&quot;按键按下 → start_task()&quot;] -.-&gt; A2
+    A4[&quot;按键松开 → flush_and_finish()&quot;] -.-&gt; Q
+    EV[&quot;事件回流 → 宿主决策&lt;br/&gt;partial / final / 失败 → 上屏或弃句&quot;]
+  end
+  subgraph CORE[&quot;库内 qwen-asr-core 3.0.6&quot;]
+    direction LR
+    B1[&quot;下混 → 单声道&quot;] --&gt; B2[&quot;重采样 → 16 kHz（soxr）&quot;]
+    B2 --&gt; B3[&quot;累积 acc&lt;br/&gt;不足一帧留存&quot;]
+    B3 --&gt; B4[&quot;切整帧&lt;br/&gt;frame_ms × 32 B&quot;]
+    B4 --&gt; Q[&quot;命令队列&lt;br/&gt;Starting 缓冲 · 上行积压 ≤ 20 s&quot;]
+    Q --&gt; B6[&quot;发送泵 · WS 上行&quot;]
+  end
+  subgraph CLOUD[&quot;云端 DashScope&quot;]
+    C1[&quot;流式 ASR&lt;br/&gt;run-task / finish-task&lt;br/&gt;partial / sentence-final&quot;]
+  end
+  A2 --&gt; B1
+  B6 --&gt; C1
+  C1 --&gt; EV
+  LEG[&quot;旧契约 feed_pcm_frame&lt;br/&gt;宿主自送 16 kHz 整帧，不符 1002&quot;] -.-&gt; Q
+</code></pre>
+<p>图 2 用 <code>sequenceDiagram</code>；注意 <code>T2</code> 的终点是首个<strong>非空</strong> partial，不是 <code>TASK_STARTED</code> 之后的任意 partial。</p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant H as 宿主
+  participant K as 库内
+  participant S as 云端
+  H-&gt;&gt;K: 按键按下 → start_task()
+  K-&gt;&gt;S: 建链 + run-task
+  S-&gt;&gt;K: task-started
+  K-&gt;&gt;H: TASK_STARTED 事件
+  Note over H,K: 首个整帧未凑满（≤ 1 个 audio_frame_ms），音频进 Starting 缓冲
+  H-&gt;&gt;K: feed_pcm_ex() 每 20 ms 一块
+  K-&gt;&gt;S: 整帧上行（每 audio_frame_ms 一帧）
+  S-&gt;&gt;K: partial #1（非空文本）
+  K-&gt;&gt;H: Intermediate 事件 → 上屏首字
+  H-&gt;&gt;K: 按键松开 → flush_and_finish()
+  K-&gt;&gt;S: 残块 + finish-task
+  S-&gt;&gt;K: sentence-final / task-finished
+  K-&gt;&gt;H: SentenceFinal / TASK_FINISHED
+</code></pre>
+<p>图 3 用 <code>flowchart TB</code> 对比两条入口：</p>
+<pre><code class="language-mermaid">flowchart TB
+  subgraph A[&quot;A. feed_pcm_ex（推荐）&quot;]
+    direction LR
+    A1[&quot;宿主：采集回调&lt;br/&gt;48 kHz · N 声道&quot;] --&gt; A2[&quot;库内：下混 → 重采样 → 累积 → 切整帧 → 缓冲&quot;]
+    A2 --&gt; A3[&quot;WS 上行 → 云端&lt;br/&gt;整帧 = frame_ms × 32 B&quot;]
+  end
+  subgraph B[&quot;B. feed_pcm_frame（旧契约）&quot;]
+    direction LR
+    B1[&quot;宿主：下混 + 重采样 + 切整帧&quot;] --&gt; B2[&quot;库：只校验长度&lt;br/&gt;不符 → 1002&quot;]
+    B2 --&gt; B3[&quot;入队 → WS 上行&quot;]
+  end
+</code></pre>
+</section></main></body></html>

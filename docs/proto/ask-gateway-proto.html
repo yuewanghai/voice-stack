@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ask-gateway 交互原型</title>
+<style>
+  :root{
+    --bg:#0e1014; --card:#171a21; --card2:#1e222a; --line:#2b313c;
+    --fg:#e7eaf0; --muted:#98a0ad; --acc:#5b8cff; --acc2:#2bb673;
+    --warn:#e0a33e; --red:#e05a5a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#161b24,#0b0d11 70%);
+    color:var(--fg);font:13.5px/1.6 "Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
+    padding:26px 18px 60px}
+  .shell{max-width:1010px;margin:0 auto}
+  .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
+  .tab{padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:#141821;
+    color:var(--muted);cursor:pointer;font-size:12.5px}
+  .tab.on{border-color:var(--acc);color:#dbe4ff;background:#1b2333}
+  .win{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,#161a22,#12151b);
+    box-shadow:0 26px 70px rgba(0,0,0,.55);overflow:hidden}
+  .bar{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);
+    background:#141821}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
+  .bar h1{font-size:14px;margin:0;font-weight:600;letter-spacing:.3px}
+  .chip{font-size:11.5px;color:var(--muted);border:1px solid var(--line);padding:2px 9px;border-radius:999px}
+  .spacer{flex:1}
+  .ring{font-variant-numeric:tabular-nums;font-size:12px;color:var(--warn);border:1px solid #3a3324;
+    background:#221d14;padding:3px 10px;border-radius:999px}
+  .body{padding:18px 18px 6px}
+  .q{font-size:16px;font-weight:600;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .card{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);
+    cursor:pointer;transition:.15s;position:relative}
+  .card:hover{border-color:#3d4b66;transform:translateY(-1px)}
+  .card.on{border-color:var(--acc);background:#1a2333;box-shadow:0 0 0 1px var(--acc) inset}
+  .card .t{font-weight:600;font-size:13.5px;margin-bottom:2px;display:flex;align-items:center;gap:6px}
+  .badge{font-size:10.5px;color:#0d1a12;background:var(--acc2);padding:1px 6px;border-radius:999px}
+  .k{font-size:11px;color:var(--muted);margin-top:6px}
+  .v{font-variant-numeric:tabular-nums;color:#cfd6e4;font-size:12px}
+  .warn{color:var(--warn)} .good{color:var(--acc2)} .bad{color:var(--red)}
+  .why{font-size:11.5px;color:var(--muted);margin-top:8px;border-top:1px dashed #262c36;padding-top:6px}
+  .row{margin-top:16px}
+  .banner{border:1px solid #4a3a1d;background:#241d12;color:#f0d19a;border-radius:10px;
+    padding:10px 12px;font-size:12.5px;display:flex;gap:9px;align-items:flex-start}
+  .banner b{color:#ffd89a}
+  .lock{opacity:.45;pointer-events:none}
+  .hold{border:1px solid var(--acc);background:#1b2333;color:#dbe4ff;border-radius:10px;
+    padding:9px 16px;font-size:13px;cursor:pointer;user-select:none;position:relative;overflow:hidden}
+  .hold .fill{position:absolute;inset:0;width:0;background:rgba(91,140,255,.28)}
+  .hold span{position:relative}
+  .checks{display:flex;flex-direction:column;gap:8px}
+  .chk{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;
+    padding:10px 12px;background:var(--card);cursor:pointer}
+  .chk.on{border-color:var(--acc2);background:#152019}
+  .box{width:15px;height:15px;border-radius:4px;border:1px solid #4a5260;flex:0 0 auto;margin-top:2px;
+    display:flex;align-items:center;justify-content:center;font-size:11px;color:transparent}
+  .chk.on .box{border-color:var(--acc2);background:var(--acc2);color:#0d1a12}
+  .slide{display:flex;align-items:center;gap:12px;margin-top:6px}
+  input[type=range]{flex:1;accent-color:var(--acc)}
+  .num{font-variant-numeric:tabular-nums;font-size:12px;color:#cfd6e4;border:1px solid var(--line);
+    background:#141821;padding:4px 10px;border-radius:8px;min-width:88px;text-align:center}
+  textarea{width:100%;margin-top:10px;background:#12161d;border:1px solid var(--line);border-radius:10px;
+    color:var(--fg);padding:10px 12px;font:12.5px/1.6 inherit;resize:vertical;min-height:64px}
+  textarea:focus{outline:none;border-color:var(--acc)}
+  .foot{display:flex;align-items:center;gap:10px;padding:14px 18px;border-top:1px solid var(--line);
+    background:#11151b;margin-top:16px}
+  .btn{border:1px solid var(--line);background:#1a1f27;color:var(--muted);border-radius:10px;
+    padding:8px 15px;font-size:12.5px;cursor:pointer}
+  .btn.primary{background:var(--acc);border-color:var(--acc);color:#0b1020;font-weight:600}
+  .btn.ghost{background:transparent}
+  .hint{margin-left:auto;font-size:11px;color:#6e7684}
+  .json{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:#0d1016;padding:12px 14px}
+  .json h4{margin:0 0 8px;font-size:11.5px;color:var(--muted);font-weight:600;letter-spacing:.6px}
+  pre{margin:0;font:12px/1.65 ui-monospace,"JetBrains Mono",Menlo,monospace;color:#9fe8be;white-space:pre-wrap}
+  .legend{margin-top:12px;color:#6e7684;font-size:11.5px}
+  .muted{color:#98a0ad}
+  .diff{margin-top:4px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0d1016}
+  .diff .dh{background:#141821;color:#8b93a1;padding:6px 10px;font-size:11.5px;border-bottom:1px solid var(--line)}
+  .dline{display:flex;gap:10px;padding:1px 10px;white-space:pre;font:12px/1.55 ui-monospace,"JetBrains Mono",Menlo,monospace}
+  .dline .n{color:#5a6472;width:24px;text-align:right;flex:0 0 auto}
+  .dline.add{background:#12251b;color:#a8e6c1}
+  .dline.del{background:#2a1517;color:#f0a7a7}
+  .dline.ctx{color:#98a0ad}
+  .cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+  .crumb{display:flex;align-items:center;gap:8px;font-size:11.5px;color:#8b93a1;margin-bottom:12px}
+  .crumb .step{color:#dbe4ff}
+  .crumb .sep{color:#4a5260}
+  .pill{font-size:10.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .pill.l2{border-color:#5a4a24;background:#241d12;color:#f0d19a}
+  .undo{margin-top:10px;display:flex;align-items:center;gap:10px;border:1px solid #4a3a1d;background:#241d12;
+    color:#f0d19a;border-radius:10px;padding:8px 12px;font-size:12px}
+  .undo b{font-variant-numeric:tabular-nums}
+  details.ev{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:#12161d}
+  details.ev summary{cursor:pointer;padding:9px 12px;font-size:12px;color:#aeb6c4}
+  details.ev .in{padding:0 12px 12px}
+  .mini{border:1px solid var(--line);border-radius:12px;background:#141821;padding:12px}
+  .mini .mt{font-weight:600;font-size:12.5px;margin-bottom:6px}
+  .phone{max-width:330px;margin:0 auto}
+  .unsure-panel{margin-top:10px;border:1px dashed #3a4152;border-radius:10px;padding:10px 12px;display:none}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="tabs">
+    <div class="tab on" data-tab="0">① 单选 + 实测数据</div>
+    <div class="tab" data-tab="1">② 强制提醒（防误点）</div>
+    <div class="tab" data-tab="2">③ 多选 + 滑杆 + 自定义</div>
+    <div class="tab" data-tab="3">④ 审补丁（diff + 三选一）</div>
+    <div class="tab" data-tab="4">⑤ 三步向导（浅树）</div>
+    <div class="tab" data-tab="5">⑥ 证据附页 + 我不确定</div>
+    <div class="tab" data-tab="6">⑦ 手机接管 + 撤销</div>
+  </div>
+
+  <div class="win">
+    <div class="bar">
+      <div class="dot"></div>
+      <h1>豆包 · 需要你定一下</h1>
+      <span class="chip">voice-stack 4.0</span>
+      <span class="chip">ask-0007</span>
+      <span class="pill l2">L2 · 提示音</span>
+      <div class="spacer"></div>
+      <span class="chip" id="queue">另有 2 个待办</span>
+      <span class="ring" id="ring">剩余 90 s</span>
+    </div>
+
+    <!-- 场景 1 -->
+    <div class="body" id="p0">
+      <p class="q">上行帧长定哪个？</p>
+      <p class="sub">右边是 3.0.6 的同机实测（首字延迟 3 次、CPU 为 45 s 音频的单核耗时）；帧长只影响发包节奏，不影响采集层。</p>
+      <div class="cards">
+        <div class="card" data-choice="100">
+          <div class="t">100 ms</div>
+          <div class="k">首字 <span class="v">509.4</span> ms</div>
+          <div class="k">CPU <span class="v">0.011</span>%</div>
+          <div class="k">带宽 <span class="v">1.0×</span></div>
+          <div class="why">发包最勤，抖动最小，但请求数最多</div>
+        </div>
+        <div class="card on" data-choice="128">
+          <div class="t">128 ms <span class="badge">推荐</span></div>
+          <div class="k">首字 <span class="v good">359.6</span> ms</div>
+          <div class="k">CPU <span class="v">0.011</span>%</div>
+          <div class="k">带宽 <span class="v">0.8×</span></div>
+          <div class="why">实测首字最快；64 样本对齐，4096 B 整块</div>
+        </div>
+        <div class="card" data-choice="160">
+          <div class="t">160 ms</div>
+          <div class="k">首字 <span class="v">425.3</span> ms</div>
+          <div class="k">CPU <span class="v">0.010</span>%</div>
+          <div class="k">带宽 <span class="v">0.6×</span></div>
+          <div class="why">延迟回退，无明显收益</div>
+        </div>
+        <div class="card" data-choice="192">
+          <div class="t">192 ms</div>
+          <div class="k">首字 <span class="v">394.1</span> ms</div>
+          <div class="k">CPU <span class="v">0.010</span>%</div>
+          <div class="k">带宽 <span class="v">0.5×</span></div>
+          <div class="why">与 128 差距不大，但残尾更粗</div>
+        </div>
+      </div>
+      <p class="legend">按 1–4 选择，回车提交，Esc 取消。也可以直接说“就 128”。</p>
+    </div>
+
+    <!-- 场景 2 -->
+    <div class="body" id="p1" style="display:none">
+      <p class="q">确认：rc1 里 pw 转码不进默认路径</p>
+      <p class="sub">这一步会写进冻结的契约文档，改回来要走一次完整的重测。所以我不接受“顺手点一下”。</p>
+      <div class="banner">
+        <b>强制提醒</b>
+        <div>请先读完下面两条，勾选确认，并按住按钮 1.2 秒。<b>这是唯一一个我设成“不能快速通过”的问句</b>：它决定 rc1 的对外承诺。</div>
+      </div>
+      <div class="row checks" id="acks">
+        <div class="chk" data-ack>
+          <div class="box">✓</div>
+          <div><b>pw 走实验通道</b><br><span class="muted">默认 `resampler:"sw"`；选 `pw` 明确返回 1002，不静默降级。</span></div>
+        </div>
+        <div class="chk" data-ack>
+          <div class="box">✓</div>
+          <div><b>不再承诺任意采样率</b><br><span class="muted">48k 已实测；44.1k 只有 CPU 与比例数据，质量留到 rc2 补测。</span></div>
+        </div>
+      </div>
+      <div class="row" style="display:flex;gap:10px;align-items:center">
+        <button class="hold lock" id="holdBtn"><span>按住 1.2 s 确认</span><div class="fill" id="fill"></div></button>
+        <span class="legend">未勾选两项、或倒计时未走完 5 s，按钮不可用。</span>
+      </div>
+    </div>
+
+    <!-- 场景 3 -->
+    <div class="body" id="p2" style="display:none">
+      <p class="q">rc1 要带哪些，顺便把 ring 定一下？</p>
+      <p class="sub">可多选；滑杆实时显示换算结果；最后一行留给你写不在选项里的意见。</p>
+      <div class="checks" id="multi">
+        <div class="chk on" data-pick="sync"><div class="box">✓</div><div><b>sync 命令进 UI 必用清单</b><br><span class="muted">丢帧后用一次 sync 立即补帧，不再等 20 ms 合并窗口</span></div></div>
+        <div class="chk" data-pick="xrun"><div class="box">✓</div><div><b>diag.zero_out 归诊断项</b><br><span class="muted">HQ 固有 30.6 ms 抖动粒度，不算 xrun，避免误报</span></div></div>
+        <div class="chk" data-pick="pwbench"><div class="box">✓</div><div><b>把重采样基准报告附进 rc1 包</b><br><span class="muted">soxr HQ 与 PipeWire 的 THD / CPU 对比，省得以后再问</span></div></div>
+        <div class="chk" data-pick="abi3"><div class="box">✓</div><div><b>保留 .so.3 兼容符号</b><br><span class="muted">3.0.6 的 21 个符号继续导出，老图表不掉</span></div></div>
+      </div>
+      <div class="row">
+        <p class="sub" style="margin:0 0 6px">ring 容量</p>
+        <div class="slide">
+          <span class="legend">512 ms</span>
+          <input type="range" id="ringRange" min="512" max="1024" step="64" value="1024">
+          <span class="legend">1024 ms</span>
+          <span class="num" id="ringNum">1024 ms / 32768 B</span>
+        </div>
+      </div>
+      <textarea id="custom" placeholder="不在选项里的意见写这里，例如“44.1k 必须这版就测”"></textarea>
+    </div>
+
+    <!-- 场景 4 -->
+    <div class="body" id="p3" style="display:none">
+      <p class="q">审一下这处补丁：ring 丢弃量改成显式计算</p>
+      <p class="sub">`src/qwen-capture/src/ring.rs` · 生产追上消费时旧公式恒为 0，会把真实丢音藏起来。这里换成“被覆盖的旧数据 + 自身溢出”两段相加。</p>
+      <div class="diff">
+        <div class="dh">ring.rs · fn commit · +9 −2</div>
+        <div class="dline ctx"><span class="n">141</span>    // 生产推进后，计算本次丢了多少</div>
+        <div class="dline del"><span class="n">142</span>-   let dropped = n - (w_new - r_before);</div>
+        <div class="dline add"><span class="n">142</span>+   let covered_old = min(max(0, w + n - cap - r_before), w - r_before);</div>
+        <div class="dline add"><span class="n">143</span>+   let self_overflow = max(0, n - cap);</div>
+        <div class="dline add"><span class="n">144</span>+   let dropped = covered_old + self_overflow;</div>
+        <div class="dline ctx"><span class="n">145</span>    self.dropped += dropped;</div>
+        <div class="dline ctx"><span class="n">146</span>    self.w = w_new;</div>
+      </div>
+      <div class="banner" style="margin-top:12px">
+        <b>后果</b>
+        <div>这段决定“丢音”是否被如实记账。算错不会崩，但会让 `dropped_bytes` 长期偏小，等到你听见断句才发现，属于最难查的一类。</div>
+      </div>
+      <div class="cards3">
+        <div class="card" data-opt="accept"><div class="t">接受</div><div class="why">我直接合入，跑现有 91 项回归</div></div>
+        <div class="card" data-opt="reject"><div class="t">打回</div><div class="why">说明不对的地方，我重写</div></div>
+        <div class="card on" data-opt="unit"><div class="t">接受 + 补单测 <span class="badge">建议</span></div><div class="why">加“生产追上消费”与“单次溢出 &gt; cap”两个用例</div></div>
+      </div>
+      <textarea id="custom3" placeholder="要补充的话写这里，例如“再加一个 w 恰好等于 r 的边界”"></textarea>
+    </div>
+
+    <!-- 场景 5：浅树向导 -->
+    <div class="body" id="p4" style="display:none">
+      <div class="crumb">
+        <span class="step" id="c1">① 帧长</span><span class="sep">›</span>
+        <span id="c2">② 残尾</span><span class="sep">›</span>
+        <span id="c3">③ 确认</span>
+        <span class="pill" style="margin-left:8px">深度 2 / 叶子 8 上限</span>
+      </div>
+
+      <div id="w1">
+        <p class="q">上行帧长定哪个？</p>
+        <p class="sub">选完会带你到下一步；也可以随时“剩余按默认走完”。</p>
+        <div class="cards">
+          <div class="card" data-wopt="100"><div class="t">100 ms</div><div class="k">首字 <span class="v">509.4</span> ms</div><div class="why">发包最勤</div></div>
+          <div class="card on" data-wopt="128"><div class="t">128 ms <span class="badge">推荐</span></div><div class="k">首字 <span class="v good">359.6</span> ms</div><div class="why">64 样本对齐</div></div>
+          <div class="card" data-wopt="160"><div class="t">160 ms</div><div class="k">首字 <span class="v">425.3</span> ms</div><div class="why">延迟回退</div></div>
+          <div class="card" data-wopt="192"><div class="t">192 ms</div><div class="k">首字 <span class="v">394.1</span> ms</div><div class="why">残尾更粗</div></div>
+        </div>
+      </div>
+
+      <div id="w2" style="display:none">
+        <p class="q">残尾怎么处理？</p>
+        <p class="sub">这是第二层。选完进入确认页，不再往下问。</p>
+        <div class="cards3">
+          <div class="card" data-wtail="keep"><div class="t">保留残尾</div><div class="why">实测 D/E 组证明残尾进识别，文本更完整</div></div>
+          <div class="card on" data-wtail="drop"><div class="t">丢弃残尾</div><div class="why">省 200 ms，但结尾字可能缺</div></div>
+        </div>
+        <p class="legend">路径：<span id="wpath1">帧长 128</span>；改上一层会清空这一层。</p>
+      </div>
+
+      <div id="w3" style="display:none">
+        <p class="q">确认：走这条路径</p>
+        <p class="sub" id="wsummary">帧长 128 → 丢弃残尾</p>
+        <div class="banner" style="margin-top:10px"><b>后果</b><div>改配置 + 重跑 91 项回归，约 6 分钟；对外承诺不变（帧长不涉及契约）。</div></div>
+        <div class="cards3">
+          <div class="card" data-wback="1"><div class="t">返回上一层</div><div class="why">已清空后面 1 步</div></div>
+          <div class="card" data-wdef="1"><div class="t">剩余按默认走完</div><div class="why">后面全取 default，直接提交</div></div>
+          <div class="card on" data-wok="1"><div class="t">提交这条路径</div><div class="why">path + leaf 一起回传</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 场景 6：证据附页 + 不确定 -->
+    <div class="body" id="p5" style="display:none">
+      <p class="q">rc1 要不要带 44.1k 支持</p>
+      <p class="sub">两条路都要改契约；我倾向先不带。依据在下面，展开看。</p>
+      <div class="cards3">
+        <div class="card on" data-eopt="no"><div class="t">不带</div><div class="why">rc1 只承诺 48k；44.1k 标 experimental</div><div class="k">后果：少一次重测，契约更窄</div></div>
+        <div class="card" data-eopt="yes"><div class="t">带</div><div class="why">要补 44.1k 质量测试，rc1 延后约 1 天</div><div class="k">后果：多一组测试样本</div></div>
+      </div>
+
+      <details class="ev">
+        <summary>依据（2 项）· 展开</summary>
+        <div class="in">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;color:#c2c9d6">
+            <tr style="color:#8b93a1"><th align="left">采样率</th><th align="left">wall</th><th align="left">rtf</th><th align="left">每样本</th></tr>
+            <tr><td>48k → 16k</td><td>1017 µs</td><td>0.000113</td><td>2.36 ns</td></tr>
+            <tr><td>44.1k → 16k</td><td>2261 µs</td><td>0.000231</td><td>5.23 ns</td></tr>
+          </table>
+          <pre style="margin-top:10px;color:#9aa0ab">44.1k 只测了 CPU 与输出比例（in=432000 out=156735），<b>质量未测</b>。</pre>
+        </div>
+      </details>
+
+      <div class="row" style="display:flex;gap:10px;align-items:center">
+        <button class="btn" onclick="unsure()">我不确定，你去查清楚</button>
+        <span class="legend">按下去我做三选一：补数据 / 跑实验 / 把题拆细</span>
+      </div>
+      <div class="unsure-panel" id="unsurePanel">
+        <p class="sub" style="margin:0 0 8px">选一个，我按它去做，做完再回来问：</p>
+        <div class="cards3">
+          <div class="card" data-uopt="data"><div class="t">补数据</div><div class="why">跑 44.1k 转 16k 的 THD / 文本 diff</div></div>
+          <div class="card" data-uopt="exp"><div class="t">跑实验</div><div class="why">两采样率各 200 句，比首字与错字率</div></div>
+          <div class="card" data-uopt="split"><div class="t">把题拆细</div><div class="why">先只问“rc1 是否允许延 1 天”</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 场景 7：手机接管 + 撤销 -->
+    <div class="body" id="p6" style="display:none">
+      <p class="q">双端接管与撤销窗口</p>
+      <p class="sub">同一题在两处打开：先提交者生效，另一端自动关闭。提交后 60 s 内可撤回。</p>
+      <div style="display:grid;grid-template-columns:330px 1fr;gap:14px">
+        <div class="phone mini">
+          <div class="mt">飞书 · 豆包</div>
+          <div style="font-size:12.5px;color:#c2c9d6;margin:6px 0 10px">上行帧长定哪个？<br><span class="muted">实测：128 ms 首字 359.6 ms 最快</span></div>
+          <button class="btn primary" style="width:100%;margin-bottom:8px" onclick="mobileAnswer('128')">128 ms（推荐）</button>
+          <button class="btn" style="width:100%;margin-bottom:8px" onclick="mobileAnswer('100')">100 ms</button>
+          <button class="btn ghost" style="width:100%" onclick="mobileAnswer('later')">稍后再说</button>
+        </div>
+        <div class="mini" id="deskState">
+          <div class="mt">桌面端</div>
+          <div id="deskMsg" class="sub" style="margin:0">等待作答…</div>
+          <div id="undoBar" class="undo" style="display:none">
+            已提交 <b>128</b> · <b id="undoLeft">58</b> s 内可撤回
+            <span class="spacer"></span>
+            <button class="btn ghost" onclick="revoke()">撤回</button>
+          </div>
+          <p class="legend" style="margin-top:10px">同题在手机上答完，桌面窗口会自动关闭，不留第二个答案。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <button class="btn ghost" onclick="submit('cancel')">取消</button>
+      <button class="btn ghost" onclick="submit('default')">按你的判断走</button>
+      <div class="spacer"></div>
+      <span class="hint" id="hint">1–4 选择 · 回车提交 · Esc 取消</span>
+      <button class="btn primary" onclick="submit('click')">提交</button>
+    </div>
+  </div>
+
+  <div class="json">
+    <h4>回传给豆包的内容（实时）</h4>
+    <pre id="out">等待你的操作…</pre>
+  </div>
+  <p class="legend">这是静态原型，交互是真的，数据是 3.0.6 的实测值；正式版由 Qt WebEngine 在本地渲染，不联网。</p>
+</div>
+
+<script>
+const state = {tab:0, choice:"128", picks:new Set(["sync","xrun","pwbench","abi3"]),
+  ring:1024, custom:"", acked:new Set(), holdReady:false, left:90, decision:"unit", custom3:"",
+  wstep:1, wchoice:"128", wtail:"drop", eopt:"no", uopt:"", mobile:null, undoLeft:60};
+
+function render(){
+  document.querySelectorAll(".tab").forEach((t,i)=>t.classList.toggle("on", i===state.tab));
+  ["p0","p1","p2","p3","p4","p5","p6"].forEach((id,i)=>document.getElementById(id).style.display = i===state.tab?"":"none");
+  document.querySelectorAll(".card").forEach(c=>c.classList.toggle("on", c.dataset.choice===state.choice));
+  document.querySelectorAll("[data-opt]").forEach(c=>c.classList.toggle("on", c.dataset.opt===state.decision));
+  document.querySelectorAll("[data-wopt]").forEach(c=>c.classList.toggle("on", c.dataset.wopt===state.wchoice));
+  document.querySelectorAll("[data-wtail]").forEach(c=>c.classList.toggle("on", c.dataset.wtail===state.wtail));
+  document.querySelectorAll("[data-eopt]").forEach(c=>c.classList.toggle("on", c.dataset.eopt===state.eopt));
+  document.querySelectorAll("[data-uopt]").forEach(c=>c.classList.toggle("on", c.dataset.uopt===state.uopt));
+  const w1=document.getElementById("w1"), w2=document.getElementById("w2"), w3=document.getElementById("w3");
+  if(w1){ w1.style.display=state.wstep===1?"":"none"; w2.style.display=state.wstep===2?"":"none"; w3.style.display=state.wstep===3?"":"none";
+    document.getElementById("c1").style.color=state.wstep===1?"#dbe4ff":"#8b93a1";
+    document.getElementById("c2").style.color=state.wstep===2?"#dbe4ff":"#8b93a1";
+    document.getElementById("c3").style.color=state.wstep===3?"#dbe4ff":"#8b93a1";
+    const t2 = state.wtail==="keep"?"保留残尾":"丢弃残尾";
+    document.getElementById("wsummary").textContent = "帧长 "+state.wchoice+" ms → "+t2;
+    document.getElementById("wpath1").textContent = "帧长 "+state.wchoice+" ms"; }
+  document.querySelectorAll("[data-pick]").forEach(c=>c.classList.toggle("on", state.picks.has(c.dataset.pick)));
+  const n = Math.round(state.ring*32/16); // 1024 ms => 32768 B
+  document.getElementById("ringNum").textContent = state.ring + " ms / " + n + " B";
+  document.getElementById("hint").textContent = state.tab===1 ? "需勾选 + 按住确认" : "1–4 选择 · 回车提交 · Esc 取消";
+  checkHold();
+}
+
+function answer(via){
+  const ids = ["frame_ms","gate_ack","rc1_scope","ring_drop_patch","frame_ms_tail","rc1_44k1","mobile_takeover"];
+  const base = {id:"ask-0007", tab:ids[state.tab]};
+  if(state.tab===0) Object.assign(base, {choice:state.choice, custom:state.custom||""});
+  if(state.tab===1) Object.assign(base, {choice: state.acked.size===2 ? "confirmed":"", acked:[...state.acked], hold_ms:state.holdReady?1200:0});
+  if(state.tab===2) Object.assign(base, {picks:[...state.picks], ring_ms:state.ring, custom:state.custom||""});
+  if(state.tab===3) Object.assign(base, {decision:state.decision, custom:state.custom3||""});
+  if(state.tab===4) Object.assign(base, {path:["frame_ms:"+state.wchoice, "tail:"+state.wtail],
+    leaf:"frame"+state.wchoice+"_"+state.wtail, step:state.wstep});
+  if(state.tab===5) Object.assign(base, {choice: state.uopt ? "" : state.eopt, unsure: !!state.uopt, unsure_action: state.uopt||"", custom:""});
+  if(state.tab===6) Object.assign(base, {device: state.mobile||"desktop", choice: state.mobile==="later" ? "" : (state.mobile||""), via:"mobile"});
+  base.via = via; base.ts = new Date().toISOString().slice(0,19);
+  document.getElementById("out").textContent = JSON.stringify(base, null, 2);
+}
+
+function submit(via){ answer(via); }
+
+document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{state.tab=+t.dataset.tab; render();});
+document.querySelectorAll(".card").forEach(c=>c.onclick=()=>{state.choice=c.dataset.choice; render();});
+document.querySelectorAll("[data-pick]").forEach(c=>c.onclick=()=>{
+  const k=c.dataset.pick; state.picks.has(k)?state.picks.delete(k):state.picks.add(k); render();});
+
+document.getElementById("ringRange").oninput = e=>{state.ring=+e.target.value; render();};
+document.getElementById("custom").oninput = e=>{state.custom=e.target.value;};
+document.getElementById("custom3").oninput = e=>{state.custom3=e.target.value;};
+document.querySelectorAll("[data-opt]").forEach(c=>c.onclick=()=>{state.decision=c.dataset.opt; render();});
+
+// ⑤ 向导
+document.querySelectorAll("[data-wopt]").forEach(c=>c.onclick=()=>{
+  state.wchoice=c.dataset.wopt; state.wstep=2; render(); answer("ready");});
+document.querySelectorAll("[data-wtail]").forEach(c=>c.onclick=()=>{
+  state.wtail=c.dataset.wtail; state.wstep=3; render(); answer("ready");});
+document.querySelectorAll("[data-wback]").forEach(c=>c.onclick=()=>{
+  state.wstep=2; state.wtail="drop"; render(); answer("ready");});
+document.querySelectorAll("[data-wdef]").forEach(c=>c.onclick=()=>{
+  state.wstep=3; render(); answer("auto");});
+document.querySelectorAll("[data-wok]").forEach(c=>c.onclick=()=>{ answer("click"); });
+
+// ⑥ 证据 + 不确定
+document.querySelectorAll("[data-eopt]").forEach(c=>c.onclick=()=>{state.eopt=c.dataset.eopt; state.uopt=""; render(); answer("ready");});
+document.querySelectorAll("[data-uopt]").forEach(c=>c.onclick=()=>{state.uopt=c.dataset.uopt; render(); answer("unsure");});
+function unsure(){ const p=document.getElementById("unsurePanel"); p.style.display = p.style.display==="block"?"none":"block"; }
+
+// ⑦ 手机接管 + 撤销
+function mobileAnswer(v){
+  state.mobile=v;
+  document.getElementById("deskMsg").innerHTML = v==="later"
+    ? "手机端选择“稍后再说”，桌面窗口保持开启。"
+    : "已在手机作答（iPhone，04:21）· 选择 <b>"+v+"</b>，桌面窗口已关闭。";
+  document.getElementById("undoBar").style.display = v==="later" ? "none" : "flex";
+  state.undoLeft = 60;
+  answer("mobile");
+}
+function revoke(){
+  document.getElementById("undoBar").style.display="none";
+  document.getElementById("deskMsg").innerHTML="已撤回，任务回到等待态；你可以重新答。";
+  state.mobile=null; answer("revoke");
+}
+setInterval(()=>{
+  if(state.undoLeft>0 && document.getElementById("undoBar").style.display!=="none"){
+    state.undoLeft--; const el=document.getElementById("undoLeft"); if(el) el.textContent=state.undoLeft;
+  }
+},1000);
+
+// 强制提醒：勾选 + 5 s 等待 + 按住 1.2 s
+document.querySelectorAll("[data-ack]").forEach(c=>c.onclick=()=>{
+  const i=[...document.querySelectorAll("[data-ack]")].indexOf(c);
+  state.acked.has(i)?state.acked.delete(i):state.acked.add(i); c.classList.toggle("on", state.acked.has(i)); checkHold();});
+
+function checkHold(){
+  const b=document.getElementById("holdBtn");
+  const ok = state.acked.size===2 && state.left<=85;   // 演示：倒计时走 5 s 后才可点
+  b.classList.toggle("lock", !ok);
+  b.dataset.ok = ok ? "1":"0";
+}
+
+const hold=document.getElementById("holdBtn"), fill=document.getElementById("fill");
+let timer=null, t0=0;
+hold.onmousedown=hold.ontouchstart=()=>{
+  if(hold.dataset.ok!=="1") return;
+  t0=Date.now();
+  timer=setInterval(()=>{
+    const p=Math.min(1,(Date.now()-t0)/1200); fill.style.width=(p*100)+"%";
+    if(p>=1){ clearInterval(timer); state.holdReady=true; hold.querySelector("span").textContent="已按住 1.2 s · 松开即确认";
+      setTimeout(()=>submit("click"),120);}
+  },30);
+};
+["mouseup","mouseleave","touchend"].forEach(ev=>hold.addEventListener(ev,()=>{
+  if(!state.holdReady){ clearInterval(timer); fill.style.width="0"; }}));
+
+setInterval(()=>{ if(state.left>0){ state.left--; document.getElementById("ring").textContent="剩余 "+state.left+" s"; checkHold(); } },1000);
+
+document.onkeydown = e=>{
+  if(e.key==="Escape") submit("cancel");
+  if(e.key==="Enter" && document.activeElement.tagName!=="TEXTAREA") submit("click");
+  const n=+e.key;
+  if(state.tab===0 && n>=1 && n<=4){ state.choice=["100","128","160","192"][n-1]; render(); }
+};
+render(); answer("ready");
+</script>
+</body>
+</html>

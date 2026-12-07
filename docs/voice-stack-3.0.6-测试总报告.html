@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 3.0.6 测试总报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 3.0.6 测试总报告</h1>
+  <div class="sub">测试方法 · 中间数据 · 结论</div>
+  <div class="tags"><span class="tag">v1.0</span><span class="tag">2026-12-05</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-306">voice-stack 3.0.6 测试总报告</h1>
+<ul>
+<li>报告日期：2026-12-05</li>
+<li>被测版本：<code>qwen-asr-core</code> 3.0.6（单库形态，soname <code>libqwen_asr.so.3</code>）</li>
+<li>汇总范围：本轮全部真云测试（T1 / T2 / T2b / T3 / T4 / 探针 / 宿主模拟），含 1 h 浸泡</li>
+<li>与另两份文档的关系：本文回答"怎么测、测出什么数、能下什么结论"；判据定义见《voice-stack-3.0-测试方案》A-01–A-19，行为契约见《voice-stack-3.0-设计规范》，验收结论表见《voice-stack-3.0-验收报告》。三者数据同源，本文是唯一把方法与原始数据放在一起的那一份。</li>
+</ul>
+<h2 id="0">0. 摘要</h2>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>用例数</th>
+<th>结果</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L0 CI（单测 + 黑盒）</td>
+<td>82 + 9</td>
+<td>全过</td>
+<td>3 ignored 均为 <code>QWEN_ASR_KEY</code> 门控的真实 wss 冒烟与长跑</td>
+</tr>
+<tr>
+<td>并发探针</td>
+<td>3 档</td>
+<td>8 / 8 收尾</td>
+<td>该 key 至少支持 8 路并发，并行测试可行</td>
+</tr>
+<tr>
+<td>T1 功能矩阵</td>
+<td>15</td>
+<td>15 通过</td>
+<td>含新增 192 ms 档</td>
+</tr>
+<tr>
+<td>T3 性能基线</td>
+<td>3 轮</td>
+<td>3 通过</td>
+<td>握手 279–292 ms、FTL 356–378 ms、本地 RTF 0.00035–0.00039</td>
+</tr>
+<tr>
+<td>T2 网络层注入</td>
+<td>3</td>
+<td>3 通过</td>
+<td>硬阻断 3.65 s 判死、netem 功能正常、RST 后 1 s 内重连</td>
+</tr>
+<tr>
+<td>T2b 代理注入</td>
+<td>3</td>
+<td>3 通过</td>
+<td>半开 6.16 s 走 idle 判死、close 1008 零重连、0.5× 慢上行不丢帧</td>
+</tr>
+<tr>
+<td>帧档 / 倍率探针</td>
+<td>4</td>
+<td>全接受</td>
+<td>192 ms 正常；2×–10× 无 close、无 <code>1004</code></td>
+</tr>
+<tr>
+<td>宿主端到端首字</td>
+<td>6 轮</td>
+<td>—</td>
+<td>冷 p50 397 ms、预热 p50 361.5 ms</td>
+</tr>
+<tr>
+<td>浸泡</td>
+<td>49 + 291 任务</td>
+<td>零失败零丢弃</td>
+<td>1 h 稳态 RSS 波动约 176 KB，无单调上涨</td>
+</tr>
+</tbody>
+</table>
+<p><strong>一句话结论</strong>：3.0.6 在"任务边界 + 断链判死 + 收尾"这条主链上，功能、性能、故障恢复三类验证均通过，且没有发现新的功能性缺陷；本轮测出的两个真实缺陷（<code>on_lost</code> 的 close 无上界、idle 缺上行阻塞分支）都属活性（liveness）问题，已修并复测。剩下的都是可观测性/口径类问题，不是行为错误。</p>
+<h2 id="1">1. 被测对象与环境</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>库</td>
+<td><code>qwen-asr-core</code> 3.0.6，<code>target/release/libqwen_asr.so.3</code>，导出 <code>qwen_asr_*</code> 符号 21 个</td>
+</tr>
+<tr>
+<td>工具链</td>
+<td>rustc 1.90（<code>RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu</code>）；兼容下限 1.85</td>
+</tr>
+<tr>
+<td>机器</td>
+<td>Linux x86_64，i5-14600K，单机单进程</td>
+</tr>
+<tr>
+<td>端点</td>
+<td><code>wss://dashscope.aliyuncs.com/api-ws/v1/inference</code>（4 条 A 记录，会话可能落到不同 IP）</td>
+</tr>
+<tr>
+<td>模型</td>
+<td><code>qwen-audio-3.1-asr-flash-message</code></td>
+</tr>
+<tr>
+<td>音频</td>
+<td><code>tests/data/speech_16k.raw</code>（17.7 s 真人，16 kHz s16le）、<code>/tmp/bench_all.raw</code>（70.7 s）、<code>/tmp/bench/02_89f429de.raw</code>（4.5 s）</td>
+</tr>
+<tr>
+<td>关键配置</td>
+<td><code>audio_frame_ms=128</code>（192 另测）、<code>idle_timeout_ms=3000</code>、<code>send_timeout_ms=3000</code>、<code>tail_frames=0</code>、<code>flush_batch_frames=16</code>、<code>flush_backlog_frames=0</code>、<code>flush_catchup_x=2.0</code>、<code>reconnect_max_attempts=3</code></td>
+</tr>
+<tr>
+<td>并发</td>
+<td>除浸泡外均为单路；浸泡与 T1 曾并行，故 T1 的 FTL 有抖动（见 §3.3 注）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2">2. 测试方法</h2>
+<h3 id="21">2.1 分层</h3>
+<pre><code class="language-text">L0   CI：单测 82 + 黑盒 9                        ← 每次改动都跑
+ └─ L1   T1 功能矩阵 15 项（真云，逐用例）         ← 验协议交互
+     └─ L2   T3 性能基线 3 轮                    ← 只测不改
+         ├─ L3   T2  网络层注入（nft / tc / ss -K）
+         ├─ L3b  T2b 代理注入（半开 / close / 慢上行）
+         ├─ L4   探针（帧档 100–192、倍率 2×–10×）
+         └─ L5   宿主模拟（开口 → 首字）
+             └─ L6   浸泡 10 min / 1 h
+</code></pre>
+<p>（同一张图的可渲染源码见附录 C。）</p>
+<p>每一层的定位不同，不能互相替代：</p>
+<ul>
+<li><strong>L0</strong> 验"逻辑对不对"，不碰网络，毫秒级反馈；</li>
+<li><strong>L1</strong> 验"协议与服务端交互对不对"，每个用例单独建会话，判据是事件序列 + 关键时延；</li>
+<li><strong>L2</strong> 验"性能是多少"，只测不改，3 轮取分布；</li>
+<li><strong>L3 / L3b</strong> 验"坏了以后能不能自愈或正确判死"，必须注入故障，两种注入互补（见 §2.3）；</li>
+<li><strong>L4</strong> 验"边界参数能不能用"，一次只动一个变量；</li>
+<li><strong>L6</strong> 验"长时间跑会不会漂"，只看趋势不看单点。</li>
+</ul>
+<h3 id="22">2.2 指标口径（必须先分清）</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>起点</th>
+<th>终点</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>握手 hs</td>
+<td><code>start_task</code> 返回</td>
+<td><code>TASK_STARTED</code></td>
+<td>建链 + <code>run-task</code> 往返成本</td>
+</tr>
+<tr>
+<td>FTL（T3）</td>
+<td><code>TASK_STARTED</code></td>
+<td>首个 partial</td>
+<td>服务端出字能力，<strong>不含握手</strong></td>
+</tr>
+<tr>
+<td>首字（宿主口径）</td>
+<td>第一次 <code>feed_pcm_frame</code></td>
+<td>首个<strong>非空</strong> partial</td>
+<td>用户真实感知，<strong>含握手 + 聚合块</strong></td>
+</tr>
+<tr>
+<td>EUL</td>
+<td><code>flush_and_finish</code></td>
+<td><code>TASK_FINISHED</code></td>
+<td>收尾（含尾帧窗口与 final 迟到）</td>
+</tr>
+<tr>
+<td>RTF(end-to-end)</td>
+<td>音频时长</td>
+<td>墙钟总时长</td>
+<td>只在"按实时推送"时才有意义，恒 ≈1.0</td>
+</tr>
+<tr>
+<td>RTF(local)</td>
+<td>音频时长</td>
+<td>本进程 CPU 时间</td>
+<td>本地处理开销，本轮 0.00035–0.00039</td>
+</tr>
+<tr>
+<td><code>lag_frames</code></td>
+<td>—</td>
+<td>—</td>
+<td>本任务内"已提交未上行"帧数峰值</td>
+</tr>
+</tbody>
+</table>
+<p>两个"FTL"混用是本轮最容易出的错：T3 的 356–378 ms 与宿主口径的 397 ms 不是同一个东西，差额就是握手与聚合块。报告里凡出现 FTL 一律注明口径。</p>
+<p><code>RTF(end-to-end) ≈ 1.02</code> 不是性能差，是因为语料按实时节奏喂入，墙钟被"喂音节奏"锁住；看本地能力应看 <code>RTF(local)</code> 与每帧 <code>feed</code> 耗时。</p>
+<h3 id="23">2.3 故障注入：三种手段与各自的边界</h3>
+<p>真服务端不会主动制造故障，必须从外部注入。本轮用到的三类手段，能力边界互不重叠：</p>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>能做什么</th>
+<th>做不到什么</th>
+<th>落在哪一层</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>nft</code> / <code>iptables</code> drop</td>
+<td>整条链路静默丢弃</td>
+<td>会被内核发送缓冲吸收；只能整链路</td>
+<td>T2 <code>cut_mid_task</code></td>
+</tr>
+<tr>
+<td><code>tc netem</code></td>
+<td>加延迟、丢包、抖动</td>
+<td>不影响握手成功与否</td>
+<td>T2 <code>netem_100ms_1pct</code></td>
+</tr>
+<tr>
+<td><code>ss -K</code></td>
+<td>对本进程 socket 立刻发 RST</td>
+<td>只能"杀"，不能"只坏一个方向"</td>
+<td>T2 <code>reconnect_resume</code></td>
+</tr>
+<tr>
+<td>本地 WS 代理</td>
+<td>只停下行、注入 close 帧、上行限速</td>
+<td>增加一跳，时延略增</td>
+<td>T2b 三项</td>
+</tr>
+</tbody>
+</table>
+<p>网络层实测踩过三个坑，已在测试方案 A-12/A-13 固化：</p>
+<ol>
+<li><strong>按域名解析注入会打偏</strong>：<code>dashscope.aliyuncs.com</code> 有 4 条 A 记录，每次会话可能落到不同 IP。必须按本进程 fd 的 socket inode 从 <code>/proc/self/net/tcp</code> 认领真实对端。</li>
+<li><strong><code>DROP</code> 会被内核发送缓冲吸收</strong>：小体量音频下写调用全部成功、<code>frames_sent</code> 继续涨，故障只表现为"晚到"。所以硬阻断验到的是 <code>send_timeout_ms</code>（3.65 s），不是 <code>idle</code>。</li>
+<li><strong><code>reject with tcp reset</code> 在 OUTPUT 钩子上不产生本地可见错误</strong>：规则命中后写调用照样成功，只有 <code>ss -K</code> 能让本端立刻收到 RST。</li>
+</ol>
+<p>代理层的设计要点（<code>tools/half_open_proxy.py</code>）：库连 <code>ws://127.0.0.1:&lt;port&gt;</code>（tungstenite 对明文走 <code>TcpStream</code>，对 <code>wss://</code> 走 TLS），代理从握手请求头里取 <code>Authorization</code> 原样转给上游，然后按命令行参数在指定时刻做手脚：</p>
+<ul>
+<li><code>--pause-down-at t --pause-down-for d</code>：只停止"服务端→客户端"的转发，上行照常成功 → 制造<strong>真半开</strong>（写一直成功、只有读死了）。这是网络层做不到的那一类。</li>
+<li><code>--close-at t --close-code c</code>：到点向客户端注入一个 close 帧 → 端到端验 close 归类（1008/1011/4xxx 一次 fatal、不重连不续跑）。</li>
+<li><code>--throttle-x 0.5</code>：按倍率限制上行字节预算 → 让积压真实增长，验不丢帧。</li>
+</ul>
+<p>库本身为此零改动，这也是这条路径的价值：注入发生在库外，测的是库在真实协议流下的行为，不是 mock。</p>
+<h3 id="24">2.4 统计与判据口径</h3>
+<ul>
+<li><strong>时延一律取分布</strong>，不取单点：T3 三轮、宿主首字冷/预热各三轮，报 p50 与 min/max。</li>
+<li><strong>并行会污染时延</strong>：本轮浸泡与控制台 T1 曾同时跑，T1 的 <code>frame_100ms</code> FTL 冲到 509 ms（单跑 377 ms）。凡并行跑出来的数，报告里都标注并只用于"功能是否通过"，不用于性能结论。</li>
+<li><strong>趋势判据要看稳态，不看冷启动</strong>：浸泡的 RSS 基线原先是"进程启动前"，把分配器/线程栈预热（约 4 MB）算成增长，导致 10 min 与 1 h 两次都误判 <code>FAIL</code>。已改为"前 10% 任务之后的稳态值"，稳态 Δ &gt; 2 MB 才算可疑。</li>
+<li><strong>单次 <code>FAIL</code> 不当结论</strong>：出包时 <code>startup_send_failure_resumes_once_with_new_task</code> 超时一次，单跑 3/3、整包连跑 5/5 均通过；判定为并行满载下的等待边界过紧（<code>poll_until</code> 5 s → 10 s），不是行为缺陷。</li>
+</ul>
+<h2 id="3">3. 中间数据</h2>
+<h3 id="31-l0-ci">3.1 L0 CI</h3>
+<pre><code>cargo test --release   : 82 passed / 0 failed / 3 ignored
+blackbox_test.py       : 9 项全过（含&quot;帧长契约&quot;3000B→1002、4096B→上行 1 帧；&quot;close 1009 判死&quot;）
+导出符号               : 21 个 qwen_asr_*
+</code></pre>
+<p>单测文件已按主题拆分：<code>pure</code> 30 / <code>e2e</code> 6 / <code>transport</code> 9 / <code>keepalive</code> 13 / <code>task</code> 17，<code>mod.rs</code> 只留共享设施。拆分为纯搬移，条数与拆分前一致（新增 192 档 1 条后 81 → 82）。</p>
+<h3 id="32-accept_3_0_6py-conc">3.2 并发探针（<code>accept_3_0_6.py conc</code>）</h3>
+<table>
+<thead>
+<tr>
+<th>级别</th>
+<th>收尾</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2 路</td>
+<td>2 / 2</td>
+<td>—</td>
+</tr>
+<tr>
+<td>4 路</td>
+<td>4 / 4</td>
+<td>—</td>
+</tr>
+<tr>
+<td>8 路</td>
+<td>8 / 8</td>
+<td>上限 ≥ 8，未继续加压</td>
+</tr>
+</tbody>
+</table>
+<p>原始：<code>results/accept-3.0.6/20261205-193650-conc/cases.jsonl</code></p>
+<h3 id="33-t1-15">3.3 T1 功能矩阵（真云，15 项）</h3>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>结果</th>
+<th>关键数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frame_100ms</code></td>
+<td>PASS</td>
+<td>FTL 509.4 ms / EUL 277.3 ms</td>
+</tr>
+<tr>
+<td><code>frame_128ms</code></td>
+<td>PASS</td>
+<td>FTL 359.6 ms / EUL 321.9 ms</td>
+</tr>
+<tr>
+<td><code>frame_160ms</code></td>
+<td>PASS</td>
+<td>FTL 425.3 ms / EUL 283.9 ms</td>
+</tr>
+<tr>
+<td><code>frame_192ms</code></td>
+<td>PASS</td>
+<td>FTL 394.1 ms / EUL 276.2 ms</td>
+</tr>
+<tr>
+<td><code>frame_len_3000B</code></td>
+<td>PASS</td>
+<td><code>rc=1002</code>（整帧粒度校验生效）</td>
+</tr>
+<tr>
+<td><code>frame_len_4096B</code></td>
+<td>PASS</td>
+<td><code>rc=0</code>，上行 1 帧</td>
+</tr>
+<tr>
+<td><code>frame_len_8192B</code></td>
+<td>PASS</td>
+<td><code>rc=1002</code></td>
+</tr>
+<tr>
+<td><code>intermediate_on</code></td>
+<td>PASS</td>
+<td>partial 12 条</td>
+</tr>
+<tr>
+<td><code>intermediate_off</code></td>
+<td>PASS</td>
+<td>partial 0 条</td>
+</tr>
+<tr>
+<td><code>tail_0</code></td>
+<td>PASS</td>
+<td>EUL 259.8 ms</td>
+</tr>
+<tr>
+<td><code>tail_2</code></td>
+<td>PASS</td>
+<td>EUL 935.8 ms</td>
+</tr>
+<tr>
+<td><code>tail_8</code></td>
+<td>PASS</td>
+<td>EUL 1667.7 ms</td>
+</tr>
+<tr>
+<td><code>flush_backlog_0_3x</code></td>
+<td>PASS</td>
+<td>lag 峰值 8、drop 0、EUL 478.5 ms</td>
+</tr>
+<tr>
+<td><code>flush_backlog_2_3x</code></td>
+<td>PASS</td>
+<td>lag 峰值 12、drop 0、EUL 459.1 ms</td>
+</tr>
+<tr>
+<td><code>long_30s</code></td>
+<td>PASS</td>
+<td>36 条 partial、最大间隔 1146.6 ms、未触 idle</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>注：本轮与 1 h 浸泡并行，FTL 有 60–130 ms 抖动（单跑基线见 §3.4 的 356–378 ms）。功能判据不受影响，性能结论不取这一批。
+原始：<code>results/accept-3.0.6/20261205-213726-t1/cases.jsonl</code> + 同名 <code>*.trace.json</code></p>
+</blockquote>
+<h3 id="34-t3-177-s-3">3.4 T3 性能基线（17.7 s 真人语料，3 轮）</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>r1</th>
+<th>r2</th>
+<th>r3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>握手 hs</td>
+<td>279.3 ms</td>
+<td>292.3 ms</td>
+<td>292.2 ms</td>
+</tr>
+<tr>
+<td>FTL（TaskStarted 起算）</td>
+<td>355.6 ms</td>
+<td>378.1 ms</td>
+<td>364.7 ms</td>
+</tr>
+<tr>
+<td>EUL</td>
+<td>470.3 ms</td>
+<td>484.1 ms</td>
+<td>488.6 ms</td>
+</tr>
+<tr>
+<td>RTF(end-to-end)</td>
+<td>1.0198</td>
+<td>1.0206</td>
+<td>1.0209</td>
+</tr>
+<tr>
+<td>RTF(local)</td>
+<td>0.00035</td>
+<td>0.00037</td>
+<td>0.00039</td>
+</tr>
+<tr>
+<td><code>feed</code> p99</td>
+<td>96.9 µs</td>
+<td>72.1 µs</td>
+<td>115.0 µs</td>
+</tr>
+<tr>
+<td>RSS 增量</td>
+<td>+4576 KB</td>
+<td>+712 KB</td>
+<td>+36 KB</td>
+</tr>
+</tbody>
+</table>
+<p>RSS 增量逐轮递减，是分配器预热后趋于平台，不是每轮泄漏 4 MB——同一现象在浸泡里也出现过，见 §3.9。</p>
+<p>原始：<code>results/accept-3.0.6/20261205-193705-t3/cases.jsonl</code></p>
+<h3 id="35-t2-3-root">3.5 T2 网络层注入（真云，3 项，root）</h3>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>注入</th>
+<th>结果</th>
+<th>关键数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cut_mid_task</code></td>
+<td><code>nft</code> 按真实对端 IP <code>drop</code></td>
+<td>PASS</td>
+<td>切链后 <strong>3.65 s</strong> 出 <code>TASK_FAILED(CONNECTION_LOST)</code>，触发层 <code>send_timeout/network</code>，已上行 10 帧、drop 0</td>
+</tr>
+<tr>
+<td><code>netem_100ms_1pct</code></td>
+<td><code>tc netem delay 100ms 50ms loss 1%</code></td>
+<td>PASS</td>
+<td><code>finished</code>；hs 861.0 / FTL 1083.7 / EUL 531.1 ms；每帧 p99 101.1 µs</td>
+</tr>
+<tr>
+<td><code>reconnect_resume</code></td>
+<td><code>ss -K</code> 对本进程 443 连接发 RST</td>
+<td>PASS</td>
+<td>杀 4 条连接，<strong>1 s 退避内 <code>RECONNECTED=1</code></strong>；旧任务按设计落 <code>CONNECTION_LOST</code>（已过启动缓冲期，不续跑）</td>
+</tr>
+</tbody>
+</table>
+<p>原始：<code>results/accept-3.0.6/20261205-211723-t2/cases.jsonl</code>（此前 205838–211155 共 17 个目录是注入层调试中间态，保留但未纳入统计）</p>
+<h3 id="36-t2b-3-root">3.6 T2b 代理注入（真云，3 项，无需 root）</h3>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>注入</th>
+<th>结果</th>
+<th>关键数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>halfopen_idle_2x</code></td>
+<td>1.6 s 起停下行 10 s，上行照常</td>
+<td>PASS</td>
+<td><strong>6.16 s</strong> 判死，走 <code>idle</code> 路径，文案"服务端静默超过 6000 ms（idle_timeout_ms×2）"；上行 57 帧全成功，入站丢弃 10 条</td>
+</tr>
+<tr>
+<td><code>close_1008_fatal</code></td>
+<td>1.5 s 注入 close 1008，<code>auto_reconnect=true</code>、配额 3</td>
+<td>PASS</td>
+<td><code>TASK_FAILED(code=CLOSE_1008)</code>；建链 1 次、<code>Reconnected</code> 0</td>
+</tr>
+<tr>
+<td><code>slow_uplink_0p5x</code></td>
+<td>上行 0.5× 实时，6 s 语料</td>
+<td>PASS</td>
+<td><code>finished</code>、drop 0、lag 峰值 3、EUL 6357.1 ms、限速等待 46 次</td>
+</tr>
+</tbody>
+</table>
+<p>代理侧计数（<code>/tmp/px-8790..8792.json</code>，进程退出时最后落盘）：</p>
+<pre><code>8790 半开   : conn=1 up_frames=58 up_bytes=233941 down_frames=6  dropped_down=11
+8791 close : conn=1 up_frames=15 up_bytes=57813  down_frames=6  close_sent=1
+8792 限速   : conn=1 up_frames=48 up_bytes=188992 down_frames=18 throttle_waits=46
+</code></pre>
+<p><code>slow_uplink_0p5x</code> 的 EUL 6.36 s 不是退步：0.5× 上行意味着 3 s 音频要 6 s 才发完，收尾必然被"欠账"推后；关键是 <code>drop=0</code> 且最终 <code>finished</code>，说明积压走的是排队而不是丢帧。</p>
+<p>原始：<code>results/accept-3.0.6/20261205-212823-t2b/cases.jsonl</code> + <code>*.trace.json</code></p>
+<h3 id="37">3.7 帧档与倍率探针</h3>
+<p><strong>192 ms 档</strong>（白名单扩为 <code>[100,128,160,192]</code>，整帧 6144 B）：</p>
+<table>
+<thead>
+<tr>
+<th>语料</th>
+<th>帧数</th>
+<th>partial</th>
+<th>sentence-final</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 s</td>
+<td>52</td>
+<td>13</td>
+<td>1</td>
+<td><code>task-finished</code>，无 close</td>
+</tr>
+<tr>
+<td>17.86 s</td>
+<td>93</td>
+<td>28</td>
+<td>3</td>
+<td><code>task-finished</code>，无 close</td>
+</tr>
+</tbody>
+</table>
+<p><strong>上行倍率</strong>（<code>cloud_rate_probe.py --x N</code>，整段音频按 N× 实时推完）：</p>
+<table>
+<thead>
+<tr>
+<th>倍率</th>
+<th>语料</th>
+<th>帧数</th>
+<th>推完耗时</th>
+<th>事件</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5×</td>
+<td>8 s</td>
+<td>62</td>
+<td>1.56 s</td>
+<td>started 1 / partial 13 / final 1 / finished 1</td>
+<td>无 close</td>
+</tr>
+<tr>
+<td>10×</td>
+<td>8 s</td>
+<td>62</td>
+<td>0.78 s</td>
+<td>同上</td>
+<td>无 close</td>
+</tr>
+<tr>
+<td>10×</td>
+<td>60 s</td>
+<td>468（约 1.9 MB）</td>
+<td>5.98 s</td>
+<td>partial 96 / sentence-final 7 / finished 1</td>
+<td>无 <code>1004</code>、无 <code>task_failed</code></td>
+</tr>
+</tbody>
+</table>
+<p>结论：该服务端在这两个量级上不按瞬时速率拒绝；<code>flush_catchup_x=2.0</code>（上限 4.0）应继续理解为<strong>客户端侧保护闸门</strong>（保护宿主队列与 TCP 发送缓冲），不是对服务端硬限的拟合。</p>
+<h3 id="38-toolshost_e2e_latencypy">3.8 宿主端到端首字（<code>tools/host_e2e_latency.py</code>）</h3>
+<p>按整帧节奏（128 ms 一块 = 4096 B）模拟声卡回调，量"第一次 feed → 首个非空 partial"。</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>r1</th>
+<th>r2</th>
+<th>r3</th>
+<th>p50</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>冷启动</td>
+<td>457.9 ms</td>
+<td>375.8 ms</td>
+<td>397.1 ms</td>
+<td><strong>397.1 ms</strong></td>
+</tr>
+<tr>
+<td><code>prewarm_connection=true</code></td>
+<td>374.4 ms</td>
+<td>358.0 ms</td>
+<td>361.5 ms</td>
+<td><strong>361.5 ms</strong></td>
+</tr>
+</tbody>
+</table>
+<p>构成与本地开销（冷启动轮）：</p>
+<pre><code>task_started : 约 278–379 ms（含握手 + run-task 往返）
+feed p50     : 0.032–0.039 ms
+feed p99     : 0.041–0.071 ms
+feed max     : 0.048–0.074 ms
+</code></pre>
+<p>即：首字 ≈ 握手/run-task 往返（约 280–380 ms）+ 一个聚合块（128 ms）+ 云端首帧；本地 <code>feed</code> 占 128 ms 预算的千分之一量级，不是瓶颈。预热省 30–40 ms，与设计规范 §19.3 的"预热把握手移出按键路径"一致。</p>
+<h3 id="39">3.9 浸泡</h3>
+<p><strong>10 min（49 任务，与 T1 并行）</strong></p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收尾</td>
+<td>49 / 49，drop 0</td>
+</tr>
+<tr>
+<td>RSS</td>
+<td>21.85 MB（进程启动前）→ 26.21 MB（首任务）→ 27.67 MB（结束）</td>
+</tr>
+<tr>
+<td>平台段</td>
+<td>约 10 个任务后基本走平（27.06 → 27.16 MB）</td>
+</tr>
+<tr>
+<td><code>lag</code></td>
+<td>峰值 5，均值 4.02</td>
+</tr>
+</tbody>
+</table>
+<p><strong>1 h（291 任务，与 T1 并行）</strong></p>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收尾</td>
+<td>291 / 291，drop 0，零失败</td>
+</tr>
+<tr>
+<td>RSS 采样（第 1/20/41/161/291 个任务）</td>
+<td>26968 / 27276 / 27296 / 27368 / 27424 KB</td>
+</tr>
+<tr>
+<td>稳态区间（第 30 个任务起）</td>
+<td>27260–27436 KB，波动 176 KB</td>
+</tr>
+<tr>
+<td><code>lag</code></td>
+<td>均值 4.03，峰值 12（仅 1 次 ≥ 8，出现在与 T1 并行段），常态为 4</td>
+</tr>
+</tbody>
+</table>
+<p><strong>这两组数都有一个必须先说清的坑</strong>：<code>soak_trend</code> 第一次判 <code>FAIL</code>（10 min Δ5820 KB、1 h Δ4504 KB），原因是基线取的是<strong>进程启动前</strong>的 RSS，把分配器与线程栈的冷启动预热算成了增长。改成"前 10% 任务之后的稳态基线"后两者都 PASS。判据修正记录在测试方案与 <code>accept_3_0_6.py</code> 的注释里，原始 <code>FAIL</code> 行保留在 <code>cases.jsonl</code> 中未删——这是有意的，方便日后核对口径变化。</p>
+<h3 id="310">3.10 数据文件索引</h3>
+<table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>results/accept-3.0.6/20261205-193650-conc/</code></td>
+<td>并发 2/4/8</td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-193705-t3/</code></td>
+<td>性能基线 3 轮</td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-193806-t4/</code></td>
+<td>10 min 浸泡（含被判 FAIL 的旧口径 trend 行）</td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-211723-t2/</code></td>
+<td>T2 最终 3/3（205838–211155 为调试中间态）</td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-212823-t2b/</code></td>
+<td>T2b 3/3，含每例 <code>trace.json</code> 事件时间轴</td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-213726-t1/</code></td>
+<td>T1 15 项，含 4 个 <code>frame_*.trace.json</code></td>
+</tr>
+<tr>
+<td><code>results/accept-3.0.6/20261205-213249-t4/</code></td>
+<td>1 h 浸泡 291 任务</td>
+</tr>
+<tr>
+<td><code>/tmp/soak1h.log</code></td>
+<td>1 h 浸泡的过程日志（每任务一行）</td>
+</tr>
+<tr>
+<td><code>/tmp/px-8790..8792.json</code></td>
+<td>代理侧计数（半开 / close / 限速）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4">4. 测试暴露的问题与处置</h2>
+<h3 id="41">4.1 行为缺陷（已修，已复测）</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>问题</th>
+<th>怎么发现的</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>idle</code> 双窗口退化：每帧 <code>arm_idle</code> 按陈旧 <code>last_inbound</code> 重算截止点，2× 窗口塌成 1×</td>
+<td>真云 1× 推流在第 29 帧 / 3.58 s 必现判死</td>
+<td><code>idle_strikes &gt; 0</code> 时不再重算；回归 <code>idle_double_window_survives_continuous_sending</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>tail_frames &gt; 0</code> 收尾卡死：宿主松手停喂后任务永久停滞</td>
+<td>真云 tail_2 / tail_8 12 s 内既无 finished 也无 failed</td>
+<td>加 <code>tail_deadline</code>；后修正为 <code>min((N+3)×frame_ms, 3000)</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>尾帧兜底窗口不随 N 缩放：固定 <code>2×frame_ms</code> 把 tail=8 掐成 2</td>
+<td>用例 2 的修法回归失败</td>
+<td>同上，<code>tail=0/2/8 → EUL 259.8/935.8/1667.7 ms</code> 单调</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>on_lost</code> 的 <code>ws.close()</code> 无上界：对端不可达时长期不返回，卡在单线程 <code>select!</code> 里，把 idle / tail / starting / reconnect 全部计时器冻住</td>
+<td>T2 硬阻断后 <strong>14 s 零事件</strong></td>
+<td>close 包 500 ms 上界；复测 3.65 s 判死</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>idle</code> 判据缺"上行阻塞"分支：写卡住时 <code>last_audio_sent_at</code> 同样不前进，既不满足 idle 也无本地上界</td>
+<td>T2 同源排查</td>
+<td>新增 <code>uplink_stalled()</code>（积压 &gt; 0 且成功上行超 300 ms 未前进），阻塞态截止点用"此刻 + 窗口"</td>
+</tr>
+</tbody>
+</table>
+<p>第 4 条是本轮最有价值的发现：它不在设计文档的任何判据里，只有"真把链路砍掉再看事件"才会暴露，而它一出现就会连带冻住所有超时逻辑——属于"故障处理路径自己成了故障源"。</p>
+<h3 id="42">4.2 口径与工具问题（已修，不影响库行为）</h3>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>问题</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>6</td>
+<td>浸泡趋势基线取进程启动前 RSS，冷启动 4 MB 被算成泄漏</td>
+<td>基线改为"前 10% 任务的稳态值"</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>poll_until</code> 5 s 在并行满载时贴边，出包时超时一次</td>
+<td>放宽到 10 s 并注明原因</td>
+</tr>
+<tr>
+<td>8</td>
+<td>压测脚本曾未开 <code>intermediate_result_enabled</code>，导致"服务端句中零 partial"的错误结论</td>
+<td>探针默认开启，新增 <code>--no-intermediate</code> 关闭；据此撤回 B 方案（有音频在途就不计 idle）</td>
+</tr>
+</tbody>
+</table>
+<p>第 8 条要特别记一笔：一个默认值是 <code>false</code> 的开关，差点让"长句会被 idle 误杀"这个错误结论写进设计。测试脚本与被测库的默认值必须显式对齐，否则测的是脚本，不是库。</p>
+<h2 id="5">5. 结论</h2>
+<h3 id="51">5.1 能下的结论</h3>
+<ol>
+<li><strong>主链功能正确</strong>：15 项功能矩阵、9 项黑盒、82 条单测全过；四档帧长、帧长契约、中间结果开关、尾帧 0/2/8、排空节流 0/2、30 s 长句均按契约工作。</li>
+<li><strong>故障路径可判死、可恢复</strong>：硬阻断 3.65 s（<code>send_timeout</code> 路径）、半开 6.16 s（<code>idle</code> 路径）、close 1008 一次 fatal 零重连、RST 后 1 s 内 <code>RECONNECTED</code>。三条本地上界（<code>send_timeout</code> 3 s → <code>2×idle</code> 6 s → <code>tail_deadline</code> ≤3 s）构成完整的"最迟多久必有结论"。</li>
+<li><strong>性能可用</strong>：握手 279–292 ms、T3 FTL 356–378 ms、EUL 470–489 ms、本地 RTF 0.00035–0.00039、每帧 p99 ≤ 115 µs。宿主口径首字冷 397 ms / 预热 361.5 ms。</li>
+<li><strong>边界参数可用</strong>：192 ms 档真云正常；2×–10× 上行倍率未被拒；0.5× 慢上行不丢帧。<code>flush_catchup_x</code> 保持 2.0 有实测余量。</li>
+<li><strong>长跑稳定</strong>：1 h / 291 任务零失败零丢弃，稳态 RSS 波动 176 KB，无单调上涨；<code>lag</code> 无随任务数上升的趋势。</li>
+</ol>
+<h3 id="52">5.2 不能下的结论（边界）</h3>
+<ul>
+<li><strong>不是 SLA</strong>：所有数字来自单机、单 key、单地域、当前时段；4 条 A 记录意味着不同会话可能落到不同服务节点，跨节点差异未测。</li>
+<li><strong>首字不是上机值</strong>：§3.8 是"模拟宿主"口径，不含 IBus/渲染与声卡设备缓冲，上机预计再加 10–30 ms。</li>
+<li><strong>close 1011 / 4xxx 未端到端</strong>：真服务端不主动发这些码，只有 mock 与 1008 代理注入覆盖。</li>
+<li><strong>倍率只到 10×</strong>：再往上（例如 50×、整段 10 min 一口气推）未测，不能推断"服务端无限流"。</li>
+<li><strong><code>idle_timeout_ms</code> 压到 1500 不建议</strong>：T1 <code>long_30s</code> 的 partial 最大间隔 1146.6 ms，1500 只剩 1.3 倍余量；3000 有约 2.6 倍。要压必须先补 60 s 长句 + netem 的 p99.9。</li>
+</ul>
+<h3 id="53">5.3 建议的下一步</h3>
+<ol>
+<li><strong>真实 fcitx5 上机</strong>跑一次首字，把 §3.8 的模拟口径换成真链路——这是当前收益最高的一步。</li>
+<li><strong>60 s 长句 × netem 抖动的 p99.9</strong>，用来决定 <code>idle_timeout_ms</code> 是否能降到 2000 甚至 1500。</li>
+<li><strong>多 key / 多地域</strong>各跑一轮 T3，确认握手与 FTL 的地域差异是否会影响默认值。</li>
+</ol>
+<h2 id="a">附录 A：复现命令</h2>
+<pre><code class="language-bash">export PATH=/home/yuewanghai/.cargo/bin:$PATH
+export RUSTUP_HOME=/home/yuewanghai/.rustup
+export CARGO_HOME=/home/yuewanghai/.cargo
+export RUSTUP_TOOLCHAIN=1.90-x86_64-unknown-linux-gnu
+cd src/qwen-asr-core
+
+./tools/ci.sh                                   # L0：单测 + 黑盒 + 版本校验
+python3 tools/accept_3_0_6.py conc --levels 2,4,8
+python3 tools/accept_3_0_6.py t1                 # 15 项功能矩阵
+python3 tools/accept_3_0_6.py t3 --rounds 3
+python3 tools/accept_3_0_6.py t2b                # 代理注入（无需 root）
+sudo python3 tools/accept_3_0_6.py t2            # 网络层注入
+python3 tools/accept_3_0_6.py t4 --minutes 60 --gap 2
+python3 tools/host_e2e_latency.py --rounds 3 [--prewarm]
+python3 tools/cloud_rate_probe.py --raw /tmp/bench_all.raw --x 10 --frame-ms 128 --seconds 60
+</code></pre>
+<p>密钥取自 <code>demo/run.sh</code> 的 <code>QWEN_ASR_API_KEY</code>，本报告与数据文件均未记录明文。</p>
+<h2 id="b">附录 B：口径核对表</h2>
+<table>
+<thead>
+<tr>
+<th>容易混的说法</th>
+<th>本文口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"FTL 356 ms"</td>
+<td>T3 口径，从 <code>TaskStarted</code> 起算</td>
+</tr>
+<tr>
+<td>"首字 397 ms"</td>
+<td>宿主口径，从第一次 <code>feed</code> 起算，含握手与聚合块</td>
+</tr>
+<tr>
+<td>"RTF 1.02"</td>
+<td>end-to-end，被实时喂入节奏锁住，不代表本地慢</td>
+</tr>
+<tr>
+<td>"RSS +4.5 MB"</td>
+<td>冷启动预热，不是泄漏；看稳态 Δ</td>
+</tr>
+<tr>
+<td>"lag 峰值 12"</td>
+<td>与 T1 并行所致；单跑为 4</td>
+</tr>
+<tr>
+<td>"EUL 6.36 s"</td>
+<td>0.5× 上行限速下的欠账补发，不是收尾变慢</td>
+</tr>
+</tbody>
+</table>
+<h2 id="cmermaid">附录 C：分层图源码（mermaid）</h2>
+<pre><code class="language-mermaid">graph TD
+  A[&quot;L0 CI: 单测 82 + 黑盒 9&quot;] --&gt; B[&quot;L1 T1 功能矩阵 15 项&quot;]
+  B --&gt; C[&quot;L2 T3 性能基线 3 轮&quot;]
+  C --&gt; D[&quot;L3 T2 网络层注入&lt;br/&gt;nft drop / tc netem / ss -K&quot;]
+  C --&gt; E[&quot;L3b T2b 代理注入&lt;br/&gt;半开 / close / 慢上行&quot;]
+  C --&gt; F[&quot;L4 探针&lt;br/&gt;帧档 100-192 / 倍率 2x-10x&quot;]
+  C --&gt; G[&quot;L5 宿主模拟&lt;br/&gt;开口 → 首字&quot;]
+  D --&gt; H[&quot;L6 浸泡&lt;br/&gt;10 min / 1 h&quot;]
+  E --&gt; H
+</code></pre>
+</section></main></body></html>

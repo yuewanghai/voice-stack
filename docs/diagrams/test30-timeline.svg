@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="470" viewBox="0 0 1240 470" role="img" aria-label="五个打点与延迟分解">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <marker id="ahg" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#8a94a6"/>
+  </marker>
+
+<style>
+  .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+  .s  { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+  .m  { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+  .cap{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+  .lbl{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  .warn{ font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#b42318; font-weight:600; }
+</style>
+</defs>
+<rect x="0" y="0" width="1240" height="470" fill="#ffffff"/>
+<text x="40" y="46" class="tb" text-anchor="start" font-size="21">图 2　五个打点与延迟分解</text>
+<line x1="90" y1="210" x2="1160" y2="210" stroke="#c9d2e3" stroke-width="2"/>
+<circle cx="120" cy="210" r="6" fill="#2563d8"/>
+<text x="120" y="164" class="m" text-anchor="middle">feed_pcm_ex</text>
+<text x="120" y="182" class="cap" text-anchor="middle">样本进入库</text>
+<line x1="120" y1="198" x2="120" y2="206" stroke="#8a94a6"/>
+<circle cx="330" cy="210" r="6" fill="#2563d8"/>
+<text x="330" y="250" class="m" text-anchor="middle">block_queued</text>
+<text x="330" y="268" class="cap" text-anchor="middle">块进上行队列</text>
+<line x1="330" y1="214" x2="330" y2="224" stroke="#8a94a6"/>
+<circle cx="540" cy="210" r="6" fill="#2563d8"/>
+<text x="540" y="164" class="m" text-anchor="middle">write_done</text>
+<text x="540" y="182" class="cap" text-anchor="middle">write 返回</text>
+<line x1="540" y1="198" x2="540" y2="206" stroke="#8a94a6"/>
+<circle cx="830" cy="210" r="6" fill="#2563d8"/>
+<text x="830" y="250" class="m" text-anchor="middle">first_text</text>
+<text x="830" y="268" class="cap" text-anchor="middle">第一条中间结果</text>
+<line x1="830" y1="214" x2="830" y2="224" stroke="#8a94a6"/>
+<circle cx="1090" cy="210" r="6" fill="#2563d8"/>
+<text x="1090" y="164" class="m" text-anchor="middle">final</text>
+<text x="1090" y="182" class="cap" text-anchor="middle">SENTENCE_FINAL</text>
+<line x1="1090" y1="198" x2="1090" y2="206" stroke="#8a94a6"/>
+<rect x="120.0" y="312" width="326.6" height="40" fill="#dce8fb" stroke="#c9d2e3"/>
+<text x="283.3" y="337" class="s" text-anchor="middle">理论下限 112 / 140 ms</text>
+<rect x="446.6" y="312" width="142.0" height="40" fill="#c7d8f5" stroke="#c9d2e3"/>
+<text x="517.6" y="337" class="s" text-anchor="middle">网络 + 握手摊销</text>
+<rect x="588.6" y="312" width="170.4" height="40" fill="#aec6ef" stroke="#c9d2e3"/>
+<text x="673.8000000000001" y="337" class="s" text-anchor="middle">服务端首帧</text>
+<rect x="759.0" y="312" width="71.0" height="40" fill="#f3d6d0" stroke="#c9d2e3"/>
+<text x="794.5" y="337" class="s" text-anchor="middle">残余抖动</text>
+<text x="120" y="298" class="lbl" text-anchor="start">FTL 分解：只报总时长无法定位问题</text>
+<text x="846" y="337" class="cap" text-anchor="start">→ 首字</text>
+<path d="M1000,360 L1000,350 L1090,350 L1090,360" fill="none" stroke="#2563d8" stroke-width="1.6"/>
+<text x="1045.0" y="378" class="lbl" text-anchor="middle">EUL</text>
+<text x="1100" y="382" class="s" text-anchor="start">flush →</text>
+<text x="1100" y="400" class="s" text-anchor="start">final</text>
+<rect x="40" y="404" width="1160" height="46" rx="10" fill="#f7fafc" stroke="#c9d2e3"/>
+<text x="60" y="421" class="s" text-anchor="start">残余项若超过噪声底，问题在本地队列或调度，不在服务端；soxr_delay() 恒报 0，不作延迟来源。</text>
+<text x="60" y="440" class="s" text-anchor="start">时钟统一 CLOCK_MONOTONIC_RAW；样本域与墙钟域两套轴，只在两端换算，中间不折算。</text>
+</svg>

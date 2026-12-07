@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="680" viewBox="0 0 1320 680" role="img" aria-label="后端与档位决策">
+<defs>
+  <marker id="ah" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+    <path d="M0,0 L10,4 L0,8 Z" fill="#2563d8"/>
+  </marker>
+  <style>
+    .t { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; fill:#111827; }
+    .tb { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:15px; font-weight:600; fill:#111827; }
+    .s { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12.5px; fill:#5b667a; }
+    .m { font-family:'Noto Sans Mono CJK SC','JetBrains Mono',Consolas,monospace; font-size:12px; fill:#33415c; }
+    .cap { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:13px; fill:#5b667a; }
+    .lbl { font-family:'Noto Sans CJK SC','PingFang SC','Microsoft YaHei','Source Han Sans SC',sans-serif; font-size:12px; fill:#2563d8; font-weight:600; }
+  </style>
+</defs>
+<rect x="0" y="0" width="1320" height="680" fill="#ffffff"/>
+
+<rect x="50" y="150" width="190" height="150" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="145" y="184" class="tb" text-anchor="middle">启动探针</text>
+<text x="145" y="212" class="s" text-anchor="middle">OrtGetApiBase → GetApi(22)</text>
+<text x="145" y="234" class="s" text-anchor="middle">libfvad 查 fvad_new</text>
+<text x="145" y="256" class="s" text-anchor="middle">只判"能加载且版本够"</text>
+<rect x="188" y="266" width="46" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="211" y="280" class="m" text-anchor="middle" font-size="11">probe</text>
+
+<rect x="310" y="96" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="130" class="tb" text-anchor="middle">Silero 32ms × 128ms</text>
+<text x="460" y="156" class="s" text-anchor="middle">4 帧/块，整除 ／ 默认首选</text>
+<text x="460" y="178" class="s" text-anchor="middle">block = 2048 样本</text>
+<rect x="576" y="186" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="200" class="m" text-anchor="middle" font-size="11">A</text>
+
+<rect x="310" y="250" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="284" class="tb" text-anchor="middle">Energy × 128ms（同档位）</text>
+<text x="460" y="310" class="s" text-anchor="middle">ORT/模型不可用：只换后端</text>
+<text x="460" y="332" class="s" text-anchor="middle">不发 FRAME_TIER_CHANGED</text>
+<rect x="576" y="340" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="354" class="m" text-anchor="middle" font-size="11">B</text>
+
+<rect x="310" y="404" width="300" height="126" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="460" y="438" class="tb" text-anchor="middle">WebRTC 20ms × 100ms</text>
+<text x="460" y="464" class="s" text-anchor="middle">5 帧/块，整除 ／ 仅 100ms 档</text>
+<text x="460" y="486" class="s" text-anchor="middle">auto+100 或运行期阶梯第二档</text>
+<rect x="576" y="494" width="22" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="587" y="508" class="m" text-anchor="middle" font-size="11">C</text>
+
+<rect x="760" y="150" width="270" height="150" rx="10" fill="#fff8ef" stroke="#e8cfa9" stroke-width="1.4"/>
+<text x="895" y="184" class="tb" text-anchor="middle">运行期降级（仅任务边界）</text>
+<text x="895" y="212" class="s" text-anchor="middle">连续 3 帧超 3ms 预算</text>
+<text x="895" y="234" class="s" text-anchor="middle">或连续 3 次推理返回错误</text>
+<text x="895" y="256" class="s" text-anchor="middle">Silero → WebRTC(100) → Energy</text>
+<rect x="928" y="266" width="48" height="20" rx="6" fill="#fff1dc" stroke="#e8cfa9"/>
+<text x="952" y="280" class="m" text-anchor="middle" font-size="11">degrade</text>
+
+<rect x="1100" y="170" width="180" height="110" rx="10" fill="#f4f7fd" stroke="#c9d2e3" stroke-width="1.4"/>
+<text x="1190" y="204" class="tb" text-anchor="middle">事件告知宿主</text>
+<text x="1190" y="232" class="s" text-anchor="middle">BACKEND_FALLBACK 必发</text>
+<text x="1190" y="254" class="s" text-anchor="middle">FRAME_TIER_CHANGED 改档才发</text>
+<rect x="1166" y="286" width="48" height="20" rx="6" fill="#e8f0ff" stroke="#c3d6ff"/>
+<text x="1190" y="300" class="m" text-anchor="middle" font-size="11">event</text>
+
+<line x1="240" y1="200" x2="308" y2="165" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="252" y="150" class="lbl">ready=1</text>
+<line x1="240" y1="248" x2="308" y2="300" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="252" y="232" class="lbl">ready=0</text>
+<line x1="240" y1="290" x2="308" y2="458" stroke="#2563d8" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="252" y="362" class="lbl">显式 100</text>
+<line x1="610" y1="165" x2="758" y2="210" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<text x="640" y="172" class="lbl">运行中</text>
+<line x1="1030" y1="232" x2="1098" y2="232" stroke="#2563d8" stroke-width="1.8" marker-end="url(#ah)"/>
+<line x1="610" y1="470" x2="700" y2="470" stroke="#b08968" stroke-width="1.6" stroke-dasharray="5 4"/>
+<line x1="700" y1="470" x2="700" y2="300" stroke="#b08968" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="706" y="386" class="s" fill="#b08968">显式 webrtc</text>
+
+<text x="40" y="602" class="cap">Route B：Silero 只配 128ms、WebRTC 只配 100ms，交叉组合配置层直接 2002；160ms 已关闭。</text>
+<text x="40" y="628" class="cap">不产生 "20ms VAD + 128ms 块" 的 6.4 碎片组合：档位永远跟着后端走，降级时要么同档位换后端，要么整组合切换。</text>
+<text x="40" y="654" class="cap">2.0.3：整组合切换后，门控/历史环容量按新帧长重算（3000/100 = 30 块），不再沿用构造期的 23 块。</text>
+</svg>

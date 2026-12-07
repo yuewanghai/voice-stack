@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 4.0 重采样基准测试报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 4.0 重采样基准测试报告</h1>
+  <div class="sub">soxr HQ vs PipeWire resample · 2026-12-06</div>
+  <div class="tags"><span class="tag">基准测试</span><span class="tag">重采样</span><span class="tag">4.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-40">voice-stack 4.0 重采样路径基准测试报告</h1>
+<p><strong>日期</strong> 2026-12-06<br>
+<strong>被测对象</strong> <code>vendored soxr</code>（项目内置，<code>third_party/soxr</code>） vs <code>PipeWire / libspa resample</code>（系统版 1.6.4）<br>
+<strong>对应决议项</strong> 《4.0 定稿方案》§13.1、§10.2；《开发指导》§10<br>
+<strong>测试机</strong> 本机 Linux，PipeWire 1.6.4，48 kHz 主时钟，quantum 256（5.33 ms）</p>
+<hr>
+<h2 id="1">1. 结论</h2>
+<p><strong>建议 4.0 的格式转换默认走 <code>sw</code>（vendored soxr HQ），<code>pw</code> 保留为可选路径但标 experimental，不进默认链路。</strong></p>
+<p>三条依据，按权重排序：</p>
+<table>
+<thead>
+<tr>
+<th>权</th>
+<th>维度</th>
+<th>结果</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>确定性</strong></td>
+<td><code>sw</code> 显著优</td>
+<td><code>pw</code> 的重采样质量由系统 <code>resample.quality</code>（默认 4，范围 0–14，用户可改）+ pulse-server 实现版本决定，且发生在 <code>pipewire-pulse</code> 进程内而非 graph 节点；<code>sw</code> 在进程内、代码锁定、可单测</td>
+</tr>
+<tr>
+<td>2</td>
+<td>质量</td>
+<td>基本打平</td>
+<td>THD 0.0080% vs 0.0023%，差 10 dB；两者都在 16 位量化噪声量级；9 kHz / 14 kHz 混叠两者<strong>均为零残留</strong></td>
+</tr>
+<tr>
+<td>3</td>
+<td>CPU</td>
+<td><code>sw</code> 快 59 倍</td>
+<td>0.011% vs 0.66% 单核 —— 差 59 倍，但绝对值都可忽略，<strong>不构成决策理由</strong></td>
+</tr>
+</tbody>
+</table>
+<p>如果只看质量，原判据（§10.4「8 kHz 以上残留 &lt; −60 dBFS 且文本 diff = 0 → 用 <code>pw</code>」）<strong>会指向 <code>pw</code></strong>——因为两条链路都达标了。本报告认为该判据不完整：它只测了质量，没有把"质量由谁的配置决定"计入。详见 §6。</p>
+<hr>
+<h2 id="2">2. 测试装置</h2>
+<h3 id="21">2.1 统一激励信号</h3>
+<p>三组测试喂同一份输入，避免激励差异污染对比。</p>
+<p><code>/tmp/rbench/src48.raw</code>，48 kHz / mono / s16le，9.0 s，864 000 B：</p>
+<table>
+<thead>
+<tr>
+<th>时间轴（源）</th>
+<th>结构轴</th>
+<th>内容</th>
+<th>测什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0–0.5 s</td>
+<td>—</td>
+<td>静音</td>
+<td>前导保护，容忍录制起点误差</td>
+</tr>
+<tr>
+<td>0.5–2.5 s</td>
+<td>0–2 s</td>
+<td>1 kHz 正弦，幅度 0.5</td>
+<td>THD（2/3/4/5 kHz 谐波）</td>
+</tr>
+<tr>
+<td>2.5–4.5 s</td>
+<td>2–4 s</td>
+<td>9 kHz 正弦，幅度 0.5</td>
+<td>抗混叠：失败会在 7 kHz 出镜像</td>
+</tr>
+<tr>
+<td>4.5–6.5 s</td>
+<td>4–6 s</td>
+<td>14 kHz 正弦，幅度 0.5</td>
+<td>抗混叠：失败会在 2 kHz 出镜像（更严苛）</td>
+</tr>
+<tr>
+<td>7.0 s</td>
+<td>6.5 s</td>
+<td>单样本冲激，幅度 0.9</td>
+<td>时间对齐</td>
+</tr>
+</tbody>
+</table>
+<p>9 kHz 与 14 kHz 都高于 16 kHz 的奈奎斯特（8 kHz），理想输出应为<strong>全零</strong>。这是判据最硬的一项。</p>
+<h3 id="22">2.2 三条链路</h3>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>链路</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A-HQ</td>
+<td><code>bench_soxr 4</code></td>
+<td>项目默认档，<code>SOXR_HQ</code>，256 样本/块喂入，模拟 graph quantum</td>
+</tr>
+<tr>
+<td>A-VHQ</td>
+<td><code>bench_soxr 6</code></td>
+<td>上限档，用于看"多花的算力能换多少质量"</td>
+</tr>
+<tr>
+<td>B</td>
+<td><code>pacat</code> 48k → null-sink / HDMI sink → <code>parec</code> 16k</td>
+<td>走 <code>pipewire-pulse</code>，重采样由系统完成</td>
+</tr>
+</tbody>
+</table>
+<p><strong>重要</strong>：B 组第一轮曾用 <code>pactl module-null-sink</code> 搭虚拟落地端，结果 <code>pw-top</code> 显示该 sink <code>QUANT=0 RATE=0</code>（无硬件时钟，靠 Freewheel 驱动），quantum 被拉到 32 000 样本一次。这种"大块离线"模式测出的 CPU 与延迟都不代表实时场景，<strong>该批数据已废弃</strong>。最终 B 组数据取自 <strong>HDMI 真实 ALSA 设备</strong>（<code>QUANT=2048 / 48 kHz</code>，正常实时时钟）。</p>
+<h3 id="23">2.3 测量手段</h3>
+<ul>
+<li>质量：Goertzel 单频能量检测（本机无 numpy/scipy）。窗长 1.6 s，1 kHz 段取 0.7–2.3 s（源轴），避开段边界瞬态。</li>
+<li>CPU：<code>/proc/&lt;pid&gt;/task/*/schedstat</code> 纳秒累加，45 s 音频（5 轮），并减去 48k→48k 无重采样对照的基线。</li>
+<li>对齐：按冲激峰值定位，<code>offset = 0.8 s</code>（B 组为"先录后播"，录制比播放早 0.8 s 起）。</li>
+</ul>
+<hr>
+<h2 id="3">3. 质量结果</h2>
+<p><code>dBFS</code> 均以输入正弦幅度 0.5（= 16 383 LSB）为 0 dB 参考。</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>soxr HQ (q=4)</th>
+<th>soxr VHQ (q=6)</th>
+<th>PipeWire (quality=4)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 kHz 基波</td>
+<td>0.0 dBFS</td>
+<td>0.0</td>
+<td>0.0</td>
+</tr>
+<tr>
+<td><strong>THD</strong></td>
+<td><strong>0.0023 %（−92.6 dBc）</strong></td>
+<td>0.0023 %</td>
+<td><strong>0.0080 %（−82.0 dBc）</strong></td>
+</tr>
+<tr>
+<td>2 kHz 谐波</td>
+<td>数值零</td>
+<td>数值零</td>
+<td>−88 dBFS</td>
+</tr>
+<tr>
+<td>3 kHz 谐波</td>
+<td>−92.7 dBFS</td>
+<td>−92.7</td>
+<td>−91 dBFS</td>
+</tr>
+<tr>
+<td>4 kHz 谐波</td>
+<td>数值零</td>
+<td>数值零</td>
+<td>−88 dBFS</td>
+</tr>
+<tr>
+<td>5 kHz 谐波</td>
+<td>−110.6 dBFS</td>
+<td>−110.6</td>
+<td>−86 dBFS</td>
+</tr>
+<tr>
+<td><strong>9 kHz → 7 kHz 镜像</strong></td>
+<td><strong>零</strong></td>
+<td>零</td>
+<td><strong>零</strong></td>
+</tr>
+<tr>
+<td><strong>14 kHz → 2 kHz 镜像</strong></td>
+<td><strong>零</strong></td>
+<td>零</td>
+<td><strong>零</strong></td>
+</tr>
+<tr>
+<td>9 kHz 段全带 RMS</td>
+<td>零</td>
+<td>零</td>
+<td>零</td>
+</tr>
+<tr>
+<td>14 kHz 段全带 RMS</td>
+<td>零</td>
+<td>零</td>
+<td>零</td>
+</tr>
+</tbody>
+</table>
+<p>读法：</p>
+<ul>
+<li>「数值零」= Goertzel 输出被 clamp 到 1e−12（−324.3 dBFS 是 clamp 值）。s16 输出下这意味着该分量 &lt; 0.5 LSB，即彻底不存在，而非"很小"。</li>
+<li>soxr 唯一的实测量化残差在 3 kHz（−92.7 dBFS），等于 16 位量化噪声底。</li>
+<li>PW 的谐波抬到 −86 ~ −91 dBFS，比 soxr 高 4–10 dB，仍是 16 位噪声量级。</li>
+<li><strong>抗混叠两者都完美</strong>：9 kHz / 14 kHz 输入经 48k→16k 后整段为 0。这一项没有区分度。</li>
+</ul>
+<p><strong>质量判断</strong>：0.008 % 的 THD 对 16 kHz 语音 ASR 完全无感（人耳可闻阈值在 0.1 %–1 % 量级，ASR 的声学模型对 −40 dB 以下的失真基本不敏感）。质量项<strong>不构成否决理由</strong>。</p>
+<p><strong>A-VHQ 的结论</strong>：多花 4.4 倍 CPU（1.02 ms → 4.47 ms）换来的质量提升<strong>在本次测试里测不出来</strong>（主要指标完全相同）。4.0 没有理由用 VHQ。</p>
+<hr>
+<h2 id="4-cpu">4. CPU 与延迟</h2>
+<h3 id="41-cpu">4.1 CPU</h3>
+<p>45 s 音频，<code>schedstat</code> 纳秒累加，已扣基线：</p>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>CPU 时间</th>
+<th>RTF（相对 45 s）</th>
+<th>占单核</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>soxr HQ</td>
+<td>5.09 ms</td>
+<td>0.000113</td>
+<td>0.011 %</td>
+</tr>
+<tr>
+<td>soxr VHQ</td>
+<td>22.3 ms</td>
+<td>0.000496</td>
+<td>0.050 %</td>
+</tr>
+<tr>
+<td>PipeWire 48k→16k（增量）</td>
+<td>298.9 ms</td>
+<td>0.00664</td>
+<td>0.66 %</td>
+</tr>
+</tbody>
+</table>
+<p>B 组的算法：<code>(pipewire 298.9 + pulse 374.9) − (pipewire 159.1 + pulse 215.8)</code>，即"录 16k"减去"录 48k（无重采样）"的同链路基线，把 pulse 协议传输与 ALSA 开销扣掉。</p>
+<p><strong>soxr HQ 比 PipeWire 快约 59 倍</strong>（298.9 / 5.09）。</p>
+<p>但这个差距不改变决策：0.66 % 单核对一个输入法前端毫无压力，soxr 的 0.011 % 也没有可感知收益。<strong>性能不是取舍点，确定性才是。</strong></p>
+<h3 id="42">4.2 延迟</h3>
+<table>
+<thead>
+<tr>
+<th>组</th>
+<th>冲激对齐偏差</th>
+<th>可比较性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>soxr HQ</td>
+<td>0.0 ms（±1 样本内）</td>
+<td>只反映"输出时间轴是否线性"，未单独分离群延迟</td>
+</tr>
+<tr>
+<td>PipeWire</td>
+<td>+53.4 ms</td>
+<td><strong>不可用于比较</strong>：该值主要来自 <code>pacat</code>/<code>parec</code> 的默认 buffer（<code>--latency</code> 缺省 100 ms），不代表 ASR 采集场景</td>
+</tr>
+</tbody>
+</table>
+<p>延迟项本次<strong>不下结论</strong>。真实端到端延迟应在采集层落地后用 <code>pre-roll 320 ms</code> 覆盖窗口实测，届时以 <code>feed_pcm</code> 首帧时间戳与设备 <code>hw_ptr</code> 之差为准。</p>
+<p>顺便记录一个观测：<code>resample.prefill</code> 默认 <code>true</code>，意味着 PipeWire 在启动重采样时会<strong>预填一段静音</strong>以抹平启动瞬态——这段静默会计入首帧延迟，在按键即说的场景里是纯损耗。</p>
+<hr>
+<h2 id="5">5. 机制探测</h2>
+<h3 id="51-pipewire">5.1 PipeWire 用的什么重采样器</h3>
+<p><code>pw-dump</code> 中该 param 的定义：</p>
+<pre><code>name: &quot;resample.quality&quot;
+description: &quot;Resample Quality&quot;
+type: { &quot;default&quot;: 4, &quot;min&quot;: 0, &quot;max&quot;: 14 }
+</code></pre>
+<p>系统配置 <code>/usr/share/pipewire/client.conf</code>、<code>pipewire.conf</code> 里 <code>#resample.quality = 4</code> 处于<strong>注释态</strong>，即取内置默认 4。</p>
+<p>实现是 libspa 的 <code>resample-native</code>（多相 sinc 插值），quality 控制滤波器长度与过采样因子，0–14 共 15 档。</p>
+<p><strong>这 15 档是系统级配置，不是每任务参数</strong>。用户改一次 <code>~/.config/pipewire/</code> 就影响全局；PipeWire 升级也可能改变映射。这是 §1 里"确定性"那条的实际含义。</p>
+<h3 id="52">5.2 重采样发生在哪个进程</h3>
+<p><code>pw-top</code> 全程<strong>没有出现 <code>audioresample</code> 节点</strong>，只有：</p>
+<pre><code>R   63  2048  48000  ...  S32LE 2 48000  alsa_output.pci-....hdmi-stereo-extra3
+R  143 32000  16000  ...  S16LE 1 16000  + parec
+</code></pre>
+<p>即 48k 的 sink 与 16k 的 stream 直接相连，转换在 <code>pipewire-pulse</code> 进程内完成（<code>schedstat</code> 里 pulse 的增量高于 pipewire 主进程，也印证这点）。</p>
+<p>含义：<strong>用 <code>pw</code> 就等于把格式转换外包给一个你无法观测、无法单测、无法按任务设参的第三方进程</strong>。出问题时只能通过"听起来对不对"判断。</p>
+<h3 id="53-sink">5.3 一个陷阱：虚拟 sink 不能用来测实时性能</h3>
+<p><code>pactl module-null-sink</code> 建出来的 sink 没有硬件时钟，<code>pw-top</code> 显示 <code>QUANT=0 RATE=0</code>，靠 Freewheel 驱动，一次处理 32 000 样本。这种模式下：</p>
+<ul>
+<li>测出的 CPU 偏小（大块批处理利于向量化）</li>
+<li>时间轴不真实（quantum 不是 5.33 ms）</li>
+<li>首帧延迟完全失真</li>
+</ul>
+<p><strong>后续任何人复跑这套基准，必须用真实 ALSA 设备</strong>，否则数据会被系统性低估。</p>
+<hr>
+<h2 id="6">6. 判据修订建议</h2>
+<p>原 §10.4 判据：</p>
+<blockquote>
+<p>8 kHz 以上残留 &lt; −60 dBFS 且两条链路文本 diff = 0 → 采用 <code>pw</code>；任一不达标 → 用 <code>sw</code></p>
+</blockquote>
+<p>本次实测两条链路<strong>都通过</strong>了质量判据。若机械执行，结论是"用 <code>pw</code>"。但报告建议<strong>改成 <code>sw</code></strong>，理由是判据漏了三项：</p>
+<table>
+<thead>
+<tr>
+<th>漏项</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未约束"质量由谁配置"</td>
+<td>用户改 <code>resample.quality</code> 或升级 PipeWire，质量可能在无人察觉时劣化</td>
+</tr>
+<tr>
+<td>未约束"转换在哪执行"</td>
+<td>转换在 <code>pipewire-pulse</code> 内，故障不可观测、不可单测</td>
+</tr>
+<tr>
+<td>未计入 <code>resample.prefill</code></td>
+<td>启动预填静音直接吃首帧延迟，按键即说场景是纯损耗</td>
+</tr>
+</tbody>
+</table>
+<p><strong>建议的新判据（写入 §10.2）</strong>：</p>
+<blockquote>
+<p>默认 <code>format_convert = "sw"</code>（vendored soxr HQ）。<code>"pw"</code> 仅在以下条件同时成立时启用：宿主已强制锁定 <code>resample.quality ≥ 10</code> 且拒绝链接 soxr；并且 <code>resample.prefill</code> 已置 false。启用时须在 <code>stats</code> 里上报协商结果，便于事后归因。</p>
+</blockquote>
+<p>注意这不是"质量不够所以不用 pw"——质量够。是"质量不受我们控制，所以不用"。</p>
+<hr>
+<h2 id="7">7. 复现</h2>
+<pre><code class="language-bash"># A 组：soxr
+cd &quot;/home/yuewanghai/Documents/Voice stack/work/vs300/tools/resample_bench&quot;
+sh build.sh                                  # 产物 /tmp/rbench/bench_soxr
+python3 -c &quot;...&quot;                             # 生成 /tmp/rbench/src48.raw（见 §2.1）
+/tmp/rbench/bench_soxr 4 /tmp/rbench/soxr_q4.raw /tmp/rbench/src48.raw
+python3 analyze.py /tmp/rbench/soxr_q4.raw &quot;soxr HQ&quot;
+
+# B 组：PipeWire（必须真实 ALSA 设备，不要用 module-null-sink）
+export XDG_RUNTIME_DIR=/run/user/1000
+SINK=alsa_output.pci-0000_03_00.1.hdmi-stereo-extra3
+ORIG=$(pactl get-default-sink); pactl set-default-sink &quot;$SINK&quot;
+timeout 13 parec --device=@DEFAULT_MONITOR@ --rate=16000 --channels=1 \
+  --format=s16le --raw &gt; /tmp/rbench/hdmi16.raw &amp;
+sleep 0.8
+pacat --playback --rate=48000 --channels=1 --format=s16le --raw /tmp/rbench/src48.raw
+pactl set-default-sink &quot;$ORIG&quot;
+
+# CPU：schedstat 纳秒累加
+SST(){ s=0; for f in /proc/$1/task/*/schedstat; do s=$((s+$(awk '{print $1}' $f))); done; echo $s; }
+</code></pre>
+<p>产物留存：<code>/tmp/rbench/{src48,soxr_q4,soxr_q6,hdmi16}.raw</code>，脚本在 <code>tools/resample_bench/{bench_soxr.c,build.sh,analyze.py}</code>。</p>
+<hr>
+<h2 id="8">8. 局限</h2>
+<ol>
+<li><strong>只测了单声道</strong>。双声道（麦克风阵列）下 <code>sw</code> 的成本线性翻倍，<code>pw</code> 的增量未知。</li>
+<li><strong>B 组的 CPU 含 pulse 协议开销</strong>。扣基线已尽量消除，但 16k 与 48k 的传输量不同，"增量"里仍可能混入少量非重采样成本。数量级结论（快 59 倍、绝对 0.66 %）不受影响。</li>
+<li><strong>延迟未测准</strong>。<code>pacat</code>/<code>parec</code> 的默认 buffer 掩盖了重采样器本身的群延迟。该值对 4.0 的 <code>pre-roll 320 ms</code> 判据影响不大，但需要在采集层落地后实测。</li>
+<li><strong>只测了 PipeWire 1.6.4 默认档</strong>。quality 5–14 未测，理论上能追平甚至超越 soxr HQ，但那需要改系统配置，与"确定性"前提冲突——测了也不能用。</li>
+<li><strong>未测长时间稳定性</strong>（如 1 小时连续转换的温度/降频影响）。soxr 的 RTF 0.011 % 余量足够大，风险低。</li>
+</ol>
+</section></main></body></html>
