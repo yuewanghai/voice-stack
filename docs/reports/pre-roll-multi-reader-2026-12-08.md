@@ -128,7 +128,7 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 
 用户提出的快速重按规则：旧会话 `tail=0`，新会话 `pre=0`，在 release/press 处直接切开。另加一个 bridge 变体：`tail=0`，`pre = press - release`（本例 60 ms），让两头刚好在 release 处相接，不留 60 ms 空隙。
 
-复测条件：旧会话从 `0` 到 `release`，新会话从 `press - pre` 到结尾；`release=4100 ms`、`press=4160 ms`。下表的 `norm_err` 计入插入、删除、替换，按 `max(ref, hyp)` 归一化；`cov` 是参考字符被覆盖的比例。`正常` 是 `tail=256 / pre=256`。
+复测条件：旧会话从 `0` 到 `release`，新会话从 `press - pre` 到结尾；`release=4100 ms`、`press=4160 ms`。下表的 `norm_err` 计入插入、删除、替换，按 `max(ref, hyp)` 归一化；`cov` 是参考字符被覆盖的比例。`正常` 是 `tail=256 / pre=256`。这批结果每条配置各自重跑了一次 full 转写，跨行 `norm_err` 只能看趋势，不能严格横向比较；共享同一参考的 11 条复核见 3.4。
 
 | 录音 | 方案 | 拼接文本 | norm_err | cov | 现象 |
 | --- | --- | --- | ---: | ---: | --- |
@@ -146,7 +146,28 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 - `tail=0 / pre=0` **有时更好，有时更差**。切点落在句边界或静音时（`e2668b1c`、`real_183111`）能消掉重复；切点落在词内部时（`08d2b1d0` 的“比如”）两路 ASR 仍会各自重建同一个词，split 没有解决问题。
 - `pre=0` 会把 `press-release` 的 60 ms 悬空。把 `pre` 设成实际 gap（bridge）更合理：旧会话到 release 为止，新会话从 release 开始，窗口首尾相接，不重复也不漏掉 gap。`56a38f6d` 就是这个变体下唯一做到 `norm_err=0、cov=1.0` 的样本。
 - bridge 仍不能防止“词跨切点”被两路 ASR 同时重建；要彻底解决，切点需要吸附到静音/词边界，或者保留一个很小的文本重叠保护。仅靠 `tail=0 / pre=0` 不是通用解。
-- 因此快速重按的规则可以改成：**`tail=0`，`pre = press - release`（实际事件时间差），其他情况仍用正常 `tail/pre`**；不要直接把 `pre` 也设成 0。
+- 这 4 条小样本曾让 bridge 看起来更稳，但 11 条共享参考复核推翻了这一点：bridge 对 split 0 胜 2 负。最终规则改为 **`tail=0 / pre=0`，其他情况仍用正常 `tail/pre`**；`pre=0` 留下的 60 ms 空隙不再回捞，避免把尾音和半字送进新句。
+
+### 3.4 11 条录音复核：split 略优，bridge 被否
+
+为避免“每条配置各自重跑 full”带来的参考偏差，新增 `tools/rapid_repress_matrix.py`：每条录音只转写一次 full，三套策略共用同一参考；旧窗口固定 `release-5000 → release+tail`，新窗口固定 `press-pre → 结尾`。条件与 3.3 相同：`lead=100 ms`、`release=key+2000 ms`、`gap=60 ms`。
+
+| 方案 | n | 平均 norm_err | 平均 cov | 相对正常：胜/负/平 |
+| --- | ---: | ---: | ---: | --- |
+| 正常 `256/256` | 11 | 0.1065 | 0.9556 | — |
+| split `0/0` | 11 | **0.0946** | 0.9556 | 2 / 1 / 8 |
+| bridge `0/60` | 11 | 0.1198 | 0.9495 | 1 / 3 / 7 |
+
+bridge 相对 split：0 胜、2 负，没有任何一条更好。原因是 `pre=60` 会把 release→press 的 60 ms 一起送进新会话，这段音频可能是尾音、环境声或半个字；ASR 会把它当成新句开头，产生 false start。几个典型样本：
+
+- `8386851c`：正常 `…然后我再提我下。提我下一步…` 重复“提我”，`norm_err=0.1034`；split 和 bridge 都是 `…然后我再提。我下一步…`，`norm_err=0`。
+- `f29df4d9`：正常和 split 都完整，bridge 新句多出一个“嗯”，`norm_err=0.0769`。
+- `1c44a265`：正常 `0.2667`，split `0.2`，bridge `0.4`；bridge 把新句开头识别成“子旭”，比 split 更差。
+- `9ec03681`：正常 `0.2105`，split 和 bridge 都是 `0.25`；split 多出一个“就”。
+
+结论：**快速重按最终采用 split，不采用 bridge。** split 的平均误差比正常低 0.0119（约 11% 相对改善），覆盖不变；但它只是“略好”，11 条里 8 条打平、1 条变差，不是强收益。bridge 的“补齐 gap”在 60 ms 这种极短间隙上收益不稳定，反而引入 false start，应当放弃。
+
+实现上还有一个约束：当前 capture 的 `tail_ms / preroll_ms` 是 create 时的全局配置，没有 per-session 参数。要只对“快速重按”这一路生效，需要给 `begin/end` 增加一次性 trim 参数或增加 setter；不能直接把全局 `tail/preroll` 改成 0，否则正常松键也会失去尾音回捞。
 
 ## 四、成本
 
@@ -195,7 +216,7 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 
 我的判断从“先别做裸双 cursor”调整为：**先按 256/256 跑 5–10 条真实录音；如果最大重复不超过一个词，可以接受裸双 cursor 并上线观察；如果出现整句级重复，再加文本层裁剪。** 不需要为了“润色”额外设计一套跨 WebSocket 的文本合并协议。
 
-快速重按可以单独走 bridge：**`tail=0`，`pre=press-release`**，其他情况保留正常 `tail/pre`。这次 4 条录音里 bridge 在 2 条上消掉重复且不丢字，在 1 条上仍因“词跨切点”重复，在 1 条上与正常方案等价。它比 `tail=0 / pre=0` 稳，因为不会漏掉 release→press 的 gap；但它不是“按截点切就一定干净”的证明。
+快速重按最终走 **split：`tail=0 / pre=0`**，其他情况保留正常 `tail/pre`。11 条共享参考的复核里，split 平均 `norm_err=0.0946`，正常 `0.1065`，bridge `0.1198`；split 对正常 2 胜 1 负 8 平，bridge 对 split 0 胜 2 负。收益是“略好”而不是“明显更好”，且 8 条打平；落地时更适合作为快速重按专用分支，不要改全局配置。
 
 ### 5.3 现在不该做的
 
@@ -224,7 +245,14 @@ python3 tools/pre_roll_study.py \
   --release-at-ms 2000 --press-gap-ms 50 --tail-ms 256 \
   --json-out /tmp/multi_real.json
 
-# 3) ring
+# 3) 快速重按：normal / split / bridge 共享同一参考
+python3 tools/rapid_repress_matrix.py \
+  --wavs \
+    /home/yuewanghai/.local/share/OpenLess/recordings/f29df4d9-bfe5-4b69-aa37-94e66b216b4e.wav \
+    /home/yuewanghai/.local/share/OpenLess/recordings/8386851c-9660-4c3f-9c96-71254a121fa0.wav \
+  --json-out /tmp/rapid_repress_matrix.json --concurrency 4
+
+# 4) ring
 python3 tools/ring_multi_reader_bench.py --seconds 120 --ring-ms 8192 \
   --json-out /tmp/ring_multi_reader.json
 cd src/capture

@@ -44,7 +44,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <header class="hero">
   <h1>pre-roll 与 multi-reader 离线验证</h1>
   <div class="sub">2026-12-08 · voice-stack 5.0</div>
-  <div class="tags"><span class="tag">pre-roll</span><span class="tag">multi-reader</span><span class="tag">离线验证</span></div>
+  <div class="tags"><span class="tag">pre-roll</span><span class="tag">multi-reader</span><span class="tag">离线验证</span><span class="tag">快速重按</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="pre-roll-multi-reader">pre-roll 与 multi-reader 离线验证报告</h1>
@@ -228,7 +228,7 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <p>短 tail 更容易被完整重复。若直接上线双 cursor，用户会看到“对。对可以支持。”这种拼接。</p>
 <h3 id="33-tail0-pre0-bridge">3.3 快速重按：<code>tail=0 / pre=0</code> 与 bridge 方案</h3>
 <p>用户提出的快速重按规则：旧会话 <code>tail=0</code>，新会话 <code>pre=0</code>，在 release/press 处直接切开。另加一个 bridge 变体：<code>tail=0</code>，<code>pre = press - release</code>（本例 60 ms），让两头刚好在 release 处相接，不留 60 ms 空隙。</p>
-<p>复测条件：旧会话从 <code>0</code> 到 <code>release</code>，新会话从 <code>press - pre</code> 到结尾；<code>release=4100 ms</code>、<code>press=4160 ms</code>。下表的 <code>norm_err</code> 计入插入、删除、替换，按 <code>max(ref, hyp)</code> 归一化；<code>cov</code> 是参考字符被覆盖的比例。<code>正常</code> 是 <code>tail=256 / pre=256</code>。</p>
+<p>复测条件：旧会话从 <code>0</code> 到 <code>release</code>，新会话从 <code>press - pre</code> 到结尾；<code>release=4100 ms</code>、<code>press=4160 ms</code>。下表的 <code>norm_err</code> 计入插入、删除、替换，按 <code>max(ref, hyp)</code> 归一化；<code>cov</code> 是参考字符被覆盖的比例。<code>正常</code> 是 <code>tail=256 / pre=256</code>。这批结果每条配置各自重跑了一次 full 转写，跨行 <code>norm_err</code> 只能看趋势，不能严格横向比较；共享同一参考的 11 条复核见 3.4。</p>
 <table>
 <thead>
 <tr>
@@ -312,8 +312,53 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li><code>tail=0 / pre=0</code> <strong>有时更好，有时更差</strong>。切点落在句边界或静音时（<code>e2668b1c</code>、<code>real_183111</code>）能消掉重复；切点落在词内部时（<code>08d2b1d0</code> 的“比如”）两路 ASR 仍会各自重建同一个词，split 没有解决问题。</li>
 <li><code>pre=0</code> 会把 <code>press-release</code> 的 60 ms 悬空。把 <code>pre</code> 设成实际 gap（bridge）更合理：旧会话到 release 为止，新会话从 release 开始，窗口首尾相接，不重复也不漏掉 gap。<code>56a38f6d</code> 就是这个变体下唯一做到 <code>norm_err=0、cov=1.0</code> 的样本。</li>
 <li>bridge 仍不能防止“词跨切点”被两路 ASR 同时重建；要彻底解决，切点需要吸附到静音/词边界，或者保留一个很小的文本重叠保护。仅靠 <code>tail=0 / pre=0</code> 不是通用解。</li>
-<li>因此快速重按的规则可以改成：<strong><code>tail=0</code>，<code>pre = press - release</code>（实际事件时间差），其他情况仍用正常 <code>tail/pre</code></strong>；不要直接把 <code>pre</code> 也设成 0。</li>
+<li>这 4 条小样本曾让 bridge 看起来更稳，但 11 条共享参考复核推翻了这一点：bridge 对 split 0 胜 2 负。最终规则改为 <strong><code>tail=0 / pre=0</code>，其他情况仍用正常 <code>tail/pre</code></strong>；<code>pre=0</code> 留下的 60 ms 空隙不再回捞，避免把尾音和半字送进新句。</li>
 </ul>
+<h3 id="34-11-split-bridge">3.4 11 条录音复核：split 略优，bridge 被否</h3>
+<p>为避免“每条配置各自重跑 full”带来的参考偏差，新增 <code>tools/rapid_repress_matrix.py</code>：每条录音只转写一次 full，三套策略共用同一参考；旧窗口固定 <code>release-5000 → release+tail</code>，新窗口固定 <code>press-pre → 结尾</code>。条件与 3.3 相同：<code>lead=100 ms</code>、<code>release=key+2000 ms</code>、<code>gap=60 ms</code>。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">平均 norm_err</th>
+<th style="text-align: right;">平均 cov</th>
+<th>相对正常：胜/负/平</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正常 <code>256/256</code></td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">0.1065</td>
+<td style="text-align: right;">0.9556</td>
+<td>—</td>
+</tr>
+<tr>
+<td>split <code>0/0</code></td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;"><strong>0.0946</strong></td>
+<td style="text-align: right;">0.9556</td>
+<td>2 / 1 / 8</td>
+</tr>
+<tr>
+<td>bridge <code>0/60</code></td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">0.1198</td>
+<td style="text-align: right;">0.9495</td>
+<td>1 / 3 / 7</td>
+</tr>
+</tbody>
+</table>
+<p>bridge 相对 split：0 胜、2 负，没有任何一条更好。原因是 <code>pre=60</code> 会把 release→press 的 60 ms 一起送进新会话，这段音频可能是尾音、环境声或半个字；ASR 会把它当成新句开头，产生 false start。几个典型样本：</p>
+<ul>
+<li><code>8386851c</code>：正常 <code>…然后我再提我下。提我下一步…</code> 重复“提我”，<code>norm_err=0.1034</code>；split 和 bridge 都是 <code>…然后我再提。我下一步…</code>，<code>norm_err=0</code>。</li>
+<li><code>f29df4d9</code>：正常和 split 都完整，bridge 新句多出一个“嗯”，<code>norm_err=0.0769</code>。</li>
+<li><code>1c44a265</code>：正常 <code>0.2667</code>，split <code>0.2</code>，bridge <code>0.4</code>；bridge 把新句开头识别成“子旭”，比 split 更差。</li>
+<li><code>9ec03681</code>：正常 <code>0.2105</code>，split 和 bridge 都是 <code>0.25</code>；split 多出一个“就”。</li>
+</ul>
+<p>结论：<strong>快速重按最终采用 split，不采用 bridge。</strong> split 的平均误差比正常低 0.0119（约 11% 相对改善），覆盖不变；但它只是“略好”，11 条里 8 条打平、1 条变差，不是强收益。bridge 的“补齐 gap”在 60 ms 这种极短间隙上收益不稳定，反而引入 false start，应当放弃。</p>
+<p>实现上还有一个约束：当前 capture 的 <code>tail_ms / preroll_ms</code> 是 create 时的全局配置，没有 per-session 参数。要只对“快速重按”这一路生效，需要给 <code>begin/end</code> 增加一次性 trim 参数或增加 setter；不能直接把全局 <code>tail/preroll</code> 改成 0，否则正常松键也会失去尾音回捞。</p>
 <h2 id="_3">四、成本</h2>
 <h3 id="41-ring">4.1 ring 容量与读写</h3>
 <p>8192 ms @16k/mono/s16：</p>
@@ -351,7 +396,7 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li><strong>单 cursor 延迟接管</strong>：旧 cursor 读到 <code>press</code>，新会话从 <code>press</code> 开始；没有 pre-roll 回捞，代价是新句开头可能缺字，等于回到当前问题。</li>
 </ul>
 <p>我的判断从“先别做裸双 cursor”调整为：<strong>先按 256/256 跑 5–10 条真实录音；如果最大重复不超过一个词，可以接受裸双 cursor 并上线观察；如果出现整句级重复，再加文本层裁剪。</strong> 不需要为了“润色”额外设计一套跨 WebSocket 的文本合并协议。</p>
-<p>快速重按可以单独走 bridge：<strong><code>tail=0</code>，<code>pre=press-release</code></strong>，其他情况保留正常 <code>tail/pre</code>。这次 4 条录音里 bridge 在 2 条上消掉重复且不丢字，在 1 条上仍因“词跨切点”重复，在 1 条上与正常方案等价。它比 <code>tail=0 / pre=0</code> 稳，因为不会漏掉 release→press 的 gap；但它不是“按截点切就一定干净”的证明。</p>
+<p>快速重按最终走 <strong>split：<code>tail=0 / pre=0</code></strong>，其他情况保留正常 <code>tail/pre</code>。11 条共享参考的复核里，split 平均 <code>norm_err=0.0946</code>，正常 <code>0.1065</code>，bridge <code>0.1198</code>；split 对正常 2 胜 1 负 8 平，bridge 对 split 0 胜 2 负。收益是“略好”而不是“明显更好”，且 8 条打平；落地时更适合作为快速重按专用分支，不要改全局配置。</p>
 <h3 id="53">5.3 现在不该做的</h3>
 <ul>
 <li>不要把“各自润色”当成去重；它不会消除跨会话重复。</li>
@@ -377,7 +422,14 @@ python3 tools/pre_roll_study.py \
   --release-at-ms 2000 --press-gap-ms 50 --tail-ms 256 \
   --json-out /tmp/multi_real.json
 
-# 3) ring
+# 3) 快速重按：normal / split / bridge 共享同一参考
+python3 tools/rapid_repress_matrix.py \
+  --wavs \
+    /home/yuewanghai/.local/share/OpenLess/recordings/f29df4d9-bfe5-4b69-aa37-94e66b216b4e.wav \
+    /home/yuewanghai/.local/share/OpenLess/recordings/8386851c-9660-4c3f-9c96-71254a121fa0.wav \
+  --json-out /tmp/rapid_repress_matrix.json --concurrency 4
+
+# 4) ring
 python3 tools/ring_multi_reader_bench.py --seconds 120 --ring-ms 8192 \
   --json-out /tmp/ring_multi_reader.json
 cd src/capture
