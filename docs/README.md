@@ -25,6 +25,7 @@ scope: <模块/范围>
 | `design/atlas-guideline.md` | design | Architecture Atlas 设计稿指导方针：语义缩放、统一表达语言、模块页模板、ASR 状态机页规范、交互与验收 |
 | `design/rapid-repress-slot-pool.md` | current | 快速重按槽位池：真实 ready、三槽、异步收尾、tail 接管与实测边界 |
 | `reports/rapid-repress-2026-12-08.md` | current | 第一批/第二批/第三批对比测试报告：改前改后矩阵、修复项与剩余风险 |
+| `reports/pre-roll-multi-reader-2026-12-08.md` | current | pre-roll 与 multi-reader 离线验证：脚本、真实录音结果、ring/常开流成本与取舍 |
 | `atlas/README.md` | current | Atlas V1 数据模型、层级视图、交互、构建校验与验收 |
 | `atlas/index.html` | current | 可交互 Architecture Atlas 单页 |
 | `atlas/atlas.yaml` | current | Atlas 唯一手写数据源 |

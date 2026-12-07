@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>pre-roll 与 multi-reader 离线验证</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>pre-roll 与 multi-reader 离线验证</h1>
+  <div class="sub">2026-12-08 · voice-stack 5.0</div>
+  <div class="tags"><span class="tag">pre-roll</span><span class="tag">multi-reader</span><span class="tag">离线验证</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="pre-roll-multi-reader">pre-roll 与 multi-reader 离线验证报告</h1>
+<h2 id="_1">结论</h2>
+<ol>
+<li><strong>pre-roll 有正收益，但当前 256 ms 不是“足够”的窗口。</strong> 在三条已有录音上，按键前已经开始说话的场景里，0 ms 会丢开头；256 ms 只能补回一部分；512 ms 明显改善；1024 ms 在两条长录音上都恢复到了整句。是否把默认值从 256 提到 512/1024，取决于产品更在意“首字完整”还是“回捞窗口尽量短”。pre-roll 本身不增加首字延迟，主要成本是 ring 保留更久。</li>
+<li><strong>multi-reader 的收益明确，但不能只加两个读指针。</strong> 旧 tail 与新 pre-roll 重叠是必然的：真实录音上旧 tail “数据库的一个报表。”与新句开头“一个报表，那么……”重叠 4 个字，占旧 tail 的 50%、新句的 16.7%；另一条录音上旧 tail “对。”被新句“对可以支持。”完整重复。没有 overlap/dedup 策略时，multi-reader 会把“旧尾字截断”换成“旧尾字重复上屏”。</li>
+<li><strong>资源成本很低，不是 blocking 因素。</strong> 8192 ms ring 只有 262,144 字节（256 KB）；Rust <code>Ring</code> 微基准单读约 2.8 µs/音频秒，双读约 3.3 µs/音频秒；常开 16k/mono 流用 <code>pw-record</code> 采样 10 s，峰值 RSS 约 10.4 MB，CPU 约 6 个 tick（约 60 ms/10 s，0.6% 单核）。真正的风险在文本正确性和 cursor 生命周期，不在内存或吞吐。</li>
+<li><strong>脚本已经可复用，但还没有改生产代码。</strong> 本报告只验证方案；<code>src/capture</code> 的 <code>active</code> 三层语义、常开 ring、双 cursor 都未落地。</li>
+</ol>
+<h2 id="_2">一、测试脚本</h2>
+<h3 id="1-toolspre_roll_studypy">1. <code>tools/pre_roll_study.py</code></h3>
+<p>离线加载 WAV，转 16k/mono，自动找有声段，前面补 1 s 静音，在“语音起点 + lead_ms”处设按键 marker。然后按 <code>preroll_ms</code> 切片送 Qwen-ASR，比较整句 CER/相似度。</p>
+<pre><code class="language-bash">set -a &amp;&amp; source config/local.env &amp;&amp; set +a
+export DASHSCOPE_API_KEY=&quot;${QWEN_ASR_API_KEY}&quot;
+python3 tools/pre_roll_study.py \
+  --wav /path/to/recording.wav \
+  --mode pre-roll \
+  --lead-ms 100 \
+  --prerolls 0,256,512,1024 \
+  --json-out /tmp/pre_roll.json
+</code></pre>
+<p><code>--mode multi</code> 会模拟旧会话 release、新会话 press，旧 cursor 取 <code>[release-old_context, release+tail]</code>，新 cursor 取 <code>[press-preroll, end]</code>，分别送两个 ASR 任务，输出两段文本的重叠字符数和比例。</p>
+<h3 id="2-toolsring_multi_reader_benchpy">2. <code>tools/ring_multi_reader_bench.py</code></h3>
+<p>Python 字节级代理基准，比较 baseline / single / dual_shared / dual_queues 的写入、读取、额外拷贝和 Python 峰值内存。它只用于相对关系，绝对值看 Rust 微基准。</p>
+<h3 id="3-srccaptureexamplesring_benchrs">3. <code>src/capture/examples/ring_bench.rs</code></h3>
+<p>直接使用生产 <code>Ring</code>，在 8192 ms 容量下跑 120 s 音频：</p>
+<pre><code class="language-bash">cd src/capture
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH \
+  cargo run --release --example ring_bench
+</code></pre>
+<h2 id="pre-roll">二、pre-roll 结果</h2>
+<p>场景：按键发生在语音起点之后 100 ms，模拟“用户先开口、再按 F8”。这比“先按键再说话”更苛刻；如果按键在语音之前，pre-roll 里主要是静音，不会丢字。</p>
+<h3 id="21-real_183111wav">2.1 真实录音 <code>real_183111.wav</code></h3>
+<p>参考文本：<code>如果需要 AI 帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。</code></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">pre-roll</th>
+<th>转写</th>
+<th style="text-align: right;">CER</th>
+<th style="text-align: right;">相似度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0 ms</td>
+<td><code>AI帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为？读取的时候是。</code></td>
+<td style="text-align: right;">0.100</td>
+<td style="text-align: right;">0.947</td>
+</tr>
+<tr>
+<td style="text-align: right;">128 ms</td>
+<td>同上</td>
+<td style="text-align: right;">0.100</td>
+<td style="text-align: right;">0.947</td>
+</tr>
+<tr>
+<td style="text-align: right;">256 ms</td>
+<td>同上</td>
+<td style="text-align: right;">0.100</td>
+<td style="text-align: right;">0.947</td>
+</tr>
+<tr>
+<td style="text-align: right;">512 ms</td>
+<td><code>要 AI 帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。</code></td>
+<td style="text-align: right;">0.075</td>
+<td style="text-align: right;">0.961</td>
+</tr>
+<tr>
+<td style="text-align: right;">1024 ms</td>
+<td><code>如果需要AI帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。</code></td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+</tbody>
+</table>
+<p>这条样本里，256 ms 没有改变结果；512 ms 只补回一个“要”；1024 ms 才补回“如果需要”。</p>
+<h3 id="22-08d2b1d0wav">2.2 真实录音 <code>08d2b1d0...wav</code></h3>
+<p>参考文本：<code>然后的话就是。比如说。可以支持。</code></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">pre-roll</th>
+<th>转写</th>
+<th style="text-align: right;">CER</th>
+<th style="text-align: right;">相似度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0 ms</td>
+<td><code>是。比如说。可以支持。</code></td>
+<td style="text-align: right;">0.385</td>
+<td style="text-align: right;">0.762</td>
+</tr>
+<tr>
+<td style="text-align: right;">256 ms</td>
+<td><code>就是。比如说。可以支持。</code></td>
+<td style="text-align: right;">0.308</td>
+<td style="text-align: right;">0.818</td>
+</tr>
+<tr>
+<td style="text-align: right;">512 ms</td>
+<td><code>话就是。比如说。可以支持。</code></td>
+<td style="text-align: right;">0.231</td>
+<td style="text-align: right;">0.870</td>
+</tr>
+<tr>
+<td style="text-align: right;">1024 ms</td>
+<td><code>然后的话就是。比如说。可以支持。</code></td>
+<td style="text-align: right;">0.000</td>
+<td style="text-align: right;">1.000</td>
+</tr>
+</tbody>
+</table>
+<p>这条样本呈单调改善：256 ms 补回“就”，512 ms 补回“话就”，1024 ms 补回“然后的话就”。</p>
+<h3 id="23-tts-espeak_shortwav">2.3 TTS 对照 <code>espeak_short.wav</code></h3>
+<p>参考文本：<code>这是一次真实语音输入测试。</code></p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">pre-roll</th>
+<th>转写</th>
+<th style="text-align: right;">CER</th>
+<th style="text-align: right;">相似度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">0 ms</td>
+<td><code>语音输入测试。</code></td>
+<td style="text-align: right;">0.500</td>
+<td style="text-align: right;">0.667</td>
+</tr>
+<tr>
+<td style="text-align: right;">128 ms</td>
+<td><code>真实语音输入测试。</code></td>
+<td style="text-align: right;">0.333</td>
+<td style="text-align: right;">0.800</td>
+</tr>
+<tr>
+<td style="text-align: right;">256 ms</td>
+<td><code>真实语音输入测试。</code></td>
+<td style="text-align: right;">0.333</td>
+<td style="text-align: right;">0.800</td>
+</tr>
+<tr>
+<td style="text-align: right;">512 ms</td>
+<td><code>此真实语音输入测试。</code></td>
+<td style="text-align: right;">0.333</td>
+<td style="text-align: right;">0.762</td>
+</tr>
+</tbody>
+</table>
+<p>这条 TTS 短句在 128 ms 后进入平台期，512 ms 反而多了一个“此”。说明 pre-roll 的效果不是“窗口越大越好”，还受 ASR 对起始音节的切分影响；需要多条真实录音取分布，而不是单条定值。</p>
+<h2 id="multi-reader">三、multi-reader 结果</h2>
+<p>场景：旧会话 release 后 60 ms 新会话 press；旧 cursor 读 <code>[release-1000ms, release+256ms]</code>，新 cursor 读 <code>[press-256ms, end]</code>。两个 ASR 任务独立转写。</p>
+<h3 id="31-real_183111wav">3.1 <code>real_183111.wav</code></h3>
+<ul>
+<li>旧 tail：<code>数据库的一个报表。</code></li>
+<li>新句开头：<code>一个报表，那么我们应该把它的权限设计为。读取的时候是。</code></li>
+<li>重叠：<code>一个报表</code>，4 个字符；占旧 tail 50%，占新句 16.7%。</li>
+</ul>
+<p>这正好是“旧尾字保留”与“新句重复”的冲突：旧 cursor 保住了 tail，但新 cursor 的 pre-roll 又把同一段话带进来。</p>
+<h3 id="32-08d2b1d0wav">3.2 <code>08d2b1d0...wav</code></h3>
+<ul>
+<li>旧 tail：<code>对。</code></li>
+<li>新句：<code>对可以支持。</code></li>
+<li>重叠：<code>对</code>，1 个字符；占旧 tail 100%，占新句 20%。</li>
+</ul>
+<p>短 tail 更容易被完整重复。若直接上线双 cursor，用户会看到“对。对可以支持。”这种拼接。</p>
+<h2 id="_3">四、成本</h2>
+<h3 id="41-ring">4.1 ring 容量与读写</h3>
+<p>8192 ms @16k/mono/s16：</p>
+<ul>
+<li>容量：131,072 样本；262,144 字节（256 KB）。</li>
+<li>Rust <code>Ring</code> 120 s 音频：单读 2.8 µs/音频秒；双读 3.3 µs/音频秒。</li>
+<li>双读相对单读只多约 0.5 µs/音频秒；绝对量可以忽略。</li>
+<li><code>seek_preroll</code> 单次约 1.7–1.9 ns（本次基准里多数调用没有实际移动读指针，数字只说明分支成本，不代表回拨拷贝成本）。</li>
+</ul>
+<h3 id="42">4.2 常开流</h3>
+<p><code>pw-record --rate 16000 --channels 1</code> 跑 10 s，采样 <code>/proc/&lt;pid&gt;/status</code> 和 <code>/proc/&lt;pid&gt;/stat</code>：</p>
+<ul>
+<li>峰值 RSS：10,464 KB。</li>
+<li>CPU：6 ticks / 10 s；按 100 Hz tick 约 60 ms，约 0.6% 单核。</li>
+<li>产出音频 10.046 s，流本身稳定。</li>
+</ul>
+<p>这个数字包含 <code>pw-record</code> 进程、文件写入和重采样，不是 <code>qwen_capture</code> 的精确值；但足以判断“常开流”不是资源问题。</p>
+<h2 id="_4">五、判断与建议</h2>
+<h3 id="51-pre-roll">5.1 pre-roll</h3>
+<p><strong>建议做，但不要把 256 ms 当成已验证的最终值。</strong> 这次三条样本里，256 ms 只补回一部分；1024 ms 才在两条长录音上恢复整句。可选的落地顺序：</p>
+<ol>
+<li>先按“流常开、ring 常写、ASR 不消费”落地基础 pre-roll；</li>
+<li>把 <code>preroll_ms</code> 做成可配置，默认 512 ms，保留 256/1024 两档做 A/B；</li>
+<li>用 5–10 条真实录音统计“首词完整率”，再决定默认值；</li>
+<li>不建议为了 pre-roll 把 ring 缩到 1024 ms 以下；8192 ms 只占 256 KB，保留余量更稳。</li>
+</ol>
+<h3 id="52-multi-reader">5.2 multi-reader</h3>
+<p><strong>不建议先做“裸双 cursor”。</strong> 双 cursor 的资源成本很低，但文本重复是用户可见的回归。要上 multi-reader，至少要先定其中一种策略：</p>
+<ul>
+<li><strong>文本层去重</strong>：旧 tail 与新句做最长公共子串/词级重叠检测，重复部分只保留一份；实现简单，但跨句边界容易误删。</li>
+<li><strong>时间层切割</strong>：旧 cursor 只读到 <code>press</code> 为止，新 cursor 从 <code>press - preroll</code> 开始；保留旧 tail 到按键时刻，但不把 press 之后的音频给旧 ASR。这样重复窗口变小，仍可能有边界重叠。</li>
+<li><strong>单 cursor 延迟接管</strong>：旧 cursor 继续读到 <code>press</code>，新会话从 <code>press</code> 开始，不做 pre-roll 回捞；代价是新句开头可能缺字，等于回到当前问题。</li>
+<li><strong>先不做</strong>：保持单 cursor，优先保新句开头；旧 tail 截断作为已知取舍。</li>
+</ul>
+<p>从这次数据看，<strong>“时间层切割 + 文本层去重”比“裸双 cursor”更可控</strong>。但这两步都需要逐段文本验收，不能只看启动计数。</p>
+<h3 id="53">5.3 现在不该做的</h3>
+<ul>
+<li>不要因为资源便宜就直接开双 cursor；重复文本比截断更容易被用户感知。</li>
+<li>不要用单条 TTS 的结果定 pre-roll 默认值；TTS 的起始音节和真实录音差异明显。</li>
+<li>不要把 <code>pw-record</code> 的 10.4 MB 当成 <code>qwen_capture</code> 的最终内存；它只是数量级参考。</li>
+<li>不要在 <code>task-started</code> 前提前发音频；这次没有验证协议接受度，仍按现有保守实现。</li>
+</ul>
+<h2 id="_5">六、复现</h2>
+<pre><code class="language-bash">cd &quot;/home/yuewanghai/Documents/Voice stack/work/vs300&quot;
+
+# 1) pre-roll
+set -a &amp;&amp; source config/local.env &amp;&amp; set +a
+export DASHSCOPE_API_KEY=&quot;${QWEN_ASR_API_KEY}&quot;
+python3 tools/pre_roll_study.py \
+  --wav /home/yuewanghai/.local/share/OpenLess/recordings/08d2b1d0-6ef7-4420-89ca-007d4d68c43a.wav \
+  --mode pre-roll --lead-ms 100 --prerolls 0,256,512,1024 \
+  --json-out /tmp/pre_roll_openless.json
+
+# 2) multi-reader
+python3 tools/pre_roll_study.py \
+  --wav /tmp/real_183111.wav \
+  --mode multi --lead-ms 100 --prerolls 0,256 \
+  --release-at-ms 2000 --press-gap-ms 50 --tail-ms 256 \
+  --json-out /tmp/multi_real.json
+
+# 3) ring
+python3 tools/ring_multi_reader_bench.py --seconds 120 --ring-ms 8192 \
+  --json-out /tmp/ring_multi_reader.json
+cd src/capture
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH \
+  cargo run --release --example ring_bench
+</code></pre>
+<h2 id="_6">七、未覆盖</h2>
+<ul>
+<li>逐段 ASR 文本 5/5 验收仍未做；这次只验证 pre-roll / multi-reader 的音频级效果。</li>
+<li>只有 3 条录音，样本量不足以定默认 <code>preroll_ms</code>；需要用户现有录音目录批量跑。</li>
+<li><code>active</code> 三层语义、锁屏清 ring、失焦清未发数据仍未实现。</li>
+<li>双 cursor 的真实 Rust 实现、cursor 超时淘汰、ring 容量按最慢 cursor 计算，均未做。</li>
+<li>真实物理 F8 + Fcitx5 addon 的端到端链路未复测；本脚本绕过 addon 的 60 ms 合并窗口。</li>
+</ul>
+</section></main></body></html>

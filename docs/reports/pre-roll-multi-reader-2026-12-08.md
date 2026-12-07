@@ -1,0 +1,199 @@
+---
+status: report
+version: 5.0.0-alpha.1
+date: 2026-12-08
+verified_commit: f88d965
+scope: pre-roll 与 multi-reader 的离线可行性/有效性验证
+---
+
+# pre-roll 与 multi-reader 离线验证报告
+
+## 结论
+
+1. **pre-roll 有正收益，但当前 256 ms 不是“足够”的窗口。** 在三条已有录音上，按键前已经开始说话的场景里，0 ms 会丢开头；256 ms 只能补回一部分；512 ms 明显改善；1024 ms 在两条长录音上都恢复到了整句。是否把默认值从 256 提到 512/1024，取决于产品更在意“首字完整”还是“回捞窗口尽量短”。pre-roll 本身不增加首字延迟，主要成本是 ring 保留更久。
+2. **multi-reader 的收益明确，但不能只加两个读指针。** 旧 tail 与新 pre-roll 重叠是必然的：真实录音上旧 tail “数据库的一个报表。”与新句开头“一个报表，那么……”重叠 4 个字，占旧 tail 的 50%、新句的 16.7%；另一条录音上旧 tail “对。”被新句“对可以支持。”完整重复。没有 overlap/dedup 策略时，multi-reader 会把“旧尾字截断”换成“旧尾字重复上屏”。
+3. **资源成本很低，不是 blocking 因素。** 8192 ms ring 只有 262,144 字节（256 KB）；Rust `Ring` 微基准单读约 2.8 µs/音频秒，双读约 3.3 µs/音频秒；常开 16k/mono 流用 `pw-record` 采样 10 s，峰值 RSS 约 10.4 MB，CPU 约 6 个 tick（约 60 ms/10 s，0.6% 单核）。真正的风险在文本正确性和 cursor 生命周期，不在内存或吞吐。
+4. **脚本已经可复用，但还没有改生产代码。** 本报告只验证方案；`src/capture` 的 `active` 三层语义、常开 ring、双 cursor 都未落地。
+
+## 一、测试脚本
+
+### 1. `tools/pre_roll_study.py`
+
+离线加载 WAV，转 16k/mono，自动找有声段，前面补 1 s 静音，在“语音起点 + lead_ms”处设按键 marker。然后按 `preroll_ms` 切片送 Qwen-ASR，比较整句 CER/相似度。
+
+```bash
+set -a && source config/local.env && set +a
+export DASHSCOPE_API_KEY="${QWEN_ASR_API_KEY}"
+python3 tools/pre_roll_study.py \
+  --wav /path/to/recording.wav \
+  --mode pre-roll \
+  --lead-ms 100 \
+  --prerolls 0,256,512,1024 \
+  --json-out /tmp/pre_roll.json
+```
+
+`--mode multi` 会模拟旧会话 release、新会话 press，旧 cursor 取 `[release-old_context, release+tail]`，新 cursor 取 `[press-preroll, end]`，分别送两个 ASR 任务，输出两段文本的重叠字符数和比例。
+
+### 2. `tools/ring_multi_reader_bench.py`
+
+Python 字节级代理基准，比较 baseline / single / dual_shared / dual_queues 的写入、读取、额外拷贝和 Python 峰值内存。它只用于相对关系，绝对值看 Rust 微基准。
+
+### 3. `src/capture/examples/ring_bench.rs`
+
+直接使用生产 `Ring`，在 8192 ms 容量下跑 120 s 音频：
+
+```bash
+cd src/capture
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH \
+  cargo run --release --example ring_bench
+```
+
+## 二、pre-roll 结果
+
+场景：按键发生在语音起点之后 100 ms，模拟“用户先开口、再按 F8”。这比“先按键再说话”更苛刻；如果按键在语音之前，pre-roll 里主要是静音，不会丢字。
+
+### 2.1 真实录音 `real_183111.wav`
+
+参考文本：`如果需要 AI 帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。`
+
+| pre-roll | 转写 | CER | 相似度 |
+|---:|---|---:|---:|
+| 0 ms | `AI帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为？读取的时候是。` | 0.100 | 0.947 |
+| 128 ms | 同上 | 0.100 | 0.947 |
+| 256 ms | 同上 | 0.100 | 0.947 |
+| 512 ms | `要 AI 帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。` | 0.075 | 0.961 |
+| 1024 ms | `如果需要AI帮忙统计一下数据库的一个报表，那么我们应该把它的权限设计为。读取的时候是。` | 0.000 | 1.000 |
+
+这条样本里，256 ms 没有改变结果；512 ms 只补回一个“要”；1024 ms 才补回“如果需要”。
+
+### 2.2 真实录音 `08d2b1d0...wav`
+
+参考文本：`然后的话就是。比如说。可以支持。`
+
+| pre-roll | 转写 | CER | 相似度 |
+|---:|---|---:|---:|
+| 0 ms | `是。比如说。可以支持。` | 0.385 | 0.762 |
+| 256 ms | `就是。比如说。可以支持。` | 0.308 | 0.818 |
+| 512 ms | `话就是。比如说。可以支持。` | 0.231 | 0.870 |
+| 1024 ms | `然后的话就是。比如说。可以支持。` | 0.000 | 1.000 |
+
+这条样本呈单调改善：256 ms 补回“就”，512 ms 补回“话就”，1024 ms 补回“然后的话就”。
+
+### 2.3 TTS 对照 `espeak_short.wav`
+
+参考文本：`这是一次真实语音输入测试。`
+
+| pre-roll | 转写 | CER | 相似度 |
+|---:|---|---:|---:|
+| 0 ms | `语音输入测试。` | 0.500 | 0.667 |
+| 128 ms | `真实语音输入测试。` | 0.333 | 0.800 |
+| 256 ms | `真实语音输入测试。` | 0.333 | 0.800 |
+| 512 ms | `此真实语音输入测试。` | 0.333 | 0.762 |
+
+这条 TTS 短句在 128 ms 后进入平台期，512 ms 反而多了一个“此”。说明 pre-roll 的效果不是“窗口越大越好”，还受 ASR 对起始音节的切分影响；需要多条真实录音取分布，而不是单条定值。
+
+## 三、multi-reader 结果
+
+场景：旧会话 release 后 60 ms 新会话 press；旧 cursor 读 `[release-1000ms, release+256ms]`，新 cursor 读 `[press-256ms, end]`。两个 ASR 任务独立转写。
+
+### 3.1 `real_183111.wav`
+
+- 旧 tail：`数据库的一个报表。`
+- 新句开头：`一个报表，那么我们应该把它的权限设计为。读取的时候是。`
+- 重叠：`一个报表`，4 个字符；占旧 tail 50%，占新句 16.7%。
+
+这正好是“旧尾字保留”与“新句重复”的冲突：旧 cursor 保住了 tail，但新 cursor 的 pre-roll 又把同一段话带进来。
+
+### 3.2 `08d2b1d0...wav`
+
+- 旧 tail：`对。`
+- 新句：`对可以支持。`
+- 重叠：`对`，1 个字符；占旧 tail 100%，占新句 20%。
+
+短 tail 更容易被完整重复。若直接上线双 cursor，用户会看到“对。对可以支持。”这种拼接。
+
+## 四、成本
+
+### 4.1 ring 容量与读写
+
+8192 ms @16k/mono/s16：
+
+- 容量：131,072 样本；262,144 字节（256 KB）。
+- Rust `Ring` 120 s 音频：单读 2.8 µs/音频秒；双读 3.3 µs/音频秒。
+- 双读相对单读只多约 0.5 µs/音频秒；绝对量可以忽略。
+- `seek_preroll` 单次约 1.7–1.9 ns（本次基准里多数调用没有实际移动读指针，数字只说明分支成本，不代表回拨拷贝成本）。
+
+### 4.2 常开流
+
+`pw-record --rate 16000 --channels 1` 跑 10 s，采样 `/proc/<pid>/status` 和 `/proc/<pid>/stat`：
+
+- 峰值 RSS：10,464 KB。
+- CPU：6 ticks / 10 s；按 100 Hz tick 约 60 ms，约 0.6% 单核。
+- 产出音频 10.046 s，流本身稳定。
+
+这个数字包含 `pw-record` 进程、文件写入和重采样，不是 `qwen_capture` 的精确值；但足以判断“常开流”不是资源问题。
+
+## 五、判断与建议
+
+### 5.1 pre-roll
+
+**建议做，但不要把 256 ms 当成已验证的最终值。** 这次三条样本里，256 ms 只补回一部分；1024 ms 才在两条长录音上恢复整句。可选的落地顺序：
+
+1. 先按“流常开、ring 常写、ASR 不消费”落地基础 pre-roll；
+2. 把 `preroll_ms` 做成可配置，默认 512 ms，保留 256/1024 两档做 A/B；
+3. 用 5–10 条真实录音统计“首词完整率”，再决定默认值；
+4. 不建议为了 pre-roll 把 ring 缩到 1024 ms 以下；8192 ms 只占 256 KB，保留余量更稳。
+
+### 5.2 multi-reader
+
+**不建议先做“裸双 cursor”。** 双 cursor 的资源成本很低，但文本重复是用户可见的回归。要上 multi-reader，至少要先定其中一种策略：
+
+- **文本层去重**：旧 tail 与新句做最长公共子串/词级重叠检测，重复部分只保留一份；实现简单，但跨句边界容易误删。
+- **时间层切割**：旧 cursor 只读到 `press` 为止，新 cursor 从 `press - preroll` 开始；保留旧 tail 到按键时刻，但不把 press 之后的音频给旧 ASR。这样重复窗口变小，仍可能有边界重叠。
+- **单 cursor 延迟接管**：旧 cursor 继续读到 `press`，新会话从 `press` 开始，不做 pre-roll 回捞；代价是新句开头可能缺字，等于回到当前问题。
+- **先不做**：保持单 cursor，优先保新句开头；旧 tail 截断作为已知取舍。
+
+从这次数据看，**“时间层切割 + 文本层去重”比“裸双 cursor”更可控**。但这两步都需要逐段文本验收，不能只看启动计数。
+
+### 5.3 现在不该做的
+
+- 不要因为资源便宜就直接开双 cursor；重复文本比截断更容易被用户感知。
+- 不要用单条 TTS 的结果定 pre-roll 默认值；TTS 的起始音节和真实录音差异明显。
+- 不要把 `pw-record` 的 10.4 MB 当成 `qwen_capture` 的最终内存；它只是数量级参考。
+- 不要在 `task-started` 前提前发音频；这次没有验证协议接受度，仍按现有保守实现。
+
+## 六、复现
+
+```bash
+cd "/home/yuewanghai/Documents/Voice stack/work/vs300"
+
+# 1) pre-roll
+set -a && source config/local.env && set +a
+export DASHSCOPE_API_KEY="${QWEN_ASR_API_KEY}"
+python3 tools/pre_roll_study.py \
+  --wav /home/yuewanghai/.local/share/OpenLess/recordings/08d2b1d0-6ef7-4420-89ca-007d4d68c43a.wav \
+  --mode pre-roll --lead-ms 100 --prerolls 0,256,512,1024 \
+  --json-out /tmp/pre_roll_openless.json
+
+# 2) multi-reader
+python3 tools/pre_roll_study.py \
+  --wav /tmp/real_183111.wav \
+  --mode multi --lead-ms 100 --prerolls 0,256 \
+  --release-at-ms 2000 --press-gap-ms 50 --tail-ms 256 \
+  --json-out /tmp/multi_real.json
+
+# 3) ring
+python3 tools/ring_multi_reader_bench.py --seconds 120 --ring-ms 8192 \
+  --json-out /tmp/ring_multi_reader.json
+cd src/capture
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH \
+  cargo run --release --example ring_bench
+```
+
+## 七、未覆盖
+
+- 逐段 ASR 文本 5/5 验收仍未做；这次只验证 pre-roll / multi-reader 的音频级效果。
+- 只有 3 条录音，样本量不足以定默认 `preroll_ms`；需要用户现有录音目录批量跑。
+- `active` 三层语义、锁屏清 ring、失焦清未发数据仍未实现。
+- 双 cursor 的真实 Rust 实现、cursor 超时淘汰、ring 容量按最慢 cursor 计算，均未做。
+- 真实物理 F8 + Fcitx5 addon 的端到端链路未复测；本脚本绕过 addon 的 60 ms 合并窗口。
