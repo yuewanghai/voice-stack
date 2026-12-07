@@ -91,7 +91,6 @@ bool AsrCaptureBackend::initialize(QString *error)
     if (captureConfig.isEmpty()) {
         captureConfig.insert(QStringLiteral("ring_ms"), 1024);
         captureConfig.insert(QStringLiteral("preroll_ms"), 256);
-        captureConfig.insert(QStringLiteral("frame_ms"), 64);
     }
 
     const QByteArray asrBytes = compact(asrConfig);
