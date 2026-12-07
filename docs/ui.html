@@ -210,7 +210,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <p>实现要点：</p>
 <ul>
 <li><code>onHotkeyPressed</code> 只在 <code>Idle</code> 接受；先 <code>capture_begin</code>，再 <code>dispatch(start)</code>；任一步失败进入 <code>Error</code>，不进入 <code>Recording</code>。</li>
-<li><code>onHotkeyReleased</code> 只在 <code>Arming/Recording</code> 接受；先 <code>capture_end</code>，再 <code>dispatch(stop)</code>；成功后启动 6 s finalize timer。</li>
+<li><code>onHotkeyReleased</code> 以 <code>m_sessionActive</code> 为准，<code>Arming/Recording</code> 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 <code>capture_end</code>，再 <code>dispatch(stop)</code>；成功后启动 6 s finalize timer。</li>
 <li><code>onCancel</code> 与 <code>onFocusOut</code> 都走 <code>backend-&gt;cancel()</code>，清空文本、作废 ticket、回到 <code>Idle</code>；<code>onFocusOut</code> 额外把 <code>deliveryOutcome</code> 标成 <code>TargetUnavailable</code>，并通过 toast 告知“目标窗口已切换，本次已取消”。</li>
 <li>lease 定时器在 UI 线程，1 s 一次；只覆盖 <code>Arming/Recording</code>。它证明 UI 事件循环还活着，不能放后台线程。</li>
 <li>快照按 <code>seq</code> 去重；<code>committed_tail</code> 按 <code>sid</code> 去重；<code>ended_seq &gt; 0</code> 是收尾信号之一。</li>

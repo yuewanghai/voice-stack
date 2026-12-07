@@ -89,7 +89,7 @@ stateDiagram-v2
 实现要点：
 
 - `onHotkeyPressed` 只在 `Idle` 接受；先 `capture_begin`，再 `dispatch(start)`；任一步失败进入 `Error`，不进入 `Recording`。
-- `onHotkeyReleased` 只在 `Arming/Recording` 接受；先 `capture_end`，再 `dispatch(stop)`；成功后启动 6 s finalize timer。
+- `onHotkeyReleased` 以 `m_sessionActive` 为准，`Arming/Recording` 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 `capture_end`，再 `dispatch(stop)`；成功后启动 6 s finalize timer。
 - `onCancel` 与 `onFocusOut` 都走 `backend->cancel()`，清空文本、作废 ticket、回到 `Idle`；`onFocusOut` 额外把 `deliveryOutcome` 标成 `TargetUnavailable`，并通过 toast 告知“目标窗口已切换，本次已取消”。
 - lease 定时器在 UI 线程，1 s 一次；只覆盖 `Arming/Recording`。它证明 UI 事件循环还活着，不能放后台线程。
 - 快照按 `seq` 去重；`committed_tail` 按 `sid` 去重；`ended_seq > 0` 是收尾信号之一。
