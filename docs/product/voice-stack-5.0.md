@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 29c957a
+verified_commit: 0655d2a
 scope: product
 ---
 
@@ -9,7 +9,7 @@ scope: product
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
 
-**当前状态**：UI 主路径已提交 `29c957a`；Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + `zenity` 目标框的完整提交链路；真实 ASR 单链路也已用虚拟麦克风识别出正确文本。真实 ASR + 真实 Fcitx5 commit 的同进程组合仍未验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成，因此本文仍是产品设计，不是“已交付”声明。
+**当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷也已在 `0655d2a` 修复。测试仍依赖焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -40,7 +40,7 @@ scope: product
 | UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重 |
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Error |
 | Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
-| 真实 ASR/capture 适配 | 已编译 | `--real` 可创建句柄；未做真机端到端验收 |
+| 真实 ASR/capture 适配 | 已通过一次组合验证 | `--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
 | Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket |
 | 文本交付 | 已实现主路径 | `commitString`；800 ms 超时显式 `OutcomeUnknown` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |

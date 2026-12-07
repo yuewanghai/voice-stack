@@ -48,7 +48,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </header>
 <main class="wrap"><section class="card">
 <h1 id="ui-srcui">UI 工程与交互（src/ui）</h1>
-<p>5.0 的 UI 已经接上真实主路径：<code>VoiceSessionController</code> + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 <code>InputContext</code> 和 <code>TargetTicket</code>，最终走 <code>InputContext::commitString()</code>。真实 ASR 单链路（真实 <code>libqwen_asr</code> + 云端 + 虚拟麦克风）已经识别出正确文本；真实 ASR + 真实 Fcitx5 commit 的同进程组合仍受本机桌面焦点抢占影响，未完成验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成。</p>
+<p>5.0 的 UI 已经接上真实主路径：<code>VoiceSessionController</code> + Mock/真实 ASR 后端 + Qt Quick HUD，Fcitx5 addon 通过 Unix socket 捕获 <code>InputContext</code> 和 <code>TargetTicket</code>，最终走 <code>InputContext::commitString()</code>。真实 ASR 单链路和“真实 ASR + 真实 Fcitx5 commit”的同进程组合都已跑通一次；后者在 X11 + Fcitx5 5.1.12 + 虚拟麦克风下提交了 13 字。桌面焦点抢占仍是测试环境风险，不能把这次结果直接等同于多桌面产品验收。AT-SPI/libei/剪贴板 sink、Workbench、Wayland 仍未完成。</p>
 <h2 id="1">1. 实施状态</h2>
 <table>
 <thead>
@@ -441,14 +441,39 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <td>无文本、无 commit</td>
 </tr>
 <tr>
+<td>短按 0.2 s</td>
+<td><code>start rc=0</code> → <code>stop rc=0</code>；无提交；不再等到租约到期</td>
+</tr>
+<tr>
+<td>无语音 6 s</td>
+<td>无提交；<code>fed_bytes≈370 KB</code> 全是静音，说明静音也会上传</td>
+</tr>
+<tr>
 <td>录音中杀 UI</td>
 <td>无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交</td>
 </tr>
 </tbody>
 </table>
-<h3 id="56-asr">5.6 真实 ASR 单链路验证</h3>
-<p><code>--real --demo</code> 配合 PipeWire <code>module-pipe-source</code> 虚拟麦克风，把 16 kHz/mono/S16 的 TTS 语料按实时速率写入 FIFO；<code>capture</code> 从默认源取流，真实 <code>libqwen_asr</code> 连云端。<code>preroll_ms=0</code> 时最终文本为 <code>这是一次真实语音输入测试。</code>，<code>capture-stats</code> 显示 <code>fed_bytes≈125 KB</code>、<code>rejected_bytes=0</code>、<code>dropped_bytes=0</code>、<code>xruns=0</code>。</p>
-<p><code>preroll_ms=256</code> 时首句会包含按下热键前的 256 ms 历史音频；如果历史里已有同一句话，识别结果可能出现前缀重复。这是 pre-roll 的语义，不是重复上传；默认值保留 <code>256 ms</code>，对“按下前已经开口”的场景有价值。</p>
+<h3 id="56-asr-commit">5.6 真实 ASR + 真实 commit 验证</h3>
+<p><code>--real --broker</code> 同时启用真实 C ABI 和 Fcitx5 target broker。PipeWire <code>module-pipe-source</code> 虚拟麦克风按实时速率灌入 16 kHz/mono/S16 TTS，目标为 Qt Widgets <code>QLineEdit</code>。</p>
+<p>结果（X11 + Fcitx5 5.1.12）：</p>
+<ul>
+<li>目标收到 <code>这是一次真实语音输入测试。</code>，<code>inputMethodEvent</code> 记录一次 commit，字段为 13 字。</li>
+<li><code>voicebroker: F8 press</code> 1 次、<code>F8 release</code> 1 次、<code>committed13chars</code> 1 次，无重复提交。</li>
+<li><code>capture-stats</code>：<code>fed_bytes=185948</code>、<code>rejected_bytes=0</code>、<code>dropped_bytes=0</code>、<code>xruns=0</code>、<code>neg_rate=48000</code>。</li>
+<li>测试期间用 50 ms 焦点守护把焦点固定在目标窗口，焦点变化 0 次。</li>
+</ul>
+<p><code>preroll_ms=0</code> 时文本精确；<code>preroll_ms=256</code> 会把按下前的 256 ms 历史带入首句，若历史里已有同一句话会出现前缀重复。这是 pre-roll 的语义，不是重复上传；默认值保留 <code>256 ms</code>，对“按下前已经开口”的场景有价值。</p>
+<h3 id="57">5.7 测试中修复的短按泄漏</h3>
+<p>真实 ASR 在 <code>start</code> 被接受后会先推一帧 <code>state=idle</code> 的快照。旧 Controller 把这个快照解释为“会话已结束”，把 <code>Arming</code> 压回 <code>Idle</code>；短按如果在这帧之后、<code>streaming</code> 之前松键，<code>onHotkeyReleased</code> 会因状态是 <code>Idle</code> 直接返回，session 一直挂到租约软/硬到期。</p>
+<p>修复：</p>
+<ul>
+<li>增加 <code>m_sessionActive</code>，表示 UI 已请求后端启动、尚未 <code>end/cancel</code>。</li>
+<li><code>onHotkeyReleased</code> 以 <code>m_sessionActive</code> 为准，不再只看 UI 状态。</li>
+<li><code>applySnapshot</code> 的 <code>idle</code> 分支只在 <code>!m_sessionActive</code> 时把 <code>Arming</code> 压回 <code>Idle</code>。</li>
+<li>新增 UI 契约用例 <code>shortPressStopsWithoutWaitingLease</code>，让 Mock 也模拟“首帧 idle”。</li>
+</ul>
+<p>真实短按 0.2 s 复测：<code>asr start dispatch rc=0</code> → <code>asr stop dispatch rc=0</code>，目标无文本、无 commit，没有租约到期日志。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。</p>
 <table>
@@ -539,12 +564,13 @@ signals:
 <li><code>beginSession</code> 先 <code>capture_begin</code> 再 <code>dispatch(start, lease_ms=3000)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
 <li>快照回调只做 UTF-8 拷贝，<code>QMetaObject::invokeMethod</code> 投递到 UI 线程。</li>
 </ul>
-<p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。当前本机只验证了 Mock ASR + 真实 Fcitx5 commit；真实麦克风 + 真实云端 + 真实目标窗口的组合仍未验收。</p>
+<p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
-<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 16 passed：</p>
-<p><strong>UI 契约测试 9 passed</strong>（7 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
+<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 17 passed：</p>
+<p><strong>UI 契约测试 10 passed</strong>（8 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
+<li>短按在首帧 <code>idle</code> 后松键，仍然发 <code>stop</code>，不等到租约到期。</li>
 <li>正常会话只交付一次。</li>
 <li>取消不交付。</li>
 <li>focus-out 取消、不交付、ticket 作废。</li>
@@ -606,9 +632,24 @@ signals:
 <td>X11 先验收；Wayland 单独立项</td>
 </tr>
 <tr>
-<td>真实 ASR + 真实 commit 组合未验收</td>
-<td>真实 ASR 单链路已用虚拟麦克风跑通；真实 Fcitx5 目标窗口与云端同进程组合仍受桌面焦点抢占影响</td>
-<td>固定语料 + 真麦克风 + 真云端 + 真目标窗口，在独立 X session 中复测</td>
+<td>真实 ASR + 真实 commit 只覆盖单一桌面</td>
+<td>已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖</td>
+<td>独立 X session + 物理麦克风 + 多桌面矩阵复测</td>
+</tr>
+<tr>
+<td>端侧静音门控缺失</td>
+<td>无语音 6 s 也会上传约 370 KB；增加成本与隐私面</td>
+<td>capture 前加能量/VAD 门控，保留 256 ms pre-roll</td>
+</tr>
+<tr>
+<td>焦点丢失立即取消</td>
+<td>桌面短暂抢焦点会误取消整段录音</td>
+<td>加 300–500 ms grace；同一 context 回来则继续，否则显式取消</td>
+</tr>
+<tr>
+<td>断网/拔麦恢复未做故障注入</td>
+<td>1006/1007 重连、1014 热插拔的恢复行为未验收</td>
+<td>断网 3 s、拔插 DM30、服务端 idle 三类注入</td>
 </tr>
 <tr>
 <td>打包未定</td>
@@ -617,7 +658,16 @@ signals:
 </tr>
 </tbody>
 </table>
-<p>这些缺口不否定当前主路径的价值，但意味着 <strong>5.0.0 正式 tag 不能现在打</strong>。产品级验收仍需真实麦克风 + 真实云端 + 真实目标窗口、故障注入和指标复测。</p>
+<p>这些缺口不否定当前主路径的价值，但意味着 <strong>5.0.0 正式 tag 不能现在打</strong>。产品级验收仍需物理麦克风 + 真实云端 + 多桌面目标窗口、故障注入和指标复测。</p>
+<h3 id="91">9.1 后续加固优先级</h3>
+<ol>
+<li><strong>P0 端侧 VAD + 硬会话上限</strong>：静音不上传；超过单次上限强制 <code>stop</code>，不依赖租约。</li>
+<li><strong>P0 焦点丢失宽限</strong>：300–500 ms grace，避免弹窗/浏览器短暂抢焦点直接取消。</li>
+<li><strong>P0 断网/拔麦恢复</strong>：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。</li>
+<li><strong>P1 热键可配置 + 冲突检测</strong>：F8 与 OpenLess 等 addon 冲突时能改键。</li>
+<li><strong>P1 指标闭环</strong>：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。</li>
+<li><strong>P1 单实例与打包</strong>：UI 单实例锁、addon 安装/卸载、用户级服务守护。</li>
+</ol>
 <h2 id="10">10. 验收口径</h2>
 <p>UI 与 broker 层已经可复跑：</p>
 <pre><code class="language-bash">cmake -S src/ui -B build/ui -DCMAKE_BUILD_TYPE=Debug
