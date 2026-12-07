@@ -11,7 +11,7 @@ scope: product
 
 **当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；`56732b4` 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 `setMask`，Idle 缩到 1×1）、加了 UI 单实例锁、统一 `failSession` 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`，避免 `cancel → 立刻 begin` 撞 1003；commit 已发出时不接受取消。
 
-**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。Controller 把按键排到 `m_restartPending`，按下即预开 PipeWire 采集，旧 final 交付完成后才 `begin` ASR；旧 final 只投 `m_sessionTarget`，不会串到新窗口，也不会把新 ticket 作废。broker 探针 `tools/repress_probe.py` 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、`lost=0`；真实 ASR 预开中位 166 ms（5 次复测；旧样本 160 ms）、不预开 225 ms，`lost=0`；冷启动一次新会话 319–365 ms，从松键到第二段 Recording 441 ms。分段看，166 ms 里 113 ms 在等旧 final 回 Idle、51 ms 是复用 WS 后 `dispatch → streaming`；独立 WS 探针实测冷启动握手 157 ms、`run-task → task-started` 52 ms。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。早期版本用“预开采集 + 等旧 final 回 Idle 再 `begin`”，真实 ASR 中位 166 ms；本轮升级为**同进程双 ASR 句柄热备**：一个当前句柄、一个 `prewarm` 只握手的备用句柄，旧 final 不再阻塞新会话。Controller 在 `Finalizing` 中直接 `startSession(true)`，采集层 `qwen_capture_route` 在录音中切换到备用句柄；旧 final 由 backend 用 `deferredFinal` 异步回传，仍投递到旧 `m_sessionTarget`，不会串到新窗口。真实 ASR、gap 250 ms、3 次实测：press2 → Recording 中位 **81 ms（80–96）**、`lost=0`；分段为 `capture_begin` 约 28 ms + `run-task → task-started` 约 52 ms，旧 final 等待 0 ms。独立库级验证 `prewarm → start → streaming` 65 ms，不 prewarm 冷启动 297 ms。核心目标不是降低延迟，而是不丢用户已经说出的字；双句柄只是把旧 final 从热路径移走。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -38,12 +38,12 @@ scope: product
 | 部件 | 状态 | 说明 |
 | --- | --- | --- |
 | ASR | 可用 | ABI 4，9 符号；租约/收尾/错误码已有 |
-| capture | 可用 | ABI 1，8 符号；`begin/end`、`feed_pcm`、stats；1.2 s 无帧看门狗上报 1014 |
+| capture | 可用 | ABI 2，9 符号；`begin/end`、`route`、`feed_pcm`、stats；1.2 s 无帧看门狗上报 1014 |
 | UI Controller | 已实现 | 六态（含 `Cancelling`）、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位、Finalizing 重按排队 + 预开采集、会话目标快照 |
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Cancelling/Error；动态 `setMask` 输入穿透，Idle 为 1×1；Arming/Recording 有取消 |
 | 单实例与错误收口 | 已实现 | `QLockFile` 第二进程退出；`failSession` 统一停表/取消/进 Error；交付防重入 |
 | Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
-| 真实 ASR/capture 适配 | 已通过一次组合验证 | `--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
+| 真实 ASR/capture 适配 | 已通过组合验证 | 双 ASR 句柄热备；`--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
 | Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket；400 ms 焦点宽限 |
 | 文本交付 | 已实现主路径 | `commitString`；800 ms 超时显式 `OutcomeUnknown` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |
@@ -106,7 +106,7 @@ sequenceDiagram
 
 | 约束 | 原因 |
 | --- | --- |
-| 一个 ASR 句柄一个 writer | 多 writer 会打乱帧序；库不保证并发 feed 的顺序 |
+| 一个 ASR 句柄一个 writer | 多 writer 会打乱帧序；库不保证并发 feed 的顺序；双句柄热备只让一个句柄接 PCM，另一个只预连接 |
 | 多订阅只广播快照 | 4 个订阅者是观察者，不是 4 个任务 |
 | `end` 先于 `stop` | 先收尾音再收任务，避免最后一句被 1003 砍掉 |
 | lease 在 UI 线程 | 它证明 UI 事件循环还活着；放后台线程就失去意义 |
@@ -123,7 +123,7 @@ sequenceDiagram
 | 首字延迟 P50 | ≤ 450 ms | 405 ms | 待真实 Fcitx5 交付后复测 |
 | 首字延迟 P95 | ≤ 700 ms | 645 ms | 待复测；样本偏少 |
 | 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待真实交付后复测 |
-| Finalizing 中重按 → 新会话 Recording | ≤ 250 ms，且第二段不丢 | Mock 124 ms / 真实 160 ms（gap 250 ms，预开，5 次） | 探针可复跑；真实样本 5 次，待扩样本 |
+| Finalizing 中重按 → 新会话 Recording | ≤ 150 ms，且第二段不丢 | 单句柄 166 ms → 双句柄 81 ms（gap 250 ms，真实 ASR，3 次） | 探针可复跑；待扩样本与物理麦克风 |
 | 本地 RTF | ≤ 2.0% | ≤ 1.7% | 待复测 |
 | 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | ASR 侧已验证；UI 侧待注入 |
 | 单次录音上限 | 300 s | 300 s | 代码默认值；ticket TTL 330 s，留 30 s 余量 |
@@ -159,11 +159,11 @@ sequenceDiagram
 
 - `cd src/asr && cargo test --release`：94 passed / 3 ignored。
 - `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4`：22 passed / 2 ignored。
-- `cd src/capture && cargo test`：7 passed；C 头/ABI 冒烟单独编译。
+- `cd src/capture && cargo test`：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 `target/release/libqwen_capture.so.2` 软链存在。
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
-- `./build/ui/voice-ui-tests`：17 个契约用例，全部通过。
+- `./build/ui/voice-ui-tests`：22 passed（含双句柄 overlap 用例），全部通过。
 - `./build/ui/voice-ui-broker-tests`：7 个集成用例，全部通过。
 - HUD 输入穿透：X11 `xwininfo -shape` 录音态为 `460x68+150+68`，Idle 为 `1×1`。
 - 单实例：第一个 `--demo` 运行中启动第二个，第二个返回 0 且不产生新进程。
@@ -220,4 +220,4 @@ sequenceDiagram
 - 取消竞态收口：新增 `Cancelling` 瞬态、2 s 兜底、`m_restartPending` 与热键按住状态；commit 在途拒绝取消。UI 契约测试 17 个通过。
 - `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
-发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。
+发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`；采集本轮新增 `route` 符号，SONAME 升为 `libqwen_capture.so.2`。

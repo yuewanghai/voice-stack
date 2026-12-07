@@ -242,6 +242,7 @@ PW  PipeWire 线程（采集层内部）
 <li><strong>首帧</strong>：任务第一块音频不参与聚合，来多少上行多少，避免首字多等一个 <code>uplink_frame_ms</code>。</li>
 <li><strong>streaming</strong>：T1 把 <code>feed_pcm</code> 的任意偶数字节累积成 100/128/160/192 ms 帧，按队列水位上行；首帧之外，不足一帧的残尾留到下一次。</li>
 <li><strong>partial/final</strong>：入站事件进入快照聚合；<code>composing</code> 只保留当前句，<code>committed_tail</code> 保留最近 1–4 句。</li>
+<li><strong>prewarm（可选）</strong>：只建 WebSocket、保持 <code>Connected + Idle</code>，不发 <code>run-task</code>、不上抛事件；<code>start</code> 到达后在已有链路上发 <code>run-task</code>。库级实测 <code>prewarm → start → streaming</code> 约 65 ms（与冷启动 297 ms 对比）。</li>
 <li><strong>stop</strong>：先取残尾，发 <code>finish-task</code>，进入 <code>finishing</code>；1.5 s 内等 <code>task-finished</code>，超时 Reset 回 idle。</li>
 <li><strong>快照</strong>：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。</li>
 </ol>
@@ -413,7 +414,7 @@ PW  PipeWire 线程（采集层内部）
 <li><code>finishing</code> 期间<strong>不再判租约</strong>：松键后宿主停止续租是正常行为。</li>
 </ul>
 <h2 id="7">7. 命令面</h2>
-<p><code>dispatch</code> 只接受以下命令（v4 冻结）：</p>
+<p><code>dispatch</code> 只接受以下命令（v4 命令面；5.0 增补 <code>prewarm</code>，不加符号、不改 ABI 版本）：</p>
 <table>
 <thead>
 <tr>
@@ -423,6 +424,11 @@ PW  PipeWire 线程（采集层内部）
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>{"cmd":"prewarm"}</code></td>
+<td>只握手、不 run-task</td>
+<td>仅 idle；需 <code>prewarm_connection=true</code>；用于双句柄热备</td>
+</tr>
 <tr>
 <td><code>{"cmd":"start","task":{"name":"..."},"lease_ms":3000}</code></td>
 <td>启动任务</td>
@@ -545,6 +551,11 @@ PW  PipeWire 线程（采集层内部）
 <td><code>max_task_ms</code></td>
 <td>300000</td>
 <td>60000–600000；墙钟兜底</td>
+</tr>
+<tr>
+<td><code>prewarm_connection</code></td>
+<td><code>false</code></td>
+<td><code>true</code> 时 <code>prewarm</code> 才真正建链；UI 双句柄后端显式打开</td>
 </tr>
 </tbody>
 </table>

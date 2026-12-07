@@ -7,7 +7,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
 .hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
-.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
 .hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
 .tags{margin-top:16px}
 .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
@@ -47,11 +47,6 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   <div class="tags"><span class="tag">术语</span><span class="tag">5.0</span></div>
 </header>
 <main class="wrap"><section class="card">
-<hr>
-<p>status: current
-version: 5.0.0-alpha.1
-scope: docs</p>
-<hr>
 <h1 id="_1">术语表</h1>
 <table>
 <thead>
@@ -149,7 +144,7 @@ scope: docs</p>
 </tr>
 <tr>
 <td>ring</td>
-<td>采集层 1024 ms 环形缓冲</td>
+<td>采集层环形缓冲（库默认 1024 ms，5.0 UI 配 8192 ms）</td>
 <td>与 ASR 内部队列不是同一个</td>
 </tr>
 <tr>
@@ -178,7 +173,7 @@ scope: docs</p>
 <ul>
 <li><strong>产品版本</strong>：<code>5.0.0-alpha.1</code>，对外发布号。</li>
 <li><strong>ABI 版本</strong>：ASR 4、采集 1；决定 SONAME，不随产品版本自动变。</li>
-<li><strong>SONAME</strong>：<code>libqwen_asr.so.4</code>、<code>libqwen_capture.so.1</code>。</li>
+<li><strong>SONAME</strong>：<code>libqwen_asr.so.4</code>、<code>libqwen_capture.so.2</code>。</li>
 <li><strong>baseline tag</strong>：<code>v4.1.1-baseline</code>，正规化前快照。</li>
 <li><strong>alpha tag</strong>：<code>v5.0.0-alpha.1</code>，文档/目录/测试收口，UI 未接入。</li>
 </ul>

@@ -40,6 +40,8 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
                 this, &VoiceSessionController::onSnapshotJson);
         connect(m_backend, &VoiceBackend::backendError,
                 this, &VoiceSessionController::onBackendError);
+        connect(m_backend, &VoiceBackend::deferredFinal,
+                this, &VoiceSessionController::onDeferredFinal);
     }
 }
 
@@ -79,6 +81,7 @@ void VoiceSessionController::shutdown()
     m_sessionActive = false;
     m_restartPending = false;
     m_keyDown = false;
+    clearDeferred();
     if (m_backend) {
         m_backend->shutdown();
     }
@@ -118,8 +121,17 @@ void VoiceSessionController::onHotkeyPressed()
     // 回到 Idle（包括 commit 完成）后再开下一段。若排队期间用户已松手，
     // onHotkeyReleased 会把 m_keyDown 置 false，settle 时不会凭空开麦。
     if (m_state == SessionState::Finalizing) {
+        // 双句柄热备：旧任务还在 final，直接切到已预连接的备用句柄。
+        // 旧 final 不再阻塞新会话，稍后由 deferredFinal 用旧 target 单独交付。
+        if (m_backend && m_backend->canStartOverlap()
+            && !m_deferredDeliveryInFlight) {
+            qInfo().noquote() << "voice-ui: evt overlap_start"
+                              << QDateTime::currentMSecsSinceEpoch();
+            startSession(true);
+            return;
+        }
         m_restartPending = true;
-        // 先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
+        // 单句柄回退：先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
         // 旧 final/commit 完成后再 dispatch(start)，不丢第二段开头。
         if (m_prearmEnabled && m_backend) {
             qInfo().noquote() << "voice-ui: evt prearm_call"
@@ -149,10 +161,23 @@ void VoiceSessionController::onHotkeyPressed()
     startSession();
 }
 
-void VoiceSessionController::startSession()
+void VoiceSessionController::startSession(bool overlap)
 {
-    if (m_state != SessionState::Idle || m_sessionActive) {
+    const bool overlapAllowed = overlap && m_backend && m_backend->canStartOverlap()
+        && m_state == SessionState::Finalizing;
+    if (m_state != SessionState::Idle && !overlapAllowed) {
         return;
+    }
+    if (m_sessionActive && !overlapAllowed) {
+        return;
+    }
+    if (overlapAllowed) {
+        // 旧 final 可能比新会话先到；target 必须在覆盖 m_sessionTarget 前保存。
+        m_deferredTarget = m_sessionTarget;
+        m_deferredPending = true;
+        m_finalizeTimer.stop();
+        qInfo().noquote() << "voice-ui: evt deferred_arm"
+                          << QDateTime::currentMSecsSinceEpoch();
     }
     m_restartPending = false;
     m_sessionActive = true;
@@ -224,6 +249,7 @@ void VoiceSessionController::onCancel()
     }
 
     m_deliveryInFlight = false;
+    clearDeferred();
     clearSessionText();
     clearError();
     invalidateTarget();
@@ -245,6 +271,7 @@ void VoiceSessionController::onFocusOut()
         return;
     }
 
+    clearDeferred();
     clearSessionText();
     clearError();
     invalidateTarget();
@@ -503,6 +530,7 @@ void VoiceSessionController::failSession(int code,
     m_armingTimer.stop();
     m_sessionActive = false;
     clearRestartPending();
+    clearDeferred();
     // 先置 Error，避免 cancel() 同步回推的失败快照再次进入本函数。
     setError(code, userText, detail, action);
     if (m_backend) {
@@ -711,6 +739,56 @@ void VoiceSessionController::handleDelivery(const DeliveryResult &result)
         settleAndMaybeRestart();
         break;
     }
+}
+
+void VoiceSessionController::onDeferredFinal(const QString &text)
+{
+    if (!m_deferredPending) {
+        qWarning("voice-ui: unexpected deferred final dropped");
+        return;
+    }
+    m_deferredPending = false;
+    if (!m_delivery || text.trimmed().isEmpty()) {
+        return;
+    }
+    if (m_deferredDeliveryInFlight) {
+        qWarning("voice-ui: deferred final dropped: previous delivery still in flight");
+        return;
+    }
+    const TargetTicket target = m_deferredTarget;
+    if (!target.isValid() || target.sensitive) {
+        qWarning("voice-ui: deferred final blocked: target invalid or sensitive");
+        emit deliveryEvent(QStringLiteral("SensitiveBlocked"),
+                           QStringLiteral("旧会话文本未交付：目标不可用"));
+        return;
+    }
+
+    m_deferredDeliveryInFlight = true;
+    qInfo().noquote() << "voice-ui: evt deferred_deliver"
+                      << QDateTime::currentMSecsSinceEpoch();
+    QPointer<VoiceSessionController> self(this);
+    m_delivery->deliver(text, target, [self](const DeliveryResult &result) {
+        if (!self) {
+            return;
+        }
+        self->m_deferredDeliveryInFlight = false;
+        qInfo().noquote() << "voice-ui: evt deferred_delivery_done"
+                          << outcomeName(result.outcome) << result.detail;
+        if (result.outcome != DeliveryOutcome::Inserted
+            && result.outcome != DeliveryOutcome::CopiedFallback
+            && result.outcome != DeliveryOutcome::None) {
+            // 新会话可能正在录音，不能把旧会话的交付失败升级成全局 Error。
+            emit self->deliveryEvent(QStringLiteral("DeferredFailed"), result.detail);
+        }
+    });
+}
+
+void VoiceSessionController::clearDeferred()
+{
+    m_deferredPending = false;
+    // 不在这里清 m_deferredDeliveryInFlight：已在途的旧 commit 仍会回调；
+    // 提前清掉会让下一次热切换在旧 commit 未落地时又发一笔，造成串序。
+    m_deferredTarget = TargetTicket{};
 }
 
 void VoiceSessionController::invalidateTarget()

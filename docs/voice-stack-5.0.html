@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>voice-stack 5.0 输入法产品文档</title>
+<title>voice-stack 5.0</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,14 +42,15 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>voice-stack 5.0 输入法产品文档</h1>
-  <div class="sub">从采集到 commit：模块、契约、验收与风险</div>
-  <div class="tags"><span class="tag">产品/5.0</span></div>
+  <h1>voice-stack 5.0</h1>
+  <div class="sub">Linux 语音输入法产品文档</div>
+  <div class="tags"><span class="tag">产品</span><span class="tag">5.0</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="voice-stack-50">voice-stack 5.0 输入法产品文档</h1>
 <p>本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 <code>docs/modules/asr.md</code>，采集契约在 <code>docs/contracts/capture.md</code>，UI 在 <code>docs/modules/ui.md</code>。</p>
-<p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；<code>56732b4</code> 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 <code>setMask</code>，Idle 缩到 1×1）、加了 UI 单实例锁、统一 <code>failSession</code> 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 <code>Cancelling</code>，等 ASR <code>idle</code> 或 2 s 兜底再回 <code>Idle</code>，避免 <code>cancel → 立刻 begin</code> 撞 1003；commit 已发出时不接受取消。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；<code>56732b4</code> 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 <code>setMask</code>，Idle 缩到 1×1）、加了 UI 单实例锁、统一 <code>failSession</code> 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 <code>Cancelling</code>，等 ASR <code>idle</code> 或 2 s 兜底再回 <code>Idle</code>，避免 <code>cancel → 立刻 begin</code> 撞 1003；commit 已发出时不接受取消。</p>
+<p><strong>快速重按（2026-12-08）</strong>：松开 F8 后进入 <code>Finalizing</code> 的窗口期内再按，不再丢第二段。早期版本用“预开采集 + 等旧 final 回 Idle 再 <code>begin</code>”，真实 ASR 中位 166 ms；本轮升级为<strong>同进程双 ASR 句柄热备</strong>：一个当前句柄、一个 <code>prewarm</code> 只握手的备用句柄，旧 final 不再阻塞新会话。Controller 在 <code>Finalizing</code> 中直接 <code>startSession(true)</code>，采集层 <code>qwen_capture_route</code> 在录音中切换到备用句柄；旧 final 由 backend 用 <code>deferredFinal</code> 异步回传，仍投递到旧 <code>m_sessionTarget</code>，不会串到新窗口。真实 ASR、gap 250 ms、3 次实测：press2 → Recording 中位 <strong>81 ms（80–96）</strong>、<code>lost=0</code>；分段为 <code>capture_begin</code> 约 28 ms + <code>run-task → task-started</code> 约 52 ms，旧 final 等待 0 ms。独立库级验证 <code>prewarm → start → streaming</code> 65 ms，不 prewarm 冷启动 297 ms。核心目标不是降低延迟，而是不丢用户已经说出的字；双句柄只是把旧 final 从热路径移走。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
 <h2 id="1">1. 产品定义</h2>
 <p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
 <p>5.0 的“完整”指：</p>
@@ -86,12 +87,12 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td>capture</td>
 <td>可用</td>
-<td>ABI 1，8 符号；<code>begin/end</code>、<code>feed_pcm</code>、stats；1.2 s 无帧看门狗上报 1014</td>
+<td>ABI 2，9 符号；<code>begin/end</code>、<code>route</code>、<code>feed_pcm</code>、stats；1.2 s 无帧看门狗上报 1014</td>
 </tr>
 <tr>
 <td>UI Controller</td>
 <td>已实现</td>
-<td>六态（含 <code>Cancelling</code>）、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位、取消竞态收口</td>
+<td>六态（含 <code>Cancelling</code>）、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位、Finalizing 重按排队 + 预开采集、会话目标快照</td>
 </tr>
 <tr>
 <td>HUD</td>
@@ -110,8 +111,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>真实 ASR/capture 适配</td>
-<td>已通过一次组合验证</td>
-<td><code>--real --broker</code> + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测</td>
+<td>已通过组合验证</td>
+<td>双 ASR 句柄热备；<code>--real --broker</code> + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测</td>
 </tr>
 <tr>
 <td>Fcitx5 addon / target ticket</td>
@@ -240,7 +241,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tbody>
 <tr>
 <td>一个 ASR 句柄一个 writer</td>
-<td>多 writer 会打乱帧序；库不保证并发 feed 的顺序</td>
+<td>多 writer 会打乱帧序；库不保证并发 feed 的顺序；双句柄热备只让一个句柄接 PCM，另一个只预连接</td>
 </tr>
 <tr>
 <td>多订阅只广播快照</td>
@@ -297,6 +298,12 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td>≤ 650 ms</td>
 <td>≤ 593 ms</td>
 <td>待真实交付后复测</td>
+</tr>
+<tr>
+<td>Finalizing 中重按 → 新会话 Recording</td>
+<td>≤ 150 ms，且第二段不丢</td>
+<td>单句柄 166 ms → 双句柄 81 ms（gap 250 ms，真实 ASR，3 次）</td>
+<td>探针可复跑；待扩样本与物理麦克风</td>
 </tr>
 <tr>
 <td>本地 RTF</td>
@@ -394,11 +401,11 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <ul>
 <li><code>cd src/asr &amp;&amp; cargo test --release</code>：94 passed / 3 ignored。</li>
 <li><code>CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4</code>：22 passed / 2 ignored。</li>
-<li><code>cd src/capture &amp;&amp; cargo test</code>：7 passed；C 头/ABI 冒烟单独编译。</li>
+<li><code>cd src/capture &amp;&amp; cargo test</code>：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 <code>target/release/libqwen_capture.so.2</code> 软链存在。</li>
 <li><code>bash tools/simtest/run_matrix.sh</code>：14/14。</li>
 <li><code>bash tools/dev_probe/run_real.sh 10 mock</code>：真麦克风链路通，快照有 partial。</li>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code>：UI 骨架构建通过。</li>
-<li><code>./build/ui/voice-ui-tests</code>：17 个契约用例，全部通过。</li>
+<li><code>./build/ui/voice-ui-tests</code>：22 passed（含双句柄 overlap 用例），全部通过。</li>
 <li><code>./build/ui/voice-ui-broker-tests</code>：7 个集成用例，全部通过。</li>
 <li>HUD 输入穿透：X11 <code>xwininfo -shape</code> 录音态为 <code>460x68+150+68</code>，Idle 为 <code>1×1</code>。</li>
 <li>单实例：第一个 <code>--demo</code> 运行中启动第二个，第二个返回 0 且不产生新进程。</li>
@@ -510,5 +517,5 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>取消竞态收口：新增 <code>Cancelling</code> 瞬态、2 s 兜底、<code>m_restartPending</code> 与热键按住状态；commit 在途拒绝取消。UI 契约测试 17 个通过。</li>
 <li><code>v5.0.0</code>：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。</li>
 </ul>
-<p>发布产物建议放 <code>dist/</code> 或 release 附件，不把 <code>.so</code>、<code>.a</code>、<code>target/</code> 提交进活跃树。ABI 不变时 SONAME 不变：ASR <code>libqwen_asr.so.4</code>，采集 <code>libqwen_capture.so.1</code>。</p>
+<p>发布产物建议放 <code>dist/</code> 或 release 附件，不把 <code>.so</code>、<code>.a</code>、<code>target/</code> 提交进活跃树。ABI 不变时 SONAME 不变：ASR <code>libqwen_asr.so.4</code>；采集本轮新增 <code>route</code> 符号，SONAME 升为 <code>libqwen_capture.so.2</code>。</p>
 </section></main></body></html>

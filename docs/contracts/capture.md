@@ -21,7 +21,7 @@ scope: src/capture
 
 ## 2. 公共 ABI
 
-头文件：`src/capture/include/qwen_capture.h`。ABI 1，SONAME `libqwen_capture.so.1`。导出 8 个符号：
+头文件：`src/capture/include/qwen_capture.h`。ABI 2，SONAME `libqwen_capture.so.2`。导出 9 个符号：
 
 | 符号 | 作用 |
 | --- | --- |
@@ -29,6 +29,7 @@ scope: src/capture
 | `qwen_capture_create` | 创建采集器，不打开麦克风 |
 | `qwen_capture_destroy` | 隐式 end、断流、释放 |
 | `qwen_capture_bind` | 绑定 ASR 句柄，只在未录音时允许 |
+| `qwen_capture_route` | 录音中原子切换目标 ASR 句柄（双句柄热备） |
 | `qwen_capture_begin` | 开麦、回捞 pre-roll、开始喂帧 |
 | `qwen_capture_end` | 关麦、停止喂帧、清 ring |
 | `qwen_capture_set_active` | 焦点变化：暂停/恢复写入 |
@@ -55,6 +56,7 @@ create（探测设备，不开麦）
   → bind(asr)
   → begin(task)        开麦、回捞 pre-roll、开始喂
   → set_active(0/1)    焦点暂停/恢复，可多次
+  → route(asr2)        录音中切到备用句柄；旧句柄仍可继续收尾
   → end()              关麦、停止喂、清 ring
   → destroy()          隐式 end + 释放
 ```
@@ -64,6 +66,13 @@ create（探测设备，不开麦）
 - 必须在首次 `begin` 前调用，否则 `begin` 返回 1003。
 - 可重复 bind 更换 ASR 句柄，但只在未录音时允许；录音中 bind 返回 1003。
 - 只保存裸指针，不持有 ASR 所有权。ASR 先 destroy 时，采集层下一次 `feed_pcm` 会拿到 1001 并自我止损（关麦）。
+
+### 4.1.1 `route`
+
+- 与 `bind` 的差别：**允许在 `recording=1` 时调用**，不做 `end → bind → begin`。
+- 实现只改 `bound` 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 `end` 之前不被 destroy。
+- 新句柄尚未 `start` 时 `feed_pcm` 返回 1003，帧留在 ring 不推进读指针；`dispatch("start")` 成功后自然补喂。这是双句柄热备“第二段开头不丢”的基础。
+- 返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。
 
 ### 4.2 `begin`
 

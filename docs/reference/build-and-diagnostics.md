@@ -24,13 +24,13 @@ CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
 
 cd ../capture
 cargo build --release
-ln -sf libqwen_capture.so target/release/libqwen_capture.so.1
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.2
 ```
 
 产物：
 
 - `src/asr/target/abi4/release/libqwen_asr.so.4`
-- `src/capture/target/release/libqwen_capture.so.1`
+- `src/capture/target/release/libqwen_capture.so.2`（cargo 只产出无版本名的 `.so`，需按 SONAME 建软链；否则 UI 测试会报 `cannot open shared object file`）
 
 ## 3. 测试
 
@@ -46,7 +46,7 @@ cd ../..
 bash tools/simtest/run_matrix.sh
 ```
 
-基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 7 passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
+基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 12 unit + 7 integration passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
 
 ## 4. 真机探针
 

@@ -2,10 +2,124 @@
 #include "mock_text_delivery.h"
 #include "voice_session_controller.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
+#include <QTimer>
 #include <QtTest>
 
 using namespace voice::ui;
+
+class OverlapBackend : public VoiceBackend {
+public:
+    QStringList calls;
+    bool active = false;
+
+    bool initialize(QString *error) override { if (error) error->clear(); return true; }
+    void shutdown() override { m_oldTimer.stop(); m_finalTimer.stop(); active = false; }
+    bool canStartOverlap() const override { return m_oldPending && !active; }
+
+    int beginSession() override
+    {
+        if (m_oldPending) {
+            // 旧任务还没 final：新会话先起，旧 final 稍后单独回传。
+            m_oldPending = false;
+            m_oldTimer.stop();
+            calls << QStringLiteral("overlap_begin");
+            startTask(QStringLiteral("new"));
+            QTimer::singleShot(150, this, [this]() {
+                emit deferredFinal(QStringLiteral("旧会话文本"));
+            });
+            return 0;
+        }
+        calls << QStringLiteral("begin");
+        startTask(QStringLiteral("old"));
+        return 0;
+    }
+    int prearmSession() override { calls << QStringLiteral("prearm"); return 0; }
+    void discardPrearm() override { calls << QStringLiteral("discard_prearm"); }
+    int endAndStop() override
+    {
+        calls << QStringLiteral("stop");
+        active = false;
+        if (!m_oldPending && m_task == QStringLiteral("old")) {
+            m_oldPending = true;
+            publish(QStringLiteral("finishing"), QString(), QString(), 0);
+            m_oldTimer.start(300);
+            return 0;
+        }
+        publish(QStringLiteral("finishing"), QString(), QString(), 0);
+        m_finalTimer.start(120);
+        return 0;
+    }
+    int cancel() override { active = false; m_oldPending = false; return 0; }
+    int lease() override { return 0; }
+    QString statsJson() const override { return QStringLiteral("{}"); }
+
+private:
+    void startTask(const QString &name)
+    {
+        m_task = name;
+        active = true;
+        publish(QStringLiteral("starting"), QString(), QString(), 0);
+        QTimer::singleShot(60, this, [this]() {
+            if (active) publish(QStringLiteral("streaming"), QStringLiteral("识别中"), QString(), 0);
+        });
+    }
+    void publish(const QString &state, const QString &composing, const QString &finalText, int endedSeq)
+    {
+        QJsonObject root;
+        root.insert(QStringLiteral("v"), 1);
+        root.insert(QStringLiteral("seq"), ++m_seq);
+        root.insert(QStringLiteral("task"), m_task);
+        root.insert(QStringLiteral("state"), state);
+        root.insert(QStringLiteral("state_seq"), ++m_seq);
+        root.insert(QStringLiteral("committed_total"), finalText.isEmpty() ? 0 : 1);
+        root.insert(QStringLiteral("ended_seq"), endedSeq);
+        root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+        root.insert(QStringLiteral("level"), state == QStringLiteral("streaming") ? 5 : 0);
+        if (composing.isEmpty()) {
+            root.insert(QStringLiteral("composing"), QJsonValue::Null);
+        } else {
+            QJsonObject c;
+            c.insert(QStringLiteral("sid"), 1);
+            c.insert(QStringLiteral("text"), composing);
+            root.insert(QStringLiteral("composing"), c);
+        }
+        QJsonArray tail;
+        if (!finalText.isEmpty()) {
+            QJsonObject s;
+            s.insert(QStringLiteral("sid"), 1);
+            s.insert(QStringLiteral("text"), finalText);
+            tail.append(s);
+        }
+        root.insert(QStringLiteral("committed_tail"), tail);
+        root.insert(QStringLiteral("truncated"), false);
+        emit snapshotJson(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+    }
+
+    QTimer m_oldTimer;
+    QTimer m_finalTimer;
+    bool m_oldPending = false;
+    int m_seq = 0;
+    QString m_task;
+
+public:
+    OverlapBackend()
+    {
+        m_oldTimer.setSingleShot(true);
+        m_finalTimer.setSingleShot(true);
+        QObject::connect(&m_oldTimer, &QTimer::timeout, this, [this]() {
+            if (!m_oldPending) return;
+            m_oldPending = false;
+            publish(QStringLiteral("idle"), QString(), QStringLiteral("旧会话文本"), 1);
+        });
+        QObject::connect(&m_finalTimer, &QTimer::timeout, this, [this]() {
+            publish(QStringLiteral("idle"), QString(), QStringLiteral("新会话文本"), 1);
+        });
+    }
+};
 
 class UiContractTest : public QObject {
     Q_OBJECT
@@ -32,6 +146,7 @@ private slots:
     void releaseDuringFinalizingDoesNotStart();
     void pressDuringFinalizingWaitsForDelivery();
     void pressDuringFinalizingKeepsOldTarget();
+    void dualHandleOverlapsBeforeOldFinal();
     void cancelDuringDeliveryIsIgnored();
 
 private:
@@ -342,6 +457,36 @@ void UiContractTest::pressDuringFinalizingKeepsOldTarget()
     QCOMPARE(m_delivery->lastAppId(), QStringLiteral("new-editor"));
     m_delivery->completeNext();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+void UiContractTest::dualHandleOverlapsBeforeOldFinal()
+{
+    OverlapBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressed();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleased();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Finalizing"));
+
+    // 新窗口在旧 final 之前按下：双句柄应直接进入 Recording，而不是停在 Finalizing。
+    controller.setMockTarget(QStringLiteral("new-editor"), false, 60000);
+    controller.onHotkeyPressed();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+
+    // 旧 final 稍后到达，用旧 target 单独交付；不能打断正在录音的新会话。
+    QTRY_COMPARE(delivery.deliverCalls(), 1);
+    QCOMPARE(delivery.lastAppId(), QStringLiteral("old-editor"));
+    QCOMPARE(controller.state(), QStringLiteral("Recording"));
+
+    controller.onHotkeyReleased();
+    QTRY_COMPARE(delivery.deliverCalls(), 2);
+    QCOMPARE(delivery.lastAppId(), QStringLiteral("new-editor"));
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
 }
 
 void UiContractTest::cancelDuringDeliveryIsIgnored()

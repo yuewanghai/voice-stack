@@ -106,11 +106,13 @@ private:
     // 进入 Cancelling，等后端 idle 或 2 s 兜底后再允许下一次 begin。
     void beginCancelTransition();
     void finishCancel();
-    void startSession();
+    void startSession(bool overlap = false);
     void applySnapshot(const QJsonObject &root);
     void finishSession();
     void deliverFinal();
     void handleDelivery(const DeliveryResult &result);
+    void onDeferredFinal(const QString &text);
+    void clearDeferred();
     void invalidateTarget();
 
     VoiceBackend *m_backend = nullptr;
@@ -158,6 +160,11 @@ private:
     bool m_prearmEnabled = true;
     // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
     bool m_deliveryInFlight = false;
+
+    // 旧会话切走后，它的 final 会在新会话进行中才到达；用旧 target 单独交付。
+    TargetTicket m_deferredTarget;
+    bool m_deferredPending = false;
+    bool m_deferredDeliveryInFlight = false;
 };
 
 } // namespace voice::ui

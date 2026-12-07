@@ -35,6 +35,6 @@ scope: docs
 
 - **产品版本**：`5.0.0-alpha.1`，对外发布号。
 - **ABI 版本**：ASR 4、采集 1；决定 SONAME，不随产品版本自动变。
-- **SONAME**：`libqwen_asr.so.4`、`libqwen_capture.so.1`。
+- **SONAME**：`libqwen_asr.so.4`、`libqwen_capture.so.2`。
 - **baseline tag**：`v4.1.1-baseline`，正规化前快照。
 - **alpha tag**：`v5.0.0-alpha.1`，文档/目录/测试收口，UI 未接入。

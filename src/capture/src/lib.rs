@@ -691,7 +691,7 @@ fn guard<F: FnOnce() -> c_int>(f: F) -> c_int {
 /// 运行时 ABI 版本（与 `QWEN_CAPTURE_ABI_VERSION` 宏同值）。
 #[no_mangle]
 pub extern "C" fn qwen_capture_abi_version() -> c_int {
-    1
+    2
 }
 
 #[no_mangle]
@@ -772,6 +772,21 @@ fn default_source_name() -> Option<String> {
     } else {
         None
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_route(cap: *mut qwen_capture, asr: *mut c_void) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        if asr.is_null() {
+            return ERR_INVALID_HANDLE;
+        }
+        // 录音中允许切换；调用方负责旧句柄生命周期，至少保留到 end。
+        h.inner.bound.store(asr as usize, Ordering::Release);
+        OK
+    })
 }
 
 #[no_mangle]

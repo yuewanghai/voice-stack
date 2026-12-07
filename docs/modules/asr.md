@@ -112,8 +112,9 @@ flowchart LR
 2. **首帧**：任务第一块音频不参与聚合，来多少上行多少，避免首字多等一个 `uplink_frame_ms`。
 3. **streaming**：T1 把 `feed_pcm` 的任意偶数字节累积成 100/128/160/192 ms 帧，按队列水位上行；首帧之外，不足一帧的残尾留到下一次。
 4. **partial/final**：入站事件进入快照聚合；`composing` 只保留当前句，`committed_tail` 保留最近 1–4 句。
-5. **stop**：先取残尾，发 `finish-task`，进入 `finishing`；1.5 s 内等 `task-finished`，超时 Reset 回 idle。
-6. **快照**：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。
+5. **prewarm（可选）**：只建 WebSocket、保持 `Connected + Idle`，不发 `run-task`、不上抛事件；`start` 到达后在已有链路上发 `run-task`。库级实测 `prewarm → start → streaming` 约 65 ms（与冷启动 297 ms 对比）。
+6. **stop**：先取残尾，发 `finish-task`，进入 `finishing`；1.5 s 内等 `task-finished`，超时 Reset 回 idle。
+7. **快照**：每次状态/文本变化标脏，按 20 ms 最小间隔合并推送；500 ms 心跳保证 UI 不饿死。
 
 ## 6. 状态机
 
@@ -158,10 +159,11 @@ stateDiagram-v2
 
 ## 7. 命令面
 
-`dispatch` 只接受以下命令（v4 冻结）：
+`dispatch` 只接受以下命令（v4 命令面；5.0 增补 `prewarm`，不加符号、不改 ABI 版本）：
 
 | 命令 | 语义 | 约束 |
 | --- | --- | --- |
+| `{"cmd":"prewarm"}` | 只握手、不 run-task | 仅 idle；需 `prewarm_connection=true`；用于双句柄热备 |
 | `{"cmd":"start","task":{"name":"..."},"lease_ms":3000}` | 启动任务 | 仅 idle；`lease_ms` 500–10000 |
 | `{"cmd":"stop"}` | 正常收尾，flush 残尾 | idle 返回 0；不重复报错 |
 | `{"cmd":"cancel"}` | 取消，尽快停 | idle 返回 0 |
@@ -191,6 +193,7 @@ stateDiagram-v2
 | `snapshot_heartbeat_ms` | 500 | 100–5000 |
 | `lease_ttl_ms` | 3000 | 500–10000；start 的 `lease_ms` 覆盖全局 |
 | `max_task_ms` | 300000 | 60000–600000；墙钟兜底 |
+| `prewarm_connection` | `false` | `true` 时 `prewarm` 才真正建链；UI 双句柄后端显式打开 |
 
 ## 8. 快照契约
 

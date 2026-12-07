@@ -43,7 +43,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>采集契约</h1>
-  <div class="sub">qwen-capture ABI 1</div>
+  <div class="sub">qwen-capture ABI 2</div>
   <div class="tags"><span class="tag">采集</span><span class="tag">契约</span><span class="tag">ABI</span></div>
 </header>
 <main class="wrap"><section class="card">
@@ -55,7 +55,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </code></pre>
 <p>它只做采集与喂帧，不做任务状态机、不做网络、不做文本、不做 UI。</p>
 <h2 id="2-abi">2. 公共 ABI</h2>
-<p>头文件：<code>src/capture/include/qwen_capture.h</code>。ABI 1，SONAME <code>libqwen_capture.so.1</code>。导出 8 个符号：</p>
+<p>头文件：<code>src/capture/include/qwen_capture.h</code>。ABI 2，SONAME <code>libqwen_capture.so.2</code>。导出 9 个符号：</p>
 <table>
 <thead>
 <tr>
@@ -79,6 +79,10 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td><code>qwen_capture_bind</code></td>
 <td>绑定 ASR 句柄，只在未录音时允许</td>
+</tr>
+<tr>
+<td><code>qwen_capture_route</code></td>
+<td>录音中原子切换目标 ASR 句柄（双句柄热备）</td>
 </tr>
 <tr>
 <td><code>qwen_capture_begin</code></td>
@@ -151,6 +155,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   → bind(asr)
   → begin(task)        开麦、回捞 pre-roll、开始喂
   → set_active(0/1)    焦点暂停/恢复，可多次
+  → route(asr2)        录音中切到备用句柄；旧句柄仍可继续收尾
   → end()              关麦、停止喂、清 ring
   → destroy()          隐式 end + 释放
 </code></pre>
@@ -159,6 +164,13 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>必须在首次 <code>begin</code> 前调用，否则 <code>begin</code> 返回 1003。</li>
 <li>可重复 bind 更换 ASR 句柄，但只在未录音时允许；录音中 bind 返回 1003。</li>
 <li>只保存裸指针，不持有 ASR 所有权。ASR 先 destroy 时，采集层下一次 <code>feed_pcm</code> 会拿到 1001 并自我止损（关麦）。</li>
+</ul>
+<h3 id="411-route">4.1.1 <code>route</code></h3>
+<ul>
+<li>与 <code>bind</code> 的差别：<strong>允许在 <code>recording=1</code> 时调用</strong>，不做 <code>end → bind → begin</code>。</li>
+<li>实现只改 <code>bound</code> 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 <code>end</code> 之前不被 destroy。</li>
+<li>新句柄尚未 <code>start</code> 时 <code>feed_pcm</code> 返回 1003，帧留在 ring 不推进读指针；<code>dispatch("start")</code> 成功后自然补喂。这是双句柄热备“第二段开头不丢”的基础。</li>
+<li>返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。</li>
 </ul>
 <h3 id="42-begin">4.2 <code>begin</code></h3>
 <ul>

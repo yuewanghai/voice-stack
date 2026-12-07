@@ -1196,6 +1196,19 @@ pub extern "C" fn qwen_asr_dispatch(h: *mut qwen_asr, json: *const c_char, len: 
         let now = Instant::now();
 
         match cmd {
+            "prewarm" => {
+                // 只握手、保持 Connected+Idle，不发 run-task。用于双句柄热备：
+                // 第二句柄在空闲时先把 TLS/WS 建好，按下时只付 run-task 的钱。
+                // 已 Connected 时核心的 begin_connect 是幂等空操作。
+                if inner.state != State::Idle {
+                    return ERR_INVALID_STATE;
+                }
+                let rc = post4(&inner.shared, Command::Prewarm);
+                if rc != OK {
+                    return rc;
+                }
+                OK
+            }
             "start" => {
                 // 4.1：只接受 16 kHz 输入。别的速率不能“按 16k 静默解释”，
                 // 否则识别结果全错且没有任何错误码。

@@ -47,6 +47,7 @@
         "qwen_capture_create",
         "qwen_capture_destroy",
         "qwen_capture_bind",
+        "qwen_capture_route",
         "qwen_capture_begin",
         "qwen_capture_end",
         "qwen_capture_set_active",
@@ -177,7 +178,7 @@
       },
       "status": "verified",
       "summary": "真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。",
-      "contract": "qwen_capture ABI 1 / 8 symbols",
+      "contract": "qwen_capture ABI 2 / 9 symbols",
       "source": "src/capture/include/qwen_capture.h",
       "tests": [
         "cargo test (capture) 7 passed"
@@ -1120,7 +1121,7 @@
       "status": "design",
       "thread": "ui.main",
       "source": "docs/modules/ui.md",
-      "notes": "controller 不直接 feed；真实路径是 capture → asr。",
+      "notes": "controller 不直接 feed；真实路径是 capture → asr；双句柄时 backend 持两 ASR、一个 capture，录音中 route 切换。",
       "x": 460,
       "y": 190,
       "w": 180,

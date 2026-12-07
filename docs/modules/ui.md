@@ -324,7 +324,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
 
-回归：`voice-ui-tests` 17 passed（新增 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
+回归：`voice-ui-tests` 22 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
 
 ### 5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离
 
@@ -364,7 +364,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 **和“原先”比到底差多少**：冷启动一次新会话的 press → Recording 是 365 ms；快速重按的 press2 → Recording 是 160 ms，反而短 205 ms，因为采集在按下时已经预开，旧 final 交付与采集建立重叠。但从松键算起，第二段 441 ms 才进入 Recording，比冷启动 365 ms 多 76 ms；这 76 ms 里包含用户自己留的 250 ms 间隔和旧会话约 280 ms 收尾。若走旧行为——等旧会话回 Idle 再重新按一次——按本机数据约为 `389 ms（release→Idle）+ 365 ms（cold press）= 754 ms`；新路径 441 ms，少约 313 ms。结论：不是快速重按“多花”了延迟，而是把原本会丢掉第二段的路，改成了 441 ms 内接上、且从按下就开始收音频。
 
-`voice-ui-tests` 新增 `pressDuringFinalizingRestartsAfterFinal`、`releaseDuringFinalizingDoesNotStart`、`pressDuringFinalizingWaitsForDelivery`、`pressDuringFinalizingKeepsOldTarget`；当前 21 passed。`pressDuringFinalizingKeepsOldTarget` 用延迟交付验证旧 final 只投旧 `mock-editor`、新会话才投 `new-editor`。
+`voice-ui-tests` 新增 `pressDuringFinalizingRestartsAfterFinal`、`releaseDuringFinalizingDoesNotStart`、`pressDuringFinalizingWaitsForDelivery`、`pressDuringFinalizingKeepsOldTarget`、`dualHandleOverlapsBeforeOldFinal`；当前 22 passed。`pressDuringFinalizingKeepsOldTarget` 用延迟交付验证旧 final 只投旧 `mock-editor`、新会话才投 `new-editor`。
 
 ### 5.12 166 ms 的分段预算与双 WebSocket 判定
 
@@ -400,7 +400,34 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 - **“按下时新建 WS”不应做。** 210 ms > 166 ms，是负收益。
 - 双 WS A 不修复按键丢失（已由 `m_restartPending` 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。
 
-若后续实现 A，Controller 需要：两条 ASR 句柄、A 运行中预连接 B、press2 时 B `dispatch(start)`、B 的 ticket 独立快照、旧 final 与新 partial 分路、commit 串行队列、B 长时间空闲的回收策略。当前没有改这些代码；本轮只加了观测点和两个基准脚本。
+方案 A 已按 5.13 落地；本节保留的是决策依据和“为什么不做 B / 不在按下时新建 WS”的边界。
+
+### 5.13 双句柄热备（方案 A，已实现）
+
+实现把“旧 final 必须回 Idle 才能开下一段”从热路径移走，同时保留单采集流：
+
+- `AsrCaptureBackend` 同进程创建两个 `qwen_asr` 句柄：`m_asr[0]` / `m_asr[1]`，同一 `qwen_capture`。`m_activeSlot` 是当前会话，`m_spareSlot` 是只预连接、不 `run-task` 的备用句柄。
+- 初始化时对备用句柄 `dispatch({"cmd":"prewarm"})`，并在 ASR 配置里显式 `prewarm_connection=true`；否则会话层 `prewarm()` 会因默认 false 直接返回，备用句柄等于没热。
+- `canStartOverlap()` 只在“当前句柄仍有活跃任务 + 备用句柄空闲 + 预连接已过 250 ms 宽限”时返回 true。Controller 在 `Finalizing` 中看到 true 就 `startSession(true)`，不等旧 final。
+- `beginSession()` 在 overlap 分支把 `m_drainingSlot` 指向旧句柄、`m_activeSlot` 切到备用句柄；采集已经 `end` 时先 `capture_begin` 再 `route`，然后 `dispatch(start)`。旧句柄继续 `finish`，不再接 PCM。
+- 采集层新增 `qwen_capture_route(cap, asr)`：允许录音中原子换 `bound` 指针，不做 `end → bind → begin`；旧句柄生命周期由 Runtime 保证到 `end`。capture ABI 1→2、SONAME `.1→.2`，符号从 8 个增到 9 个。
+- 旧句柄的 partial/final 不再进 Controller 的当前快照；`AsrCaptureBackend` 自己按 `sid` 累积 `committed_tail`，在旧句柄回 `idle/failed` 时发 `VoiceBackend::deferredFinal(text)`。空文本也发一帧，用来清 `deferredPending`。
+- Controller 在 `startSession(true)` 前把旧 `m_sessionTarget` 存进 `m_deferredTarget`，再覆盖成新 ticket；`onDeferredFinal` 用旧 target 单独 `deliver`，不调 `handleDelivery`、不把失败升级成当前会话的 Error。新会话的 live partial/final 仍走原快照路径。
+- 旧句柄回 idle 后 `prewarm` 重新预热，作为下一次的备用；句柄按 A/B 轮换，不销毁重建。
+
+**实测（2026-12-08，release/5.0，真实 ASR，虚拟麦克风，gap 250 ms，3 次）**：
+
+| 指标 | 单句柄（40aaab3） | 双句柄（本轮） |
+| --- | --- | --- |
+| press2 → Recording | 166 ms（5 次中位） | **81 ms（80–96，3 次）** |
+| 其中 `start_session → dispatch` | 0–1 ms | 26–32 ms（含 `capture_begin`） |
+| 其中 `dispatch → first_streaming` | 51 ms | 52–63 ms |
+| 旧 final 等待 | 113 ms（68%） | 0 ms（不再进热路径） |
+| 第二段丢失 | 0 | 0 |
+
+库级单独验证：同一 `qwen_asr` 句柄 `prewarm → start → streaming` 为 65 ms；不 prewarm 的冷启动为 297 ms。说明 80 ms 里主要是 `capture_begin`（约 28 ms）+ `run-task → task-started`（约 52 ms），不是握手。
+
+`voice-ui-tests` 的 `dualHandleOverlapsBeforeOldFinal` 用假双句柄后端验证了：旧 final 前按下直接 `Recording`；旧 final 到达后用 `old-editor` 交付，且不改变当前 `Recording`；新会话结束才用 `new-editor`。真实探针只验证时序与 `lost=0`，旧 final 文本在真实语音下的跨窗口交付仍需物理麦克风 + 真实目标窗口复测。
 
 ## 6. HUD 实现
 
@@ -479,8 +506,9 @@ signals:
 
 - ASR ABI 必须等于 `QWEN_ASR_ABI_VERSION`，capture ABI 必须等于 `QWEN_CAPTURE_ABI_VERSION`。
 - 配置来自 `QWEN_ASR_CFG` / `QWEN_CAPTURE_CFG`；ASR 缺省回落到 `DASHSCOPE_API_KEY`。
-- `beginSession` 先 `capture_begin` 再 `dispatch(start, lease_ms=3000)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
-- 快照回调只做 UTF-8 拷贝，`QMetaObject::invokeMethod` 投递到 UI 线程。
+- 双句柄：`initialize` 创建两个 ASR 句柄，备用句柄先 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径切到备用句柄后 `dispatch(start)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
+- 快照回调带 slot 号：当前句柄的 JSON 直接 `emit snapshotJson`；旧句柄的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal`。
+- `qwen_capture_route` 在录音中切换 `bound`；调用方保证旧句柄不早于 `capture_end` 销毁。
 
 `--broker` 与 `--real` 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 `BrokerTextDelivery`。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。
 
@@ -488,7 +516,7 @@ signals:
 
 `ctest` 输出 2/2 passed；QtTest 合计 24 passed：
 
-**UI 契约测试 17 passed**（15 个用例 + `initTestCase/cleanupTestCase`）：
+**UI 契约测试 22 passed**（含 `initTestCase/cleanupTestCase`）：
 
 1. `begin` 先于 `start`、`end` 先于 `stop`。
 2. 短按在首帧 `idle` 后松键，仍然发 `stop`，不等到租约到期。

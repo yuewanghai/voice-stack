@@ -38,9 +38,17 @@ public:
 
     virtual QString statsJson() const { return QStringLiteral("{}"); }
 
+    /**
+     * 双句柄热备：旧会话收尾未完成时，是否允许直接启动下一段。
+     * 默认 false，保持单句柄的排队语义；真实双 ASR 后端返回 true。
+     */
+    virtual bool canStartOverlap() const { return false; }
+
 signals:
     void snapshotJson(const QString &json);
     void backendError(int code, const QString &detail);
+    /** 旧句柄的 final 在新会话开始后才到达；Controller 用旧 target 单独交付。 */
+    void deferredFinal(const QString &text);
 };
 
 } // namespace voice::ui

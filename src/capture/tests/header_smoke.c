@@ -10,7 +10,7 @@
 #include "qwen_asr.h"
 #include "qwen_capture.h"
 
-/* 8 个符号逐个取地址，任何签名漂移都会在 -Werror 下爆出来 */
+/* 9 个符号逐个取地址，任何签名漂移都会在 -Werror 下爆出来 */
 
 #include <stdio.h>
 
@@ -42,7 +42,7 @@ int header_smoke(void)
     /* ---- 版本 ---- */
     const char *ver = qwen_asr_version();
     int abi = qwen_asr_abi_version();
-    if (!ver || abi != QWEN_ASR_ABI_VERSION || QWEN_CAPTURE_ABI_VERSION != 1) {
+    if (!ver || abi != QWEN_ASR_ABI_VERSION || QWEN_CAPTURE_ABI_VERSION != 2) {
         return -1;
     }
 
@@ -65,13 +65,16 @@ int header_smoke(void)
     rc = qwen_asr_stats(asr, buf, &len);
     (void)rc;
 
-    /* ---- capture 8 符号 ---- */
+    /* ---- capture 9 符号 ---- */
     rc = qwen_capture_create(NULL, &cap);
     if (rc != QWEN_CAPTURE_OK && rc != QWEN_CAPTURE_ERR_UNAVAILABLE) {
         return rc;
     }
     if (cap) {
         rc = qwen_capture_bind(cap, asr);
+        (void)rc;
+
+        rc = qwen_capture_route(cap, asr);
         (void)rc;
 
         rc = qwen_capture_begin(cap, "dictation");

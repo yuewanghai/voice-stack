@@ -1,7 +1,7 @@
 /**
- * symbol_probe.c — 17 个符号的空实现，只为验证两件事：
+ * symbol_probe.c — 18 个符号的空实现，只为验证两件事：
  *   1. 头文件里的签名能被真实定义出来（没有不可实现的声明）
- *   2. 编译出的 .so 恰好导出 9 + 8 个符号，不多不少
+ *   2. 编译出的 .so 恰好导出 9 + 9 个符号，不多不少
  *
  * 不是产品代码，不进构建。Rust 实现落地后删除。
  *
@@ -46,9 +46,9 @@ int qwen_asr_stats(qwen_asr *h, char *buf, size_t *len)
     return QWEN_ASR_ERR_INTERNAL;
 }
 
-int qwen_asr_subscribe(qwen_asr *h, qwen_asr_snapshot_cb cb, void *ud, int *out_id)
+int qwen_asr_subscribe(qwen_asr *h, qwen_asr_snapshot_cb cb, void *ud)
 {
-    (void)h; (void)cb; (void)ud; (void)out_id;
+    (void)h; (void)cb; (void)ud;
     return QWEN_ASR_ERR_INTERNAL;
 }
 
@@ -58,7 +58,7 @@ int qwen_asr_unsubscribe(qwen_asr *h, int id)
     return QWEN_ASR_ERR_INTERNAL;
 }
 
-/* ---- capture 8 ---- */
+/* ---- capture 9 ---- */
 
 int qwen_capture_abi_version(void) { return QWEN_CAPTURE_ABI_VERSION; }
 
@@ -73,6 +73,12 @@ int qwen_capture_create(const char *cfg_json, qwen_capture **out)
 void qwen_capture_destroy(qwen_capture *cap) { (void)cap; }
 
 int qwen_capture_bind(qwen_capture *cap, qwen_asr *asr)
+{
+    (void)cap; (void)asr;
+    return QWEN_ASR_ERR_INTERNAL;
+}
+
+int qwen_capture_route(qwen_capture *cap, qwen_asr *asr)
 {
     (void)cap; (void)asr;
     return QWEN_ASR_ERR_INTERNAL;

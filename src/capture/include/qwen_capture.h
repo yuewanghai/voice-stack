@@ -2,7 +2,7 @@
  * qwen_capture.h — PipeWire 采集层 C ABI
  *
  * 定位：把「麦克风 → 1024ms 环形缓冲 → 16kHz/mono/S16 → qwen_asr_feed_pcm」
- * 这一段封成一个库。只做一件事，因此只有 8 个符号（7 个功能 + 1 个 ABI 版本查询）。
+ * 这一段封成一个库。只做采集；ASR 句柄路由由 `qwen_capture_route` 在录音中原子切换。
  *
  * 依赖方向是**单向**的：本库 include qwen_asr.h 并使用 qwen_asr* 句柄，
  * ASR 库完全不知道采集层的存在，也没有任何回指。链接期的含义是
@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define QWEN_CAPTURE_ABI_VERSION 1
+#define QWEN_CAPTURE_ABI_VERSION 2
 
 /**
  * 运行时 ABI 版本查询。
@@ -111,6 +111,20 @@ void qwen_capture_destroy(qwen_capture *cap);
  * @return 0 / 1001（cap 或 asr 为空）/ 1003（正在录音）
  */
 int qwen_capture_bind(qwen_capture *cap, qwen_asr *asr);
+
+/**
+ * 录音中切换目标 ASR 会话（双句柄热备用）。
+ *
+ * 与 `bind` 的区别：**允许在 recording=1 时调用**，不做 end/bind/begin。
+ * 采集线程每帧从原子槽读取当前句柄；切换后下一帧起喂新句柄。旧句柄可能还会
+ * 收到切换瞬间的一帧，调用方必须保证旧句柄在 `end` 之前不被 destroy。
+ *
+ * 新句柄尚未 `start` 时 `feed_pcm` 返回 1003，帧留在 ring 不推进读指针；
+ * 等 `dispatch("start")` 成功后自然补喂，这正是第二段开头不丢的机制。
+ *
+ * @return 0 / 1001（cap 或 asr 为空）
+ */
+int qwen_capture_route(qwen_capture *cap, qwen_asr *asr);
 
 /* ---------------------------------------------------------------------------
  * 录音控制

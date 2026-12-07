@@ -534,7 +534,7 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>取消竞态收口</strong>：真实后端 <code>cancel()</code> 之后 ASR 不一定立刻推 <code>idle</code>；如果用户马上再按 F8，旧实现会直接 <code>begin</code>，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 <code>Cancelling</code> 瞬态：<code>onCancel/onFocusOut/dismissError/failSession</code> 先把状态置 <code>Cancelling</code>、停四个会话定时器，再发 <code>cancel()</code>；只有收到 ASR <code>idle</code> 才 <code>finishCancel()</code>。<code>onHotkeyPressed</code> 在 <code>Cancelling</code> 期间不 <code>begin</code>，而是记 <code>m_restartPending</code>；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 <code>Idle</code>，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 <code>begin</code> 仍可能撞上未收尾的真实任务。</p>
 <p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
 <p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
-<p>回归：<code>voice-ui-tests</code> 17 passed（新增 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
+<p>回归：<code>voice-ui-tests</code> 22 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
 <h3 id="511-finalizing">5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离</h3>
 <p>旧实现里，松键后进入 <code>Finalizing</code> 的几十到几百毫秒内再按 F8，按键会被当成“旧会话还没收尾”而丢弃；用户已经开始说话，但第二段音频没有进入新的 ASR 任务。现在分三层处理：</p>
 <ol>
@@ -611,7 +611,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 </table>
 <p>真实日志里预开发生在旧 <code>Finalizing</code> 尚未回到 <code>Idle</code> 之前（<code>voice-ui: prearm</code> 早于旧会话 <code>state Idle</code>），说明第二段音频从按下就开始进 ring；不预开时采集要等旧 final 交付后才开始，状态只差约 65 ms（预开 160 ms vs 不预开 225 ms），但被旧收尾吞掉的音频是整个旧 finalize 窗口（约 280 ms）。<code>gap=60 ms</code> 的 Mock 路径也测过：仍然 <code>lost=0</code>，press2 → Recording 约 214 ms，因为第二段必须等旧 final 完成；这是“延迟换不丢字”的取舍，不是按键被忽略。</p>
 <p><strong>和“原先”比到底差多少</strong>：冷启动一次新会话的 press → Recording 是 365 ms；快速重按的 press2 → Recording 是 160 ms，反而短 205 ms，因为采集在按下时已经预开，旧 final 交付与采集建立重叠。但从松键算起，第二段 441 ms 才进入 Recording，比冷启动 365 ms 多 76 ms；这 76 ms 里包含用户自己留的 250 ms 间隔和旧会话约 280 ms 收尾。若走旧行为——等旧会话回 Idle 再重新按一次——按本机数据约为 <code>389 ms（release→Idle）+ 365 ms（cold press）= 754 ms</code>；新路径 441 ms，少约 313 ms。结论：不是快速重按“多花”了延迟，而是把原本会丢掉第二段的路，改成了 441 ms 内接上、且从按下就开始收音频。</p>
-<p><code>voice-ui-tests</code> 新增 <code>pressDuringFinalizingRestartsAfterFinal</code>、<code>releaseDuringFinalizingDoesNotStart</code>、<code>pressDuringFinalizingWaitsForDelivery</code>、<code>pressDuringFinalizingKeepsOldTarget</code>；当前 21 passed。<code>pressDuringFinalizingKeepsOldTarget</code> 用延迟交付验证旧 final 只投旧 <code>mock-editor</code>、新会话才投 <code>new-editor</code>。</p>
+<p><code>voice-ui-tests</code> 新增 <code>pressDuringFinalizingRestartsAfterFinal</code>、<code>releaseDuringFinalizingDoesNotStart</code>、<code>pressDuringFinalizingWaitsForDelivery</code>、<code>pressDuringFinalizingKeepsOldTarget</code>、<code>dualHandleOverlapsBeforeOldFinal</code>；当前 22 passed。<code>pressDuringFinalizingKeepsOldTarget</code> 用延迟交付验证旧 final 只投旧 <code>mock-editor</code>、新会话才投 <code>new-editor</code>。</p>
 <h3 id="512-166-ms-websocket">5.12 166 ms 的分段预算与双 WebSocket 判定</h3>
 <p>复测 5 次真实 ASR、gap 250 ms、预开采集，press2 → Recording 中位 166 ms。把这段拆开：</p>
 <table>
@@ -714,7 +714,58 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <li><strong>“按下时新建 WS”不应做。</strong> 210 ms &gt; 166 ms，是负收益。</li>
 <li>双 WS A 不修复按键丢失（已由 <code>m_restartPending</code> 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。</li>
 </ul>
-<p>若后续实现 A，Controller 需要：两条 ASR 句柄、A 运行中预连接 B、press2 时 B <code>dispatch(start)</code>、B 的 ticket 独立快照、旧 final 与新 partial 分路、commit 串行队列、B 长时间空闲的回收策略。当前没有改这些代码；本轮只加了观测点和两个基准脚本。</p>
+<p>方案 A 已按 5.13 落地；本节保留的是决策依据和“为什么不做 B / 不在按下时新建 WS”的边界。</p>
+<h3 id="513-a">5.13 双句柄热备（方案 A，已实现）</h3>
+<p>实现把“旧 final 必须回 Idle 才能开下一段”从热路径移走，同时保留单采集流：</p>
+<ul>
+<li><code>AsrCaptureBackend</code> 同进程创建两个 <code>qwen_asr</code> 句柄：<code>m_asr[0]</code> / <code>m_asr[1]</code>，同一 <code>qwen_capture</code>。<code>m_activeSlot</code> 是当前会话，<code>m_spareSlot</code> 是只预连接、不 <code>run-task</code> 的备用句柄。</li>
+<li>初始化时对备用句柄 <code>dispatch({"cmd":"prewarm"})</code>，并在 ASR 配置里显式 <code>prewarm_connection=true</code>；否则会话层 <code>prewarm()</code> 会因默认 false 直接返回，备用句柄等于没热。</li>
+<li><code>canStartOverlap()</code> 只在“当前句柄仍有活跃任务 + 备用句柄空闲 + 预连接已过 250 ms 宽限”时返回 true。Controller 在 <code>Finalizing</code> 中看到 true 就 <code>startSession(true)</code>，不等旧 final。</li>
+<li><code>beginSession()</code> 在 overlap 分支把 <code>m_drainingSlot</code> 指向旧句柄、<code>m_activeSlot</code> 切到备用句柄；采集已经 <code>end</code> 时先 <code>capture_begin</code> 再 <code>route</code>，然后 <code>dispatch(start)</code>。旧句柄继续 <code>finish</code>，不再接 PCM。</li>
+<li>采集层新增 <code>qwen_capture_route(cap, asr)</code>：允许录音中原子换 <code>bound</code> 指针，不做 <code>end → bind → begin</code>；旧句柄生命周期由 Runtime 保证到 <code>end</code>。capture ABI 1→2、SONAME <code>.1→.2</code>，符号从 8 个增到 9 个。</li>
+<li>旧句柄的 partial/final 不再进 Controller 的当前快照；<code>AsrCaptureBackend</code> 自己按 <code>sid</code> 累积 <code>committed_tail</code>，在旧句柄回 <code>idle/failed</code> 时发 <code>VoiceBackend::deferredFinal(text)</code>。空文本也发一帧，用来清 <code>deferredPending</code>。</li>
+<li>Controller 在 <code>startSession(true)</code> 前把旧 <code>m_sessionTarget</code> 存进 <code>m_deferredTarget</code>，再覆盖成新 ticket；<code>onDeferredFinal</code> 用旧 target 单独 <code>deliver</code>，不调 <code>handleDelivery</code>、不把失败升级成当前会话的 Error。新会话的 live partial/final 仍走原快照路径。</li>
+<li>旧句柄回 idle 后 <code>prewarm</code> 重新预热，作为下一次的备用；句柄按 A/B 轮换，不销毁重建。</li>
+</ul>
+<p><strong>实测（2026-12-08，release/5.0，真实 ASR，虚拟麦克风，gap 250 ms，3 次）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>单句柄（40aaab3）</th>
+<th>双句柄（本轮）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>press2 → Recording</td>
+<td>166 ms（5 次中位）</td>
+<td><strong>81 ms（80–96，3 次）</strong></td>
+</tr>
+<tr>
+<td>其中 <code>start_session → dispatch</code></td>
+<td>0–1 ms</td>
+<td>26–32 ms（含 <code>capture_begin</code>）</td>
+</tr>
+<tr>
+<td>其中 <code>dispatch → first_streaming</code></td>
+<td>51 ms</td>
+<td>52–63 ms</td>
+</tr>
+<tr>
+<td>旧 final 等待</td>
+<td>113 ms（68%）</td>
+<td>0 ms（不再进热路径）</td>
+</tr>
+<tr>
+<td>第二段丢失</td>
+<td>0</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<p>库级单独验证：同一 <code>qwen_asr</code> 句柄 <code>prewarm → start → streaming</code> 为 65 ms；不 prewarm 的冷启动为 297 ms。说明 80 ms 里主要是 <code>capture_begin</code>（约 28 ms）+ <code>run-task → task-started</code>（约 52 ms），不是握手。</p>
+<p><code>voice-ui-tests</code> 的 <code>dualHandleOverlapsBeforeOldFinal</code> 用假双句柄后端验证了：旧 final 前按下直接 <code>Recording</code>；旧 final 到达后用 <code>old-editor</code> 交付，且不改变当前 <code>Recording</code>；新会话结束才用 <code>new-editor</code>。真实探针只验证时序与 <code>lost=0</code>，旧 final 文本在真实语音下的跨窗口交付仍需物理麦克风 + 真实目标窗口复测。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 <code>setMask()</code>，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。</p>
 <table>
@@ -803,13 +854,14 @@ signals:
 <ul>
 <li>ASR ABI 必须等于 <code>QWEN_ASR_ABI_VERSION</code>，capture ABI 必须等于 <code>QWEN_CAPTURE_ABI_VERSION</code>。</li>
 <li>配置来自 <code>QWEN_ASR_CFG</code> / <code>QWEN_CAPTURE_CFG</code>；ASR 缺省回落到 <code>DASHSCOPE_API_KEY</code>。</li>
-<li><code>beginSession</code> 先 <code>capture_begin</code> 再 <code>dispatch(start, lease_ms=3000)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
-<li>快照回调只做 UTF-8 拷贝，<code>QMetaObject::invokeMethod</code> 投递到 UI 线程。</li>
+<li>双句柄：<code>initialize</code> 创建两个 ASR 句柄，备用句柄先 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径切到备用句柄后 <code>dispatch(start)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
+<li>快照回调带 slot 号：当前句柄的 JSON 直接 <code>emit snapshotJson</code>；旧句柄的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal</code>。</li>
+<li><code>qwen_capture_route</code> 在录音中切换 <code>bound</code>；调用方保证旧句柄不早于 <code>capture_end</code> 销毁。</li>
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
 <p><code>ctest</code> 输出 2/2 passed；QtTest 合计 24 passed：</p>
-<p><strong>UI 契约测试 17 passed</strong>（15 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
+<p><strong>UI 契约测试 22 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
 <li>短按在首帧 <code>idle</code> 后松键，仍然发 <code>stop</code>，不等到租约到期。</li>

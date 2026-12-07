@@ -1,6 +1,6 @@
 # qwen-capture（src/capture）
 
-PipeWire 采集 → ring（库默认 1024 ms；5.0 UI 配 8192 ms） → 16 kHz / mono / S16 → `qwen_asr_feed_pcm`。交付 `libqwen_capture.so.1`。
+PipeWire 采集 → ring（库默认 1024 ms；5.0 UI 配 8192 ms） → 16 kHz / mono / S16 → `qwen_asr_feed_pcm`。交付 `libqwen_capture.so.2`。
 
 契约以 [`docs/contracts/capture.md`](../../docs/contracts/capture.md) 为准，特别是：
 

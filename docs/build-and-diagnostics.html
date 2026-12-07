@@ -7,7 +7,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
 .hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
-.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
 .hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
 .tags{margin-top:16px}
 .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
@@ -47,11 +47,6 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   <div class="tags"><span class="tag">构建</span><span class="tag">诊断</span><span class="tag">5.0</span></div>
 </header>
 <main class="wrap"><section class="card">
-<hr>
-<p>status: current
-version: 5.0.0-alpha.1
-scope: build-and-diagnostics</p>
-<hr>
 <h1 id="_1">构建与诊断</h1>
 <h2 id="1">1. 工具链</h2>
 <pre><code class="language-bash">export PATH=$HOME/.cargo/bin:$PATH \
@@ -65,12 +60,12 @@ CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
 
 cd ../capture
 cargo build --release
-ln -sf libqwen_capture.so target/release/libqwen_capture.so.1
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.2
 </code></pre>
 <p>产物：</p>
 <ul>
 <li><code>src/asr/target/abi4/release/libqwen_asr.so.4</code></li>
-<li><code>src/capture/target/release/libqwen_capture.so.1</code></li>
+<li><code>src/capture/target/release/libqwen_capture.so.2</code>（cargo 只产出无版本名的 <code>.so</code>，需按 SONAME 建软链；否则 UI 测试会报 <code>cannot open shared object file</code>）</li>
 </ul>
 <h2 id="3">3. 测试</h2>
 <pre><code class="language-bash">cd src/asr
@@ -83,7 +78,7 @@ cargo test
 cd ../..
 bash tools/simtest/run_matrix.sh
 </code></pre>
-<p>基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 7 passed；矩阵 14/14。采集的 <code>abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不纳入 <code>cargo test</code> 计数。</p>
+<p>基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 12 unit + 7 integration passed；矩阵 14/14。采集的 <code>abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不纳入 <code>cargo test</code> 计数。</p>
 <h2 id="4">4. 真机探针</h2>
 <p>mock 云端（不需要密钥）：</p>
 <pre><code class="language-bash">bash tools/dev_probe/run_real.sh 10 mock
