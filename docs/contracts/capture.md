@@ -14,7 +14,7 @@ scope: src/capture
 `src/capture` 把下面这段封成一个库：
 
 ```text
-真实麦克风 → PipeWire stream → 1024 ms ring → 16 kHz/mono/S16_LE → qwen_asr_feed_pcm
+真实麦克风 → PipeWire stream → ring（默认 1024 ms，5.0 UI 配 8192 ms） → 16 kHz/mono/S16_LE → qwen_asr_feed_pcm
 ```
 
 它只做采集与喂帧，不做任务状态机、不做网络、不做文本、不做 UI。
@@ -38,7 +38,7 @@ scope: src/capture
 
 | 字段 | 默认 | 约束 |
 | --- | --- | --- |
-| `ring_ms` | 1024 | 16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法 |
+| `ring_ms` | 1024 | 16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法。5.0 UI 默认显式配 8192，给 Finalizing 重按与旧 final 交付留 8 s 余量；库默认仍是 1024，其他调用方不受影响 |
 | `preroll_ms` | 256 | ≤ ring_ms；按 32 ms 网格向下取整；0–640 |
 | `tail_ms` | 256 | 0–640；按 32 ms 网格向下取整 |
 | `resampler` | `"sw"` | 5.0 只实现 `sw`；传 `pw` 返回 1002，不静默降级 |

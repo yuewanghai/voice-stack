@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voice-stack 5.0</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>voice-stack 5.0</h1>
+  <div class="sub">Linux 语音输入法产品文档</div>
+  <div class="tags"><span class="tag">产品</span><span class="tag">5.0</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack-50">voice-stack 5.0 输入法产品文档</h1>
+<p>本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 <code>docs/modules/asr.md</code>，采集契约在 <code>docs/contracts/capture.md</code>，UI 在 <code>docs/modules/ui.md</code>。</p>
+<p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；<code>56732b4</code> 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 <code>setMask</code>，Idle 缩到 1×1）、加了 UI 单实例锁、统一 <code>failSession</code> 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 <code>Cancelling</code>，等 ASR <code>idle</code> 或 2 s 兜底再回 <code>Idle</code>，避免 <code>cancel → 立刻 begin</code> 撞 1003；commit 已发出时不接受取消。</p>
+<p><strong>快速重按（2026-12-08）</strong>：松开 F8 后进入 <code>Finalizing</code> 的窗口期内再按，不再丢第二段。Controller 把按键排到 <code>m_restartPending</code>，按下即预开 PipeWire 采集，旧 final 交付完成后才 <code>begin</code> ASR；旧 final 只投 <code>m_sessionTarget</code>，不会串到新窗口，也不会把新 ticket 作废。broker 探针 <code>tools/repress_probe.py</code> 实测：Mock 250 ms gap 下 press2 → Recording 中位 124 ms、<code>lost=0</code>；真实 ASR 预开 167 ms、不预开 189 ms，<code>lost=0</code>。核心目标不是降低延迟，而是宁可第二段启动慢几十毫秒，也不丢用户已经说出的字。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<h2 id="1">1. 产品定义</h2>
+<p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
+<p>5.0 的“完整”指：</p>
+<ul>
+<li>ASR 会话核心可用，含租约与收尾兜底。</li>
+<li>PipeWire 采集层可用，能把真实麦克风音频稳定送到 ASR。</li>
+<li>UI 主路径可用：controller/HUD 边界、Mock 后端、契约测试；Fcitx5 addon + target broker + 真实 commit 已接。</li>
+<li>三份主文档与契约、ADR、术语、构建诊断页齐全。</li>
+<li>测试基线可复跑；产品级指标有目标、有历史实测、有复测计划。</li>
+</ul>
+<p>5.0 <strong>不承诺</strong>：</p>
+<ul>
+<li>离线识别；当前依赖 DashScope 云端。</li>
+<li>多说话人分离、会议转写、长文听写。</li>
+<li>Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证，Wayland 作为后续立项。</li>
+<li>按键前 256 ms 的真正 pre-roll；capture 还没有 <code>arm</code> 接口。</li>
+<li>现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。</li>
+</ul>
+<h2 id="11-56732b4">1.1 当前实现状态（56732b4）</h2>
+<table>
+<thead>
+<tr>
+<th>部件</th>
+<th>状态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ASR</td>
+<td>可用</td>
+<td>ABI 4，9 符号；租约/收尾/错误码已有</td>
+</tr>
+<tr>
+<td>capture</td>
+<td>可用</td>
+<td>ABI 1，8 符号；<code>begin/end</code>、<code>feed_pcm</code>、stats；1.2 s 无帧看门狗上报 1014</td>
+</tr>
+<tr>
+<td>UI Controller</td>
+<td>已实现</td>
+<td>六态（含 <code>Cancelling</code>）、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位、Finalizing 重按排队 + 预开采集、会话目标快照</td>
+</tr>
+<tr>
+<td>HUD</td>
+<td>已实现</td>
+<td>QML 胶囊；Arming/Recording/Finalizing/Cancelling/Error；动态 <code>setMask</code> 输入穿透，Idle 为 1×1；Arming/Recording 有取消</td>
+</tr>
+<tr>
+<td>单实例与错误收口</td>
+<td>已实现</td>
+<td><code>QLockFile</code> 第二进程退出；<code>failSession</code> 统一停表/取消/进 Error；交付防重入</td>
+</tr>
+<tr>
+<td>Mock 后端</td>
+<td>已实现</td>
+<td>与真实快照同形；可回放失败结果</td>
+</tr>
+<tr>
+<td>真实 ASR/capture 适配</td>
+<td>已通过一次组合验证</td>
+<td><code>--real --broker</code> + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测</td>
+</tr>
+<tr>
+<td>Fcitx5 addon / target ticket</td>
+<td>已实现并本机加载</td>
+<td>F8 + <code>InputContext</code> + <code>TargetTicket</code>；Unix socket；400 ms 焦点宽限</td>
+</tr>
+<tr>
+<td>文本交付</td>
+<td>已实现主路径</td>
+<td><code>commitString</code>；800 ms 超时显式 <code>OutcomeUnknown</code></td>
+</tr>
+<tr>
+<td>AT-SPI / libei / 剪贴板 sink</td>
+<td>未实现</td>
+<td>只定义在 ADR-0005</td>
+</tr>
+<tr>
+<td>Workbench</td>
+<td>未实现</td>
+<td>诊断面板留到 V1</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2">2. 模块如何串起来</h2>
+<p><figure class="fig"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#4d6bfe"/>
+  </marker>
+  <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 0 L 10 5 L 0 10 z" fill="#f54a45"/>
+  </marker>
+  <filter id="shadow" x="-8%" y="-8%" width="116%" height="120%">
+    <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#101828" flood-opacity="0.06"/>
+  </filter>
+</defs>
+<rect width="1200" height="620" fill="#f7f8fa"/>
+<text x="40" y="42" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="24" font-weight="700" fill="#1f2329">端到端输入法时序（5.0）</text>
+<text x="40" y="66" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" fill="#646a73">按键 → 采集 → ASR → 云端 → 快照 → 上屏</text>
+
+<rect x="20" y="90" width="160" height="44" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+<text x="100" y="118" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#1f2329" text-anchor="middle">用户 / 热键</text>
+<line x1="100" y1="134" x2="100" y2="540" stroke="#d9dee7" stroke-dasharray="5 5"/>
+<rect x="240" y="90" width="160" height="44" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+<text x="320" y="118" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#1f2329" text-anchor="middle">Controller</text>
+<line x1="320" y1="134" x2="320" y2="540" stroke="#d9dee7" stroke-dasharray="5 5"/>
+<rect x="460" y="90" width="160" height="44" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+<text x="540" y="118" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#1f2329" text-anchor="middle">capture</text>
+<line x1="540" y1="134" x2="540" y2="540" stroke="#d9dee7" stroke-dasharray="5 5"/>
+<rect x="680" y="90" width="160" height="44" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+<text x="760" y="118" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#1f2329" text-anchor="middle">ASR</text>
+<line x1="760" y1="134" x2="760" y2="540" stroke="#d9dee7" stroke-dasharray="5 5"/>
+<rect x="920" y="90" width="160" height="44" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+<text x="1000" y="118" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="13" font-weight="700" fill="#1f2329" text-anchor="middle">DashScope</text>
+<line x1="1000" y1="134" x2="1000" y2="540" stroke="#d9dee7" stroke-dasharray="5 5"/>
+<line x1="100" y1="175" x2="320" y2="175" stroke="#1f2329" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="210.0" y="168" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#1f2329" text-anchor="middle">按下 / 松开 / Esc</text>
+<line x1="320" y1="235" x2="540" y2="235" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="430.0" y="228" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#4d6bfe" text-anchor="middle">begin(task) · end() · set_active</text>
+<line x1="320" y1="295" x2="760" y2="295" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="540.0" y="288" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#4d6bfe" text-anchor="middle">dispatch start · lease · stop</text>
+<line x1="540" y1="355" x2="760" y2="355" stroke="#34c724" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="650.0" y="348" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#34c724" text-anchor="middle">feed_pcm（pre-roll + 实时）</text>
+<line x1="760" y1="415" x2="1000" y2="415" stroke="#4d6bfe" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="880.0" y="408" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#4d6bfe" text-anchor="middle">WebSocket 音频帧</text>
+<line x1="1000" y1="470" x2="760" y2="470" stroke="#ff8800" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="880.0" y="463" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="middle">partial / final / task-finished</text>
+<line x1="760" y1="525" x2="320" y2="525" stroke="#ff8800" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="540.0" y="518" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="11" font-weight="normal" fill="#ff8800" text-anchor="middle">snapshot_cb：composing + committed_tail</text>
+<text x="60" y="575" font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif" font-size="12" font-weight="normal" fill="#f54a45" text-anchor="start">顺序约束：松键时先 end() 收尾音，再 dispatch(stop)；lease 在 UI 线程，每 1 s 一次。</text>
+</svg></figure></p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant U as 用户
+  participant H as HUD
+  participant C as Controller
+  participant CAP as capture
+  participant A as asr
+  participant D as DashScope
+
+  U-&gt;&gt;H: 按下热键
+  H-&gt;&gt;C: onHotkeyPressed
+  C-&gt;&gt;CAP: begin(task)
+  C-&gt;&gt;A: dispatch start
+  CAP--&gt;&gt;A: feed_pcm（pre-roll + 实时）
+  A-&gt;&gt;D: WebSocket 音频帧
+  D--&gt;&gt;A: partial / final
+  A--&gt;&gt;C: snapshot_cb（composing/committed）
+  C--&gt;&gt;H: partial / 电平 / 状态
+  U-&gt;&gt;H: 松开
+  H-&gt;&gt;C: onHotkeyReleased
+  C-&gt;&gt;CAP: end()（先收尾音）
+  C-&gt;&gt;A: dispatch stop
+  D--&gt;&gt;A: task-finished
+  A--&gt;&gt;C: snapshot state=idle
+  C-&gt;&gt;D: BrokerTextDelivery.commit
+  D-&gt;&gt;A: commitString（Fcitx5 addon）
+</code></pre>
+<p>装配顺序：</p>
+<ol>
+<li>UI 进程启动 <code>TargetBrokerServer</code>，监听 Unix socket（<code>VOICE_STACK_UI_SOCKET</code> 可覆盖）。</li>
+<li>Fcitx5 addon 连接 socket，发 <code>hello</code>，收到 <code>hello_ack</code> 后进入 connected。</li>
+<li>addon 在 <code>InputContextFocusIn</code> 时 <code>watch()</code> 目标并递增 <code>focus_epoch</code>；F8 按下时生成 <code>TargetTicket</code> 并发 <code>press</code>。</li>
+<li>UI <code>VoiceSessionController::initialize()</code> 调 <code>backend-&gt;initialize()</code>；失败进入 <code>Disabled</code>。</li>
+<li>Mock 模式不创建真实句柄；<code>--real</code> 模式创建 ASR/capture 并 <code>qwen_capture_bind(asr)</code>。</li>
+<li><code>press</code> 触发 <code>onHotkeyPressed</code>，启动 UI tick（100 ms）与 lease（1 s）；<code>release</code> 触发 finalize（6 s）。</li>
+<li>最终文本由 <code>BrokerTextDelivery</code> 发 <code>commit</code>；addon 校验 ticket/epoch/focus/sensitive 后调 <code>commitString</code>，回 <code>commit_result</code>。</li>
+<li>QML 只读 <code>voiceController</code> 的状态；HUD non-activating。</li>
+</ol>
+<p>拆卸顺序：</p>
+<ol>
+<li>停热键与 lease 定时器。</li>
+<li><code>dispatch("cancel")</code>。</li>
+<li><code>qwen_capture_end()</code>。</li>
+<li><code>qwen_asr_destroy()</code> + <code>qwen_capture_destroy()</code>。</li>
+<li>释放 controller。</li>
+</ol>
+<p>当前 <code>AsrCaptureBackend::shutdown()</code> 仍在 UI 线程同步执行第 3–4 步，退出时可能卡约 1.5 s；这是测试壳的已知缺口。正式接入必须把 <code>qwen_asr_destroy</code> 移到后台线程，再释放 controller。</p>
+<h2 id="3">3. 关键设计约束</h2>
+<table>
+<thead>
+<tr>
+<th>约束</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一个 ASR 句柄一个 writer</td>
+<td>多 writer 会打乱帧序；库不保证并发 feed 的顺序</td>
+</tr>
+<tr>
+<td>多订阅只广播快照</td>
+<td>4 个订阅者是观察者，不是 4 个任务</td>
+</tr>
+<tr>
+<td><code>end</code> 先于 <code>stop</code></td>
+<td>先收尾音再收任务，避免最后一句被 1003 砍掉</td>
+</tr>
+<tr>
+<td>lease 在 UI 线程</td>
+<td>它证明 UI 事件循环还活着；放后台线程就失去意义</td>
+</tr>
+<tr>
+<td>快照整体替换，不做增量</td>
+<td>库推的是完整状态；增量合并会制造“幽灵文本”</td>
+</tr>
+<tr>
+<td>文本按 <code>sid</code> 去重</td>
+<td>重连/重放可能重复推送同一句</td>
+</tr>
+<tr>
+<td>错误以快照 <code>last_error</code> 为准</td>
+<td><code>feed_pcm</code> 的 1012/1003 有歧义</td>
+</tr>
+</tbody>
+</table>
+<h2 id="4">4. 指标：目标、历史实测、复测计划</h2>
+<p>旧 4.x 的 14 样本真机 + 真云端基线只能作为<strong>参考</strong>，不能直接当 5.0 承诺。UI 接入后必须重跑同一套口径。</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>5.0 目标</th>
+<th>历史实测（4.x，14 样本）</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首字延迟 P50</td>
+<td>≤ 450 ms</td>
+<td>405 ms</td>
+<td>待真实 Fcitx5 交付后复测</td>
+</tr>
+<tr>
+<td>首字延迟 P95</td>
+<td>≤ 700 ms</td>
+<td>645 ms</td>
+<td>待复测；样本偏少</td>
+</tr>
+<tr>
+<td>末字到 final P95</td>
+<td>≤ 650 ms</td>
+<td>≤ 593 ms</td>
+<td>待真实交付后复测</td>
+</tr>
+<tr>
+<td>Finalizing 中重按 → 新会话 Recording</td>
+<td>≤ 250 ms，且第二段不丢</td>
+<td>Mock 124 ms / 真实 167 ms（gap 250 ms，预开）</td>
+<td>探针可复跑；样本 2–3 次，待扩样本</td>
+</tr>
+<tr>
+<td>本地 RTF</td>
+<td>≤ 2.0%</td>
+<td>≤ 1.7%</td>
+<td>待复测</td>
+</tr>
+<tr>
+<td>硬租约收尾上限</td>
+<td>≤ 6.0 s</td>
+<td>6.0 s（设计值）</td>
+<td>ASR 侧已验证；UI 侧待注入</td>
+</tr>
+<tr>
+<td>单次录音上限</td>
+<td>300 s</td>
+<td>300 s</td>
+<td>代码默认值；ticket TTL 330 s，留 30 s 余量</td>
+</tr>
+<tr>
+<td>ticket TTL</td>
+<td>330 s</td>
+<td>330 s</td>
+<td>addon <code>kTicketTtlSeconds</code>；大于 300 s 会话上限</td>
+</tr>
+<tr>
+<td>dispatch p99</td>
+<td>≤ 20 µs</td>
+<td>未测</td>
+<td>设计目标，需压测</td>
+</tr>
+<tr>
+<td>快照合并窗口</td>
+<td>20 ms</td>
+<td>20 ms</td>
+<td>代码默认值</td>
+</tr>
+<tr>
+<td>快照心跳</td>
+<td>500 ms</td>
+<td>500 ms</td>
+<td>代码默认值</td>
+</tr>
+</tbody>
+</table>
+<p>指标口径：</p>
+<ul>
+<li><strong>首字延迟</strong>：从 <code>begin</code> 后第一帧成功 <code>feed_pcm</code> 到第一个非空 <code>composing</code> 快照。</li>
+<li><strong>末字到 final</strong>：从 <code>end</code> 到 <code>committed_tail</code> 新增最后一句。</li>
+<li><strong>RTF</strong>：本地处理耗时 / 音频时长；不含云端网络等待。</li>
+<li><strong>硬租约收尾</strong>：从最后一次 <code>lease</code> 到快照 <code>state=idle/failed</code> 的上界。</li>
+</ul>
+<p>这些数必须带“样本数、设备、网络、日期”。没有这四项的数字不进入验收报告。</p>
+<h2 id="5">5. 失败与恢复</h2>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>期望行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UI 崩溃/事件循环卡死</td>
+<td>3 s 软告警；4.5 s 硬收尾；6 s 内关链、关麦；当前契约已具备，真实注入待做</td>
+</tr>
+<tr>
+<td>网络断开</td>
+<td>库内重连最多 3 次；失败推 1007；UI 提示重试</td>
+</tr>
+<tr>
+<td>密钥失效</td>
+<td>1006；不重试；UI 提示检查 <code>DASHSCOPE_API_KEY</code>（设置页未实现，不假装能打开设置）</td>
+</tr>
+<tr>
+<td>麦克风拔出</td>
+<td>1.2 s 无帧 -&gt; 1014；采集层关麦；UI 提示重按，F8 可直接重开</td>
+</tr>
+<tr>
+<td>云端 300 s 未结束</td>
+<td>1013；UI 提示分段</td>
+</tr>
+<tr>
+<td>快照丢帧</td>
+<td><code>sync</code> 重同步；按 <code>seq</code> 去重</td>
+</tr>
+<tr>
+<td>重复 final</td>
+<td>按 <code>sid</code> 去重；<code>ended_seq</code> 只认领一次</td>
+</tr>
+</tbody>
+</table>
+<h2 id="6">6. 验收清单</h2>
+<h3 id="61">6.1 模块级</h3>
+<ul>
+<li><code>cd src/asr &amp;&amp; cargo test --release</code>：94 passed / 3 ignored。</li>
+<li><code>CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4</code>：22 passed / 2 ignored。</li>
+<li><code>cd src/capture &amp;&amp; cargo test</code>：7 passed；C 头/ABI 冒烟单独编译。</li>
+<li><code>bash tools/simtest/run_matrix.sh</code>：14/14。</li>
+<li><code>bash tools/dev_probe/run_real.sh 10 mock</code>：真麦克风链路通，快照有 partial。</li>
+<li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code>：UI 骨架构建通过。</li>
+<li><code>./build/ui/voice-ui-tests</code>：17 个契约用例，全部通过。</li>
+<li><code>./build/ui/voice-ui-broker-tests</code>：7 个集成用例，全部通过。</li>
+<li>HUD 输入穿透：X11 <code>xwininfo -shape</code> 录音态为 <code>460x68+150+68</code>，Idle 为 <code>1×1</code>。</li>
+<li>单实例：第一个 <code>--demo</code> 运行中启动第二个，第二个返回 0 且不产生新进程。</li>
+<li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png</code>：QML 加载无绑定错误，并渲染 760×150 HUD 帧。</li>
+</ul>
+<h3 id="62">6.2 产品级</h3>
+<ol>
+<li>按住说 3 s，松开 1 s 内出 final；partial 不闪空。</li>
+<li>连续 20 次短句：无重复、无乱序、无内存增长。</li>
+<li>录音中杀 UI：6 s 内云端任务收尾、采集关麦。</li>
+<li>录音中拔麦克风：1014 可见，不继续上传。</li>
+<li>切焦点/锁屏：&lt;400 ms 短暂失焦回原窗口继续且只提交一次；更长时间失焦显式取消；恢复后旧音频不混入新句。</li>
+<li>300 s 长录音：到点 1013，提示分段。</li>
+<li>弱网/断网：1007 可重试；不出现“永远收尾中”。</li>
+<li>focus-out：超过 400 ms 的失焦使 ticket 作废、本次取消，不把文字送错窗口。</li>
+<li>密码框：<code>SensitiveBlocked</code>，不复制、不重试。</li>
+<li>目标不支持 commit：<code>Unsupported</code> 可见，用户可显式复制。</li>
+<li>HUD 胶囊外区域点击穿透到下面应用；Idle 时整个 760×150 窗口不拦截点击。</li>
+<li>启动第二个 UI：第二个退出，第一个 broker socket 不被抢走。</li>
+<li>交付结果未返回前连续点“重试”：只产生一次 commit。</li>
+</ol>
+<h3 id="63">6.3 文档级</h3>
+<ul>
+<li>任一接口变更，必须同步改 <code>docs/modules/asr.md</code> 或 <code>docs/contracts/capture.md</code>。</li>
+<li>任一状态变更，必须同步改状态图与迁移表。</li>
+<li>任一指标变更，必须写清样本数、设备、网络、日期。</li>
+<li>旧文档只能从 <code>archive/</code> 引用，不得作为当前依据。</li>
+</ul>
+<h2 id="7">7. 风险</h2>
+<table>
+<thead>
+<tr>
+<th>风险</th>
+<th>影响</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>真实 Fcitx5 commit 只在 X11/GTK 目标验证</td>
+<td>Wayland、Qt/XIM、密码框的真实行为仍未知</td>
+<td>补 GTK/Qt/XIM 三类目标；Wayland 单独立项</td>
+</tr>
+<tr>
+<td>addon 的 <code>app_id</code> 是占位值</td>
+<td>HUD 的“目标应用”不可信</td>
+<td>从 <code>InputContext</code> frontend 信息补；否则不展示</td>
+</tr>
+<tr>
+<td>ticket 无 nonce</td>
+<td>同 uid 进程理论上可伪造消息</td>
+<td>uid 校验已做；后续加每会话随机 nonce</td>
+</tr>
+<tr>
+<td>Wayland 限制</td>
+<td>悬浮窗/抓键不可用</td>
+<td>5.0 先 X11；Wayland 单独立项</td>
+</tr>
+<tr>
+<td>HUD mask 只在 X11 验证</td>
+<td>Wayland 下 <code>setMask</code>/输入区域行为未知，可能重新挡住鼠标</td>
+<td>Wayland 用 layer-shell 的 input region 单独立项；5.0 不承诺 Wayland</td>
+</tr>
+<tr>
+<td>pre-roll 缺口</td>
+<td>首字前音频丢失</td>
+<td>评估 capture <code>arm</code>，或明确不承诺</td>
+</tr>
+<tr>
+<td>真云样本少</td>
+<td>指标波动大</td>
+<td>固定语料 + 多次重复 + 记录网络</td>
+</tr>
+<tr>
+<td>UI 线程同步 destroy</td>
+<td>退出可能卡 1.5 s</td>
+<td>正式接入时把 destroy 移到后台线程</td>
+</tr>
+<tr>
+<td>密钥泄露</td>
+<td>账号风险</td>
+<td><code>config/local.env</code> 隔离；轮换历史密钥</td>
+</tr>
+<tr>
+<td>焦点宽限只在单一 X11 目标验证</td>
+<td>多桌面/Wayland 的 FocusIn/Out 时序未知</td>
+<td>保留 400 ms；多桌面矩阵复测</td>
+</tr>
+<tr>
+<td>物理 DM30 热插拔未验收</td>
+<td>虚拟 <code>module-pipe-source</code> 重载后第二次采集仍 1014，不能代表真实设备</td>
+<td>用 DM30 真拔插，确认 1014 后下一次 F8 能正常开麦</td>
+</tr>
+<tr>
+<td>旧文档误用</td>
+<td>接口对不上</td>
+<td><code>status</code> 头 + <code>archive/</code> 只读</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8">8. 版本与发布</h2>
+<ul>
+<li><code>v5.0.0-alpha.1</code>：目录、文档、测试收口；不含 UI 代码。</li>
+<li><code>1b8c3a5</code>：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。</li>
+<li><code>29c957a</code>：Fcitx5 target broker + addon + 真实 <code>commitString</code> 主路径；本机 X11/GTK 验证通过，未打新 tag。</li>
+<li><code>d30711e</code>：Arming 8 s 看门狗 + 400 ms 焦点宽限；真实组合下 150 ms 失焦继续、700 ms 失焦取消，未打新 tag。</li>
+<li><code>56732b4</code>：采集层 1.2 s 无帧 -&gt; 1014；Controller 错误复位 cancel + F8 重试。真实注入已验证 1014 与重试 begin，物理 DM30 待验，未打新 tag。</li>
+<li><code>1cd2c99</code>：HUD 动态 mask 输入穿透、UI 单实例锁、<code>failSession</code> 统一错误收口、交付防重入、胶囊取消入口；ticket TTL 330 s。契约测试 14 个通过；X11 mask/单实例已实测。</li>
+<li>取消竞态收口：新增 <code>Cancelling</code> 瞬态、2 s 兜底、<code>m_restartPending</code> 与热键按住状态；commit 在途拒绝取消。UI 契约测试 17 个通过。</li>
+<li><code>v5.0.0</code>：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。</li>
+</ul>
+<p>发布产物建议放 <code>dist/</code> 或 release 附件，不把 <code>.so</code>、<code>.a</code>、<code>target/</code> 提交进活跃树。ABI 不变时 SONAME 不变：ASR <code>libqwen_asr.so.4</code>，采集 <code>libqwen_capture.so.1</code>。</p>
+</section></main></body></html>

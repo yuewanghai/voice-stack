@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>UI 工程与交互设计（5.0）</title>
+<title>UI 模块</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,9 +42,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>UI 工程与交互设计（5.0）</h1>
-  <div class="sub">Controller / Fcitx5 target broker / QML HUD、target lease 与真实 commit</div>
-  <div class="tags"><span class="tag">UI/实现/5.0</span></div>
+  <h1>UI 模块</h1>
+  <div class="sub">VoiceSessionController + HUD + Fcitx5 broker</div>
+  <div class="tags"><span class="tag">UI</span><span class="tag">HUD</span><span class="tag">Fcitx5</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="ui-srcui">UI 工程与交互（src/ui）</h1>
@@ -155,6 +155,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
   Arming --&gt; Error: 8 s 内未进入 streaming（1012）
   Recording --&gt; Finalizing: onHotkeyReleased
   Finalizing --&gt; Idle: final 交付成功 / 无文本
+  Finalizing --&gt; Recording: 收尾期间又按下，旧 final 交付后自动接上
   Finalizing --&gt; Error: 交付失败 / 6 s 收尾超时
   Arming --&gt; Cancelling: onCancel / onFocusOut
   Recording --&gt; Cancelling: onCancel / onFocusOut
@@ -220,7 +221,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </table>
 <p>实现要点：</p>
 <ul>
-<li><code>onHotkeyPressed</code> 只在 <code>Idle</code>，或在 <code>Error + Retry + 无待交付文本</code> 时接受；<code>Cancelling</code> 期间按下的 F8 会记成 <code>m_restartPending</code>，等 idle 后再开新会话，不会在旧任务未收尾时直接 <code>begin</code> 撞 1003。若按键在 <code>Cancelling</code> 里已经松开，则不会凭空开一个没人按住的会话。</li>
+<li><code>onHotkeyPressed</code> 只在 <code>Idle</code>，或在 <code>Error + Retry + 无待交付文本</code> 时直接开新会话；<code>Cancelling</code> 期间按下记 <code>m_restartPending</code>，等 idle 后再开；<code>Finalizing</code> 期间按下同样记 <code>m_restartPending</code>，并立刻 <code>prearmSession()</code> 打开采集，但不 <code>begin</code> ASR 任务。旧 final 交付完成、且按键仍按住时才 <code>startSession()</code>。若按键在 <code>Finalizing</code> 里已经松开，则清 pending 并 <code>discardPrearm()</code>，不会开一个没人按住的会话。</li>
+<li>会话目标在 <code>startSession()</code> 时快照到 <code>m_sessionTarget</code>。<code>Finalizing</code> 期间第二次按下会把 <code>m_target</code> 更新成新窗口的 ticket，但旧 final 仍只投递到 <code>m_sessionTarget</code>；旧交付完成也不再无条件 <code>invalidateTarget()</code>，避免把新 ticket 作废导致第二段 3001。</li>
 <li><code>onHotkeyReleased</code> 以 <code>m_sessionActive</code> 为准，<code>Arming/Recording</code> 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 <code>capture_end</code>，再 <code>dispatch(stop)</code>；成功后启动 6 s finalize timer。</li>
 <li><code>onCancel</code> 与 <code>onFocusOut</code> 先进入 <code>Cancelling</code>，清空文本、作废 ticket，等 <code>backend-&gt;cancel()</code> 的 idle 快照或 2 s 兜底后回 <code>Idle</code>；<code>onFocusOut</code> 额外把 <code>deliveryOutcome</code> 标成 <code>TargetUnavailable</code>。<code>m_deliveryInFlight</code> 为 true 时两者都不生效——commit 已经发出，取消不能撤回目标框里已经写入的文字，结果由交付回调定性。</li>
 <li>lease 定时器在 UI 线程，1 s 一次；只覆盖 <code>Arming/Recording</code>。它证明 UI 事件循环还活着，不能放后台线程。</li>
@@ -533,6 +535,64 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
 <p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
 <p>回归：<code>voice-ui-tests</code> 17 passed（新增 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
+<h3 id="511-finalizing">5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离</h3>
+<p>旧实现里，松键后进入 <code>Finalizing</code> 的几十到几百毫秒内再按 F8，按键会被当成“旧会话还没收尾”而丢弃；用户已经开始说话，但第二段音频没有进入新的 ASR 任务。现在分三层处理：</p>
+<ol>
+<li><strong>按键排队</strong>：<code>Finalizing</code> 中按下置 <code>m_restartPending</code>、<code>m_keyDown=true</code>。旧 final 交付完成（<code>Inserted/CopiedFallback/None</code>）后调用 <code>settleAndMaybeRestart()</code>，只有 <code>Idle &amp;&amp; !m_sessionActive &amp;&amp; m_restartPending &amp;&amp; m_keyDown</code> 才 <code>startSession()</code>。旧 final 成功不再清掉新按下的 pending；若在 <code>Finalizing</code> 中又松开，则清 pending 并丢弃预开采集。</li>
+<li><strong>预开采集</strong>：按下时立刻 <code>prearmSession()</code>，真实后端只调 <code>qwen_capture_begin()</code>，不 <code>dispatch(start)</code>；<code>beginSession()</code> 看到已预开只补 <code>dispatch(start)</code>。这样旧 final 还在 commit 时，PipeWire 流已经建立、ring 已经在收音频，第二段开头不会被“等旧任务收尾”吞掉。<code>discardPrearm()</code> 负责在松手时关闭没人消费的采集。</li>
+<li><strong>目标隔离</strong>：<code>startSession()</code> 把当前 <code>TargetTicket</code> 快照到 <code>m_sessionTarget</code>；<code>deliverFinal()</code> 和 <code>retryDelivery()</code> 只用会话目标。第二次按下更新 <code>m_target</code> 不会把旧 final 串到新窗口；旧交付完成时只有在没有 pending 重启时才 <code>invalidateTarget()</code>，不会顺手作废第二次按下的 ticket。</li>
+</ol>
+<p><strong>环形缓冲</strong>：UI 未显式设置 <code>QWEN_CAPTURE_CFG</code> 时默认 <code>ring_ms=8192</code>、<code>preroll_ms=256</code>，给“旧 final + commit + 下一段 run-task”留 8 s；capture 库自身默认仍是 1024，直接调库的调用方不受影响。</p>
+<p><strong>量化工具</strong>：<code>tools/repress_probe.py</code> 用 broker 协议拉起 <code>build/ui/voice-ui</code>，自动发第一段 press/release、在 <code>release → press2</code> 之间等待指定 gap，并解析 <code>voice-ui: state &lt;name&gt; &lt;epoch_ms&gt;</code> 与 <code>voice-ui: prearm &lt;epoch_ms&gt;</code>。它不做伪双 WS 数字；当前代码没有第二条并发 ASR 任务，只有单任务 + 预开采集。<code>--no-prearm</code> 是同一路径的 A/B。</p>
+<pre><code class="language-bash"># Mock 后端，快速、可重复
+python3 tools/repress_probe.py --gap-ms 250 --runs 3
+python3 tools/repress_probe.py --gap-ms 250 --runs 3 --no-prearm
+
+# 真实 ASR：local.env 里是 QWEN_ASR_API_KEY，UI 读 DASHSCOPE_API_KEY
+set -a &amp;&amp; source config/local.env &amp;&amp; set +a
+export DASHSCOPE_API_KEY=&quot;$QWEN_ASR_API_KEY&quot;
+python3 tools/repress_probe.py --real --gap-ms 250 --runs 2
+python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
+</code></pre>
+<p>本机结果（2026-12-08，release/5.0 工作树）：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>press2 → Recording（中位）</th>
+<th>第二次按键丢失</th>
+<th>第二段收尾</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mock，gap 250 ms，预开</td>
+<td>124 ms（115–133，3 次）</td>
+<td>0</td>
+<td>正常回 Idle</td>
+</tr>
+<tr>
+<td>Mock，gap 250 ms，不预开</td>
+<td>123 ms（117–128，3 次）</td>
+<td>0</td>
+<td>正常回 Idle</td>
+</tr>
+<tr>
+<td>真实 ASR，gap 250 ms，预开</td>
+<td>167 ms（159–167，2 次）</td>
+<td>0</td>
+<td>正常回 Idle</td>
+</tr>
+<tr>
+<td>真实 ASR，gap 250 ms，不预开</td>
+<td>189 ms（176–189，2 次）</td>
+<td>0</td>
+<td>正常回 Idle</td>
+</tr>
+</tbody>
+</table>
+<p>真实日志里预开发生在旧 <code>Finalizing</code> 尚未回到 <code>Idle</code> 之前（<code>voice-ui: prearm</code> 早于旧会话 <code>state Idle</code>），说明第二段音频从按下就开始进 ring；不预开时采集要等旧 final 交付后才开始，状态只差约 20 ms，但被旧收尾吞掉的音频是几十毫秒级。<code>gap=60 ms</code> 的 Mock 路径也测过：仍然 <code>lost=0</code>，press2 → Recording 约 214 ms，因为第二段必须等旧 final 完成；这是“延迟换不丢字”的取舍，不是按键被忽略。</p>
+<p><code>voice-ui-tests</code> 新增 <code>pressDuringFinalizingRestartsAfterFinal</code>、<code>releaseDuringFinalizingDoesNotStart</code>、<code>pressDuringFinalizingWaitsForDelivery</code>、<code>pressDuringFinalizingKeepsOldTarget</code>；当前 21 passed。<code>pressDuringFinalizingKeepsOldTarget</code> 用延迟交付验证旧 final 只投旧 <code>mock-editor</code>、新会话才投 <code>new-editor</code>。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 <code>setMask()</code>，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。</p>
 <table>

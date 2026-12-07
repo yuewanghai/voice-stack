@@ -90,7 +90,9 @@ bool AsrCaptureBackend::initialize(QString *error)
     }
     QJsonObject captureConfig = readJsonEnv("QWEN_CAPTURE_CFG");
     if (captureConfig.isEmpty()) {
-        captureConfig.insert(QStringLiteral("ring_ms"), 1024);
+        // 8 s 必须覆盖“旧 final + commit + 下一段 run-task”的最坏窗口；
+        // 仅 1024 ms 会在预开麦等待时触发 capture 的 1014 自止损。
+        captureConfig.insert(QStringLiteral("ring_ms"), 8192);
         captureConfig.insert(QStringLiteral("preroll_ms"), 256);
     }
 
@@ -145,6 +147,7 @@ void AsrCaptureBackend::shutdown()
         m_asr = nullptr;
     }
     m_active = false;
+    m_prearmed = false;
 }
 
 int AsrCaptureBackend::beginSession()
@@ -154,6 +157,19 @@ int AsrCaptureBackend::beginSession()
     }
     if (m_active) {
         return QWEN_ASR_ERR_INVALID_STATE;
+    }
+
+    if (m_prearmed) {
+        m_prearmed = false;
+        const QByteArray start = startCommand();
+        const int rc = qwen_asr_dispatch(m_asr, start.constData(), static_cast<size_t>(start.size()));
+        qInfo("voice-ui: asr start dispatch rc=%d (prearmed)", rc);
+        if (rc != 0) {
+            qwen_capture_end(m_capture);
+            return rc;
+        }
+        m_active = true;
+        return 0;
     }
 
     int rc = qwen_capture_begin(m_capture, "ui-session");
@@ -172,6 +188,34 @@ int AsrCaptureBackend::beginSession()
 
     m_active = true;
     return 0;
+}
+
+int AsrCaptureBackend::prearmSession()
+{
+    if (!m_asr || !m_capture || m_active) {
+        return 0;
+    }
+    if (m_prearmed) {
+        return 0;
+    }
+
+    const int rc = qwen_capture_begin(m_capture, "ui-session-prearm");
+    if (rc != 0) {
+        qWarning("voice-ui: capture prearm failed rc=%d", rc);
+        return rc;
+    }
+    qInfo("voice-ui: capture prearm ok");
+    m_prearmed = true;
+    return 0;
+}
+
+void AsrCaptureBackend::discardPrearm()
+{
+    if (!m_prearmed || m_active || !m_capture) {
+        return;
+    }
+    qwen_capture_end(m_capture);
+    m_prearmed = false;
 }
 
 int AsrCaptureBackend::endAndStop()
@@ -203,6 +247,7 @@ int AsrCaptureBackend::cancel()
     const QByteArray cancel = simpleCommand("cancel");
     const int rc = qwen_asr_dispatch(m_asr, cancel.constData(), static_cast<size_t>(cancel.size()));
     m_active = false;
+    m_prearmed = false;
     return rc;
 }
 

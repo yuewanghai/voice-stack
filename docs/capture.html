@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>采集层契约（5.0）</title>
+<title>采集契约</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,16 +42,16 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>采集层契约（5.0）</h1>
-  <div class="sub">PipeWire → ring → 16k → feed_pcm 的边界与顺序</div>
-  <div class="tags"><span class="tag">capture/契约/5.0</span></div>
+  <h1>采集契约</h1>
+  <div class="sub">qwen-capture ABI 1</div>
+  <div class="tags"><span class="tag">采集</span><span class="tag">契约</span><span class="tag">ABI</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="srccapture">采集层契约（src/capture）</h1>
 <p>本文定义 <code>qwen_capture</code> 与宿主、ASR 之间的边界。实现细节可以改，<strong>契约不能私改</strong>。</p>
 <h2 id="1">1. 定位</h2>
 <p><code>src/capture</code> 把下面这段封成一个库：</p>
-<pre><code class="language-text">真实麦克风 → PipeWire stream → 1024 ms ring → 16 kHz/mono/S16_LE → qwen_asr_feed_pcm
+<pre><code class="language-text">真实麦克风 → PipeWire stream → ring（默认 1024 ms，5.0 UI 配 8192 ms） → 16 kHz/mono/S16_LE → qwen_asr_feed_pcm
 </code></pre>
 <p>它只做采集与喂帧，不做任务状态机、不做网络、不做文本、不做 UI。</p>
 <h2 id="2-abi">2. 公共 ABI</h2>
@@ -111,7 +111,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td><code>ring_ms</code></td>
 <td>1024</td>
-<td>16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法</td>
+<td>16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法。5.0 UI 默认显式配 8192，给 Finalizing 重按与旧 final 交付留 8 s 余量；库默认仍是 1024，其他调用方不受影响</td>
 </tr>
 <tr>
 <td><code>preroll_ms</code></td>

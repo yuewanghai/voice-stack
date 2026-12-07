@@ -42,6 +42,7 @@ void MockBackend::shutdown()
     m_partialTimer.stop();
     m_finishTimer.stop();
     m_active = false;
+    m_prearmed = false;
 }
 
 int MockBackend::beginSession()
@@ -49,8 +50,13 @@ int MockBackend::beginSession()
     if (m_active) {
         return 1003;
     }
-    logCall(QStringLiteral("capture_begin"));
-    logCall(QStringLiteral("dispatch_start"));
+    if (m_prearmed) {
+        logCall(QStringLiteral("dispatch_start"));
+        m_prearmed = false;
+    } else {
+        logCall(QStringLiteral("capture_begin"));
+        logCall(QStringLiteral("dispatch_start"));
+    }
     m_active = true;
     m_cancelPending = false;
     ++m_taskSerial;
@@ -65,6 +71,25 @@ int MockBackend::beginSession()
         m_streamTimer.start(120);
     }
     return 0;
+}
+
+int MockBackend::prearmSession()
+{
+    if (m_active || m_prearmed) {
+        return 0;
+    }
+    logCall(QStringLiteral("capture_arm"));
+    m_prearmed = true;
+    return 0;
+}
+
+void MockBackend::discardPrearm()
+{
+    if (!m_prearmed || m_active) {
+        return;
+    }
+    logCall(QStringLiteral("capture_end"));
+    m_prearmed = false;
 }
 
 int MockBackend::endAndStop()
@@ -88,6 +113,7 @@ int MockBackend::cancel()
     m_partialTimer.stop();
     m_finishTimer.stop();
     m_active = false;
+    m_prearmed = false;
     if (m_deferCancel) {
         m_cancelPending = true;
         return 0;

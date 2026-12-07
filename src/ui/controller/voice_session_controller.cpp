@@ -113,6 +113,23 @@ void VoiceSessionController::onHotkeyPressed()
         m_restartPending = true;
         return;
     }
+    // 松键后旧任务还在 final/交付：第二次按下不能丢。先排队，等旧会话真正
+    // 回到 Idle（包括 commit 完成）后再开下一段。若排队期间用户已松手，
+    // onHotkeyReleased 会把 m_keyDown 置 false，settle 时不会凭空开麦。
+    if (m_state == SessionState::Finalizing) {
+        m_restartPending = true;
+        // 先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
+        // 旧 final/commit 完成后再 dispatch(start)，不丢第二段开头。
+        if (m_prearmEnabled && m_backend) {
+            qInfo().noquote() << "voice-ui: prearm"
+                              << QDateTime::currentMSecsSinceEpoch();
+            const int rc = m_backend->prearmSession();
+            if (rc != 0) {
+                qWarning("voice-ui: prearm failed rc=%d", rc);
+            }
+        }
+        return;
+    }
     // 1014/1012/1007 这类“可重试、且没有待交付文本”的错误，允许用户直接
     // 再按一次 F8 重新开始，不必去点 HUD。已有 final 文本的交付失败不在此列，
     // 否则一次误按会丢掉刚识别出来的句子。
@@ -138,6 +155,7 @@ void VoiceSessionController::startSession()
     }
     m_restartPending = false;
     m_sessionActive = true;
+    m_sessionTarget = m_target;
     clearSessionText();
     clearError();
     m_finished = false;
@@ -160,10 +178,19 @@ void VoiceSessionController::startSession()
 void VoiceSessionController::onHotkeyReleased()
 {
     m_keyDown = false;
+    // 第二段在 Finalizing 里按下又松开：放弃预开采集，旧会话继续收尾。
+    if (m_state == SessionState::Finalizing) {
+        if (m_restartPending) {
+            clearRestartPending();
+        } else if (m_backend) {
+            m_backend->discardPrearm();
+        }
+        return;
+    }
     // 以“会话是否活跃”为准，而不是只看 UI 状态：真实后端启动时可能先推一帧
     // idle 快照，把 Arming 暂时压回 Idle；短按若按状态判断会被丢掉，留下
     // 一个直到租约到期才收尾的会话。
-    if (!m_sessionActive || m_state == SessionState::Error || m_state == SessionState::Finalizing) {
+    if (!m_sessionActive || m_state == SessionState::Error) {
         return;
     }
 
@@ -240,7 +267,7 @@ void VoiceSessionController::retryDelivery()
         }
         return;
     }
-    if (m_target.sensitive) {
+    if (m_sessionTarget.sensitive) {
         setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(DeliveryOutcome::SensitiveBlocked),
                  QStringLiteral("ticket marked sensitive"), ErrorAction::Dismiss);
         return;
@@ -248,7 +275,7 @@ void VoiceSessionController::retryDelivery()
 
     m_deliveryInFlight = true;
     QPointer<VoiceSessionController> self(this);
-    m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
+    m_delivery->deliver(text, m_sessionTarget, [self](const DeliveryResult &result) {
         if (self) {
             self->handleDelivery(result);
         }
@@ -307,11 +334,27 @@ void VoiceSessionController::finishCancel()
     }
     m_cancelTimer.stop();
     setState(SessionState::Idle);
+    settleAndMaybeRestart();
+}
+
+void VoiceSessionController::settleAndMaybeRestart()
+{
+    if (m_state != SessionState::Idle || m_sessionActive) {
+        return;
+    }
     if (m_restartPending && m_keyDown) {
         m_restartPending = false;
         startSession();
     } else {
-        m_restartPending = false;
+        clearRestartPending();
+    }
+}
+
+void VoiceSessionController::clearRestartPending()
+{
+    m_restartPending = false;
+    if (m_backend) {
+        m_backend->discardPrearm();
     }
 }
 
@@ -397,6 +440,8 @@ void VoiceSessionController::setState(SessionState state)
         return;
     }
     m_state = state;
+    qInfo().noquote() << "voice-ui: state" << stateName(state)
+                      << QDateTime::currentMSecsSinceEpoch();
     emit stateChanged();
 }
 
@@ -455,6 +500,7 @@ void VoiceSessionController::failSession(int code,
     m_finalizeTimer.stop();
     m_armingTimer.stop();
     m_sessionActive = false;
+    clearRestartPending();
     // 先置 Error，避免 cancel() 同步回推的失败快照再次进入本函数。
     setError(code, userText, detail, action);
     if (m_backend) {
@@ -584,7 +630,10 @@ void VoiceSessionController::finishSession()
         emit deliveryUpdated();
         setState(SessionState::Idle);
         emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
-        invalidateTarget();
+        if (!m_restartPending) {
+            invalidateTarget();
+        }
+        settleAndMaybeRestart();
         return;
     }
 
@@ -599,7 +648,7 @@ void VoiceSessionController::deliverFinal()
     m_deliveryInFlight = true;
     const QString text = m_finalText.trimmed();
     QPointer<VoiceSessionController> self(this);
-    m_delivery->deliver(text, m_target, [self](const DeliveryResult &result) {
+    m_delivery->deliver(text, m_sessionTarget, [self](const DeliveryResult &result) {
         if (self) {
             self->handleDelivery(result);
         }
@@ -620,27 +669,37 @@ void VoiceSessionController::handleDelivery(const DeliveryResult &result)
     case DeliveryOutcome::CopiedFallback:
         clearError();
         setState(SessionState::Idle);
-        invalidateTarget();
+        if (!m_restartPending) {
+            invalidateTarget();
+        }
+        settleAndMaybeRestart();
         break;
     case DeliveryOutcome::TargetUnavailable:
+        clearRestartPending();
         setError(UI_ERR_TARGET_LOST, localErrorUserText(result.outcome), result.detail,
                  actionForOutcome(result.outcome));
         break;
     case DeliveryOutcome::SensitiveBlocked:
+        clearRestartPending();
         setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(result.outcome), result.detail,
                  actionForOutcome(result.outcome));
         break;
     case DeliveryOutcome::Unsupported:
+        clearRestartPending();
         setError(UI_ERR_TARGET_UNSUPPORTED, localErrorUserText(result.outcome), result.detail,
                  actionForOutcome(result.outcome));
         break;
     case DeliveryOutcome::OutcomeUnknown:
+        clearRestartPending();
         setError(UI_ERR_DELIVERY_UNKNOWN, localErrorUserText(result.outcome), result.detail,
                  actionForOutcome(result.outcome));
         break;
     case DeliveryOutcome::None:
         setState(SessionState::Idle);
-        invalidateTarget();
+        if (!m_restartPending) {
+            invalidateTarget();
+        }
+        settleAndMaybeRestart();
         break;
     }
 }

@@ -3,7 +3,7 @@ name = "qwen-capture"
 version = "5.0.0-alpha.1"
 edition = "2021"
 rust-version = "1.85"
-description = "voice-stack 5.0 采集层：PipeWire 采集 → ring（1024ms）→ 16k/mono/s16 → qwen_asr_feed_pcm。单向依赖 qwen-asr-core，不持有 ASR 所有权。"
+description = "voice-stack 5.0 采集层：PipeWire 采集 → ring（默认 1024ms，UI 可配 8192ms）→ 16k/mono/s16 → qwen_asr_feed_pcm。单向依赖 qwen-asr-core，不持有 ASR 所有权。"
 license = "Proprietary"
 
 [lib]

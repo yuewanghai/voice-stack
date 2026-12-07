@@ -63,10 +63,13 @@ int main(int argc, char *argv[])
                                       QStringLiteral("path"));
     QCommandLineOption brokerOption(QStringLiteral("broker"),
                                     QStringLiteral("启动 Fcitx5 target broker 服务端；等待 addon 连接"));
+    QCommandLineOption noPrearmOption(QStringLiteral("no-prearm"),
+                                      QStringLiteral("对比用：关闭 Finalizing 期间预开采集"));
     parser.addOption(demoOption);
     parser.addOption(realOption);
     parser.addOption(snapshotOption);
     parser.addOption(brokerOption);
+    parser.addOption(noPrearmOption);
     parser.process(app);
 
     std::unique_ptr<VoiceBackend> backend;
@@ -98,6 +101,9 @@ int main(int argc, char *argv[])
     }
 
     VoiceSessionController controller(backend.get(), delivery.get());
+    if (parser.isSet(noPrearmOption)) {
+        controller.setPrearmEnabled(false);
+    }
     if (!controller.initialize()) {
         return 1;
     }

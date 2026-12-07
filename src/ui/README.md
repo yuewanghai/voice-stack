@@ -29,7 +29,7 @@ src/ui/
 │   └── Capsule.qml
 ├── app/main.cpp                     # 参数、装配、HUD
 ├── tests/
-│   ├── ui_contract_test.cpp         # 9 个契约测试
+│   ├── ui_contract_test.cpp         # 21 个契约测试
 │   └── broker_test.cpp              # 7 个 broker 集成测试
 └── CMakeLists.txt
 ```
@@ -52,6 +52,19 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker
 ```
 
 `--demo` 在 0.6 s 模拟按下、4.2 s 模拟松开，便于观察 `Arming → Recording → Finalizing → Idle`。`--broker` 会创建 Unix socket；没有 addon 连接时不会用 mock target。
+
+`--no-prearm` 关闭 Finalizing 期间的预开采集，用于 A/B。
+
+## 快速松开再按的回归
+
+`Finalizing` 中再按 F8 不再丢第二段：Controller 记 `m_restartPending`，按下即 `prearmSession()` 打开采集，旧 final 交付完成后才 `begin` ASR；`m_sessionTarget` 保证旧 final 只投旧窗口。用 broker 探针量化：
+
+```bash
+python3 tools/repress_probe.py --gap-ms 250 --runs 3
+python3 tools/repress_probe.py --gap-ms 250 --runs 3 --no-prearm
+```
+
+探针会打印 `release_to_finalizing_ms`、`press2_to_recording_ms`、`press2_to_idle_ms`、`lost`、`prearm`。Mock 下 250 ms gap 的 press2 → Recording 中位约 124 ms；真实 ASR 下预开约 167 ms、不预开约 189 ms，两次都 `lost=false`。当前没有双 WebSocket/双并发 ASR 实现，探针不伪造双 WS 数字。
 
 ## 真实后端与真实 commit
 

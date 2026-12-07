@@ -23,6 +23,8 @@ public:
     bool initialize(QString *error) override;
     void shutdown() override;
     int beginSession() override;
+    int prearmSession() override;
+    void discardPrearm() override;
     int endAndStop() override;
     int cancel() override;
     int lease() override;
@@ -35,6 +37,8 @@ private:
     qwen_asr *m_asr = nullptr;
     qwen_capture *m_capture = nullptr;
     bool m_active = false;
+    // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
+    bool m_prearmed = false;
 };
 
 } // namespace voice::ui

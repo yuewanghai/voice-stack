@@ -73,6 +73,8 @@ public slots:
     Q_INVOKABLE void onHotkeyPressedForTest() { onHotkeyPressed(); }
     // 测试用：缩短/恢复 Arming 看门狗，默认 8 s。
     void setArmingTimeoutMs(int ms);
+    // 测试/对比用：关闭 Finalizing 预开采集，只保留按键排队。
+    void setPrearmEnabled(bool enabled) { m_prearmEnabled = enabled; }
 
 signals:
     void stateChanged();
@@ -126,6 +128,9 @@ private:
 
     UiError m_error;
     TargetTicket m_target;
+    // 本会话开始时绑定的目标。Finalizing 期间下一次按下可能更新 m_target，
+    // 旧 final 必须仍交付到旧目标，不能串到新窗口。
+    TargetTicket m_sessionTarget;
 
     QTimer m_uiTimer;
     QTimer m_leaseTimer;
@@ -134,6 +139,10 @@ private:
     QTimer m_armingTimer;
     // Cancelling 的兜底：后端没回 idle 时也要放行下一次 begin。
     QTimer m_cancelTimer;
+
+    // Finalizing/Cancelling 收到下一段按下后，等旧会话收尾或交付完成再开新会话。
+    void settleAndMaybeRestart();
+    void clearRestartPending();
 
     qint64 m_lastSeq = -1;
     QHash<int, QString> m_committedById;
@@ -145,6 +154,8 @@ private:
     bool m_restartPending = false;
     // 物理热键当前是否按住；Cancelling 里如果已经松开，就不能在 idle 后凭空开会话。
     bool m_keyDown = false;
+    // Finalizing 期间是否预开采集（默认开）。关闭只用于 A/B 对比。
+    bool m_prearmEnabled = true;
     // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
     bool m_deliveryInFlight = false;
 };

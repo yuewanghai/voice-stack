@@ -23,6 +23,8 @@ public:
     bool initialize(QString *error) override;
     void shutdown() override;
     int beginSession() override;
+    int prearmSession() override;
+    void discardPrearm() override;
     int endAndStop() override;
     int cancel() override;
     int lease() override;
@@ -58,6 +60,7 @@ private:
     QTimer m_finishTimer;
     QStringList m_calls;
     bool m_active = false;
+    bool m_prearmed = false;
     int m_seq = 0;
     int m_stateSeq = 0;
     int m_partialTick = 0;

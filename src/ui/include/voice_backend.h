@@ -23,6 +23,14 @@ public:
 
     /** capture_begin 成功后再 dispatch(start)；失败时实现方负责回滚 capture。 */
     virtual int beginSession() = 0;
+    /**
+     * 预开采集但不启动 ASR 任务：用于 Finalizing 期间第二次按下。
+     * 音频先留在 capture ring，等旧会话收尾后再 dispatch(start)。
+     * 默认空实现，Mock/真实后端可覆盖。
+     */
+    virtual int prearmSession() { return 0; }
+    /** 放弃预开采集（按下后又松开、旧会话失败等）。默认空实现。 */
+    virtual void discardPrearm() {}
     /** 必须先 capture_end，再 dispatch(stop)。 */
     virtual int endAndStop() = 0;
     virtual int cancel() = 0;

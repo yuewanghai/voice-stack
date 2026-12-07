@@ -28,6 +28,10 @@ private slots:
     void dismissIgnoresStaleFailure();
     void pressDuringCancellingRestartsAfterIdle();
     void releaseDuringCancellingDoesNotStart();
+    void pressDuringFinalizingRestartsAfterFinal();
+    void releaseDuringFinalizingDoesNotStart();
+    void pressDuringFinalizingWaitsForDelivery();
+    void pressDuringFinalizingKeepsOldTarget();
     void cancelDuringDeliveryIsIgnored();
 
 private:
@@ -259,6 +263,85 @@ void UiContractTest::releaseDuringCancellingDoesNotStart()
     m_backend->completeCancel();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+}
+
+void UiContractTest::pressDuringFinalizingRestartsAfterFinal()
+{
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 松开后已超过 60 ms 去抖窗口，第二次按下落在 Finalizing。
+    // 这次按键不能被丢弃；旧任务 final/交付完成后应自动开下一段。
+    m_controller->onHotkeyPressed();
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+    // 预开采集必须在旧任务 final 之前发生，第二段开头才不会丢。
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QCOMPARE(m_backend->calls().count(QStringLiteral("capture_begin")), 1);
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+}
+
+void UiContractTest::releaseDuringFinalizingDoesNotStart()
+{
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 排队期间已经松开：旧 final 到达后不能凭空开一个没人按住的会话。
+    m_controller->onHotkeyPressed();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end")));
+}
+
+void UiContractTest::pressDuringFinalizingWaitsForDelivery()
+{
+    m_delivery->setDefer(true);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // final 已到，但 commit 还没返回；第二次按下要排队到交付完成。
+    m_controller->onHotkeyPressed();
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
+
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QCOMPARE(m_backend->calls().count(QStringLiteral("capture_begin")), 1);
+}
+
+void UiContractTest::pressDuringFinalizingKeepsOldTarget()
+{
+    m_delivery->setDefer(true);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 旧 final 还没 commit，第二次按下带着新窗口的 ticket。旧 final 必须仍投递
+    // 到旧窗口，不能因为 m_target 被更新而串到新窗口。
+    m_controller->setMockTarget(QStringLiteral("new-editor"), false, 60000);
+    m_controller->onHotkeyPressed();
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_delivery->lastAppId(), QStringLiteral("mock-editor"));
+
+    // 新会话结束时才使用新 ticket。
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_delivery->deliverCalls(), 2);
+    QCOMPARE(m_delivery->lastAppId(), QStringLiteral("new-editor"));
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
 }
 
 void UiContractTest::cancelDuringDeliveryIsIgnored()
