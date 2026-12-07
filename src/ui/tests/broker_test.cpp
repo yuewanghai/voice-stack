@@ -59,12 +59,12 @@ void BrokerTest::init()
     QVERIFY(m_server->start());
     QVERIFY(m_controller->initialize());
     connect(m_server, &TargetBrokerServer::pressReceived, m_controller,
-            [this](const TargetTicket &ticket) {
+            [this](const TargetTicket &ticket, quint64 eventMonoMs) {
                 m_controller->setTargetTicket(ticket);
-                m_controller->onHotkeyPressed();
+                m_controller->onHotkeyPressedAt(eventMonoMs);
             });
     connect(m_server, &TargetBrokerServer::releaseReceived, m_controller,
-            &VoiceSessionController::onHotkeyReleased);
+            &VoiceSessionController::onHotkeyReleasedAt);
     connect(m_server, &TargetBrokerServer::focusOutReceived, m_controller,
             &VoiceSessionController::onFocusOut);
     connect(m_server, &TargetBrokerServer::brokerDisconnected, m_controller,

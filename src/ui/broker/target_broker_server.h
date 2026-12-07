@@ -40,8 +40,10 @@ public:
 signals:
     void brokerConnected();
     void brokerDisconnected();
-    void pressReceived(const TargetTicket &ticket);
-    void releaseReceived();
+    // eventMonoMs 是 addon 侧按键事件发生时的 CLOCK_MONOTONIC 毫秒值。
+    // 两者为 0 表示旧客户端未提供，Controller 回退到本地处理时刻。
+    void pressReceived(const TargetTicket &ticket, quint64 eventMonoMs);
+    void releaseReceived(quint64 eventMonoMs);
     void focusOutReceived(const QString &ticketId);
     void commitResult(const QString &requestId, DeliveryOutcome outcome, const QString &detail);
 

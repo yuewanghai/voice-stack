@@ -57,6 +57,12 @@ constexpr int kTicketTtlSeconds = 330;
 // X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
 // 若期间收到 press，则判定为自动重复并取消这次 release。
 constexpr int kReleaseDelayMs = 60;
+// 与 addon 同机的 CLOCK_MONOTONIC 毫秒。只用于计算物理按住时长，
+// 不参与 wall-clock 展示；跨进程比较时两端都来自同一时钟。
+quint64 monotonicMs()
+{
+    return fcitx::now(CLOCK_MONOTONIC) / 1000;
+}
 // 桌面弹窗/浏览器切窗可能造成短暂 FocusOut。给 400 ms 宽限：
 // 同一 InputContext 在宽限内回来则继续本次录音，超过才向 UI 取消。
 constexpr int kFocusGraceMs = 400;
@@ -390,6 +396,7 @@ private:
         if (keyEvent.key().sym() != FcitxKey_F8) {
             return;
         }
+        const quint64 eventMs = monotonicMs();
         if (!m_connected) {
             return;
         }
@@ -423,7 +430,7 @@ private:
                 return;
             }
             keyEvent.filterAndAccept();
-            scheduleRelease();
+            scheduleRelease(eventMs);
             return;
         }
 
@@ -441,11 +448,13 @@ private:
         }
         m_keyHeld = true;
         m_pressed = true;
+        m_pressEventMonoMs = eventMs;
         ensureTicket();
         FCITX_INFO() << "voicebroker: F8 press";
 
         QJsonObject press;
         press.insert(QStringLiteral("type"), QStringLiteral("press"));
+        press.insert(QStringLiteral("event_ms"), static_cast<double>(m_pressEventMonoMs));
         press.insert(QStringLiteral("ticket"), ticketJson());
         writeJson(press);
         keyEvent.filterAndAccept();
@@ -504,7 +513,7 @@ private:
         }
     }
 
-    void scheduleRelease()
+    void scheduleRelease(quint64 eventMs)
     {
         if (!m_instance) {
             return;
@@ -513,7 +522,7 @@ private:
             CLOCK_MONOTONIC,
             fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kReleaseDelayMs) * 1000,
             0,
-            [this](EventSourceTime *, uint64_t) {
+            [this, eventMs](EventSourceTime *, uint64_t) {
                 m_releaseTimer.reset();
                 m_keyHeld = false;
                 if (!m_pressed) {
@@ -531,6 +540,7 @@ private:
                 FCITX_INFO() << "voicebroker: F8 release";
                 QJsonObject release;
                 release.insert(QStringLiteral("type"), QStringLiteral("release"));
+                release.insert(QStringLiteral("event_ms"), static_cast<double>(eventMs));
                 writeJson(release);
                 return false;
             });
@@ -575,6 +585,7 @@ private:
     bool m_helloAck = false;
     bool m_pressed = false;
     bool m_keyHeld = false;
+    quint64 m_pressEventMonoMs = 0;
     QByteArray m_buffer;
 
     std::unique_ptr<EventSourceTime> m_releaseTimer;

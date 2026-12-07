@@ -170,6 +170,14 @@ pub struct Capture {
     recording: AtomicBool,
     /// end 之后、真正关麦之前的收尾窗口（由 drain 线程完成）。
     ending: AtomicBool,
+    /// 每次 end/adopt 递增；收尾线程发现代际变化就放弃关麦。
+    end_generation: AtomicU64,
+    /// 保护「收尾线程最终关麦」与「begin 取消收尾并接管」的临界区。
+    end_gate: Mutex<()>,
+    end_thread: Mutex<Option<JoinHandle<()>>>,
+    /// 每次 begin/adopt 递增；drain 线程据此重置 first_fed，避免新句柄
+    /// 尚未 start 时被 1003 误判为“任务已结束”而关麦。
+    feed_generation: AtomicU64,
     state: AtomicI32,
     neg_rate: AtomicU64,
     neg_channels: AtomicU64,
@@ -210,6 +218,10 @@ impl Capture {
             active: Arc::new(AtomicBool::new(true)),
             recording: AtomicBool::new(false),
             ending: AtomicBool::new(false),
+            end_generation: AtomicU64::new(0),
+            end_gate: Mutex::new(()),
+            end_thread: Mutex::new(None),
+            feed_generation: AtomicU64::new(0),
             state: AtomicI32::new(0),
             neg_rate: AtomicU64::new(0),
             neg_channels: AtomicU64::new(0),
@@ -274,32 +286,87 @@ impl Capture {
         }
     }
 
-    fn end_impl(&self) -> c_int {
-        if !self.recording.swap(false, Ordering::AcqRel) {
-            self.ring.clear();
+    /// 启动异步收尾：松键后 tail 由收尾线程完成，UI 线程不再 sleep。
+    /// 返回 0 只表示收尾已排队；真正关麦要等 `qwen_capture_is_ending` 变 0。
+    fn end_async_impl(arc: &Arc<Capture>) -> c_int {
+        let s: &Capture = arc;
+        if !s.recording.swap(false, Ordering::AcqRel) {
+            s.ring.clear();
             return OK;
         }
-        // 松键后先留 tail_ms：drain 线程继续采、继续喂，把尾音收进来。
-        // 这段是有界的（默认 256 ms），调用方应放在工作线程，别占 UI 主线程。
-        if self.cfg.tail_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(self.cfg.tail_ms as u64));
+        if s.ending.load(Ordering::Acquire) {
+            return OK;
         }
-        // 再停 drain、停流：停流之后不会再有新样本，剩下的 ring 残留由 flush 喂完。
-        self.stop_drain.store(true, Ordering::Release);
-        if let Some(h) = self.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = h.join();
+        s.ending.store(true, Ordering::Release);
+        let generation = s.end_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let me = arc.clone();
+        let handle = std::thread::Builder::new()
+            .name("qwen-capture-end".into())
+            .spawn(move || {
+                if me.cfg.tail_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        me.cfg.tail_ms as u64,
+                    ));
+                }
+                // 与 begin 的「取消收尾并接管」互斥；谁先拿到 gate 谁决定
+                // 这次是真正关麦，还是让新会话复用同一条 PipeWire 流。
+                let _gate = me.end_gate.lock().unwrap_or_else(|e| e.into_inner());
+                if me.end_generation.load(Ordering::Acquire) != generation
+                    || !me.ending.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                me.ending.store(false, Ordering::Release);
+                me.stop_drain.store(true, Ordering::Release);
+                if let Some(h) = me.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = h.join();
+                }
+                if let Some(mut b) = me.backend.lock().unwrap_or_else(|e| e.into_inner()).take()
+                {
+                    b.stop();
+                }
+                me.flush_ring();
+                me.ring.clear();
+                me.state.store(0, Ordering::Release);
+            });
+        match handle {
+            Ok(h) => {
+                *s.end_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+                OK
+            }
+            Err(e) => {
+                s.ending.store(false, Ordering::Release);
+                s.set_error(&format!("收尾线程创建失败：{e}"));
+                // 线程起不来就退回同步收尾，不能让流悬空。
+                s.stop_drain.store(true, Ordering::Release);
+                if let Some(h) = s.drain.lock().unwrap_or_else(|x| x.into_inner()).take() {
+                    let _ = h.join();
+                }
+                if let Some(mut b) = s.backend.lock().unwrap_or_else(|x| x.into_inner()).take()
+                {
+                    b.stop();
+                }
+                s.flush_ring();
+                s.ring.clear();
+                s.state.store(0, Ordering::Release);
+                OK
+            }
         }
-        if let Some(mut b) = self.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            b.stop();
-        }
-        self.flush_ring();
-        self.ring.clear();
-        self.state.store(0, Ordering::Release);
-        OK
     }
 
-    /// 兼容旧调用点：同步 end 之后没有异步收尾需要等。
-    fn finish_ending(&self) {}
+    fn end_impl(arc: &Arc<Capture>) -> c_int {
+        let rc = Capture::end_async_impl(arc);
+        arc.finish_ending();
+        rc
+    }
+
+    /// 同步等待收尾线程；只用于 destroy / 兼容旧调用点。
+    fn finish_ending(&self) {
+        if let Some(h) = self.end_thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = h.join();
+        }
+        self.ending.store(false, Ordering::Release);
+    }
 
     /// 把 ring 里已经采到、还没被 ASR 取走的样本喂完（有界：最多一个 ring）。
     fn flush_ring(&self) {
@@ -409,9 +476,6 @@ impl Capture {
 fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
     let s: &Capture = arc;
 
-    // 上一次 end 的 tail 窗口可能还没收完：先 join，避免两条采集流并存。
-    s.finish_ending();
-
     if s.recording.load(Ordering::Acquire) {
         return ERR_INVALID_STATE;
     }
@@ -438,6 +502,50 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
         };
     }
     s.set_error("");
+
+    // 上一次 end 的 tail 还没收完时，begin 可以接管同一条 PipeWire 流：
+    // 取消收尾线程、清 ring、复用现有 drain/backend，不重新开麦。
+    // 这是快速重按第二段开头不丢的关键；真正的热窗口上限由 tail_ms 决定。
+    if s.ending.load(Ordering::Acquire) {
+        let _gate = s.end_gate.lock().unwrap_or_else(|e| e.into_inner());
+        if s.ending.load(Ordering::Acquire) {
+            let has_backend = s
+                .backend
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
+            let has_drain = s.drain.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if has_backend && has_drain {
+                s.end_generation.fetch_add(1, Ordering::AcqRel);
+                s.ending.store(false, Ordering::Release);
+                if let Some(h) = s.end_thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    // 收尾线程会在 sleep 结束后看到代际变化并退出；这里不 join，
+                    // 否则又把 UI 拉回 tail_ms 的阻塞。
+                    drop(h);
+                }
+                s.feed_generation.fetch_add(1, Ordering::AcqRel);
+                s.recording.store(true, Ordering::Release);
+                s.stop_drain.store(false, Ordering::Release);
+                // 不清 ring：pre-roll 本来就要把按下前（或上一段尾巴附近）的
+                // 音频带上。清掉会让“pending 段 start→stop”变成空会话。
+                let preroll = (s.cfg.preroll_ms as u64) * 16;
+                s.ring.seek_preroll(preroll);
+                s.counters
+                    .preroll_ms
+                    .store(s.ring.available() / 16, Ordering::Relaxed);
+                s.state.store(1, Ordering::Release);
+                return OK;
+            }
+            // 收尾线程已经把流停掉：取消残余状态，走正常重开路径。
+            s.end_generation.fetch_add(1, Ordering::AcqRel);
+            s.ending.store(false, Ordering::Release);
+            if let Some(h) = s.end_thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                drop(h);
+            }
+        }
+    } else {
+        s.finish_ending();
+    }
 
     // 2. 开麦。按下时解析当前默认源并钉住它：跟随默认源会让设备拔插被 PipeWire
     // 静默转接，流状态不报错，1014 永远触发不了。
@@ -556,20 +664,33 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
         }
         unsafe { std::mem::transmute::<usize, FeedFn>(raw) }
     };
-    let asr = cap.bound.load(Ordering::Acquire) as *mut c_void;
-
     let mut buf = vec![0i16; DRAIN_CHUNK];
     // 不攒整块：soxr 的输出天然按 ~490 样本成簇（48k→16k HQ，见开发指导 §10.4），
     // 攒到 128 ms 反而白添最多一个帧长的时延。残留由 ASR 侧跨调用累积。
-    let started = std::time::Instant::now();
+    let mut started = std::time::Instant::now();
     let deadline_ms = cap.cfg.ring_ms as u64;
     let mut first_fed = false;
     let mut last_fed_at = std::time::Instant::now();
     let mut last_rc: c_int = 0;
+    let mut feed_generation = cap.feed_generation.load(Ordering::Acquire);
 
     loop {
         if stop.load(Ordering::Relaxed) || cap.stop_drain.load(Ordering::Relaxed) {
             break;
+        }
+        // begin 接管收尾窗口后 bound 会换成新句柄；必须每轮重读，
+        // 否则 route/热接管只改了原子变量，drain 仍喂旧 ASR。
+        let current_gen = cap.feed_generation.load(Ordering::Acquire);
+        if current_gen != feed_generation {
+            feed_generation = current_gen;
+            first_fed = false;
+            started = std::time::Instant::now();
+            last_fed_at = std::time::Instant::now();
+        }
+        let asr = cap.bound.load(Ordering::Acquire) as *mut c_void;
+        if asr.is_null() {
+            std::thread::sleep(std::time::Duration::from_millis(DRAIN_IDLE_MS));
+            continue;
         }
         // 设备被拔掉/蓝牙断链：PW 把流打成 ERROR，此刻再喂就是喂一潭死水。
         // 采集层主动通知 ASR 收尾（cancel + reason），由 ASR 记 1014 并推失败快照。
@@ -641,8 +762,13 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
                 .rejected_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
             // 1003 = 已喂过帧后任务结束；1012 = 租约到期 ASR 自毁；1014 = 采集侧异常。
-            // 三种都是"再喂也没意义"，直接止损关麦。
+            // 三种都是"再喂也没意义"，直接止损关麦。例外：end tail 期间或
+            // begin 刚接管、新句柄尚未 start 时，1003 是正常等待，不能关麦。
             if first_fed && matches!(rc, 1003 | 1012 | 1014) {
+                if cap.ending.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(DRAIN_BACKOFF_MS));
+                    continue;
+                }
                 cap.set_error(&format!("feed_pcm 返回 {rc}，任务已结束，自动关麦"));
                 cap.active.store(false, Ordering::Release);
                 cap.stop_drain.store(true, Ordering::Release);
@@ -730,7 +856,7 @@ pub unsafe extern "C" fn qwen_capture_destroy(cap: *mut qwen_capture) {
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let boxed = unsafe { Box::from_raw(cap) };
-        let _ = boxed.inner.end_impl();
+        let _ = Capture::end_impl(&boxed.inner);
         boxed.inner.finish_ending();
         drop(boxed);
     }));
@@ -785,6 +911,8 @@ pub unsafe extern "C" fn qwen_capture_route(cap: *mut qwen_capture, asr: *mut c_
         }
         // 录音中允许切换；调用方负责旧句柄生命周期，至少保留到 end。
         h.inner.bound.store(asr as usize, Ordering::Release);
+        // 新句柄可能还没 start：让 drain 重置 first_fed，1003 只等待、不关麦。
+        h.inner.feed_generation.fetch_add(1, Ordering::AcqRel);
         OK
     })
 }
@@ -811,7 +939,26 @@ pub unsafe extern "C" fn qwen_capture_begin(cap: *mut qwen_capture, task: *const
 pub unsafe extern "C" fn qwen_capture_end(cap: *mut qwen_capture) -> c_int {
     guard(|| match handle(cap) {
         None => ERR_INVALID_HANDLE,
-        Some(h) => h.inner.end_impl(),
+        Some(h) => Capture::end_impl(&h.inner),
+    })
+}
+
+/// 异步结束：tail 由独立线程完成，立即返回；调用方用 `qwen_capture_is_ending`
+/// 判断真正关麦是否完成。新 `begin` 可以在 tail 窗口内接管同一条流。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_end_async(cap: *mut qwen_capture) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => Capture::end_async_impl(&h.inner),
+    })
+}
+
+/// 返回 1 表示 tail/关麦尚未完成；0 表示已结束或从未开始收尾。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_is_ending(cap: *mut qwen_capture) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => h.inner.ending.load(Ordering::Acquire) as c_int,
     })
 }
 

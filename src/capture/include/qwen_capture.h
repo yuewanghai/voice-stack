@@ -169,6 +169,20 @@ int qwen_capture_begin(qwen_capture *cap, const char *task);
 int qwen_capture_end(qwen_capture *cap);
 
 /**
+ * 异步结束：tail 由采集库的收尾线程完成，函数立即返回。
+ *
+ * 返回 0 只表示收尾已排队；真正关麦要用 `qwen_capture_is_ending` 检查。
+ * 收尾窗口内调用 `qwen_capture_begin` 可以取消收尾并接管同一条 PipeWire 流，
+ * 用于快速重按：不会清空 ring，复用已开麦的 stream，不重新付 open 成本。
+ *
+ * @return 0 / 1001
+ */
+int qwen_capture_end_async(qwen_capture *cap);
+
+/** 1 = tail/关麦仍在进行；0 = 已结束或没有收尾。 */
+int qwen_capture_is_ending(qwen_capture *cap);
+
+/**
  * 焦点变化。
  *
  * @param active 1 = 恢复，0 = 暂停

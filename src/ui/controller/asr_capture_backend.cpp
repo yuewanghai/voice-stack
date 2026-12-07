@@ -60,6 +60,9 @@ AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     for (int slot = 0; slot < kSlotCount; ++slot) {
         m_ctx[slot] = HandleCtx{this, slot};
     }
+    m_captureEndTimer.setInterval(10);
+    m_captureEndTimer.setSingleShot(false);
+    connect(&m_captureEndTimer, &QTimer::timeout, this, &AsrCaptureBackend::onCaptureEndPoll);
 }
 
 AsrCaptureBackend::~AsrCaptureBackend()
@@ -154,11 +157,15 @@ bool AsrCaptureBackend::initialize(QString *error)
 
 void AsrCaptureBackend::shutdown()
 {
+    m_captureEndTimer.stop();
     if (m_capture) {
         qwen_capture_end(m_capture);
         qwen_capture_destroy(m_capture);
         m_capture = nullptr;
     }
+    m_captureEnding = false;
+    m_endStopPending = false;
+    m_endSlot = -1;
     const QByteArray cancel = simpleCommand("cancel");
     for (int i = 0; i < kSlotCount; ++i) {
         if (!m_asr[i]) {
@@ -267,6 +274,15 @@ int AsrCaptureBackend::beginSession()
         }
 
         qInfo().noquote() << "voice-ui: evt overlap_switch" << QDateTime::currentMSecsSinceEpoch();
+        if (m_endStopPending) {
+            // 新会话已经接管同一条采集流；旧句柄的 tail 到此为止，优先保第二段开头。
+            dispatchSlot(m_endSlot, simpleCommand("stop"));
+            qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
+                              << QDateTime::currentMSecsSinceEpoch();
+            m_endStopPending = false;
+            m_endSlot = -1;
+            m_captureEndTimer.stop();
+        }
         const QByteArray start = startCommand();
         qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
         rc = dispatchSlot(nextSlot, start);
@@ -309,6 +325,14 @@ int AsrCaptureBackend::beginSession()
     }
 
     resetSlotText(slot);
+    if (m_endStopPending) {
+        dispatchSlot(m_endSlot, simpleCommand("stop"));
+        qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
+                          << QDateTime::currentMSecsSinceEpoch();
+        m_endStopPending = false;
+        m_endSlot = -1;
+        m_captureEndTimer.stop();
+    }
     const QByteArray start = startCommand();
     qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
     rc = dispatchSlot(slot, start);
@@ -353,9 +377,11 @@ void AsrCaptureBackend::discardPrearm()
     if (!m_prearmed || m_active || !m_capture) {
         return;
     }
-    qwen_capture_end(m_capture);
+    qwen_capture_end_async(m_capture);
     m_captureRecording = false;
+    m_captureEnding = true;
     m_prearmed = false;
+    m_captureEndTimer.start();
 }
 
 int AsrCaptureBackend::endAndStop()
@@ -364,19 +390,25 @@ int AsrCaptureBackend::endAndStop()
         return QWEN_ASR_ERR_INVALID_STATE;
     }
 
-    qwen_capture_end(m_capture);
+    const int slot = m_activeSlot;
+    const int rc = qwen_capture_end_async(m_capture);
+    if (rc != 0) {
+        return rc;
+    }
     m_captureRecording = false;
+    m_captureEnding = true;
+    m_endStopPending = true;
+    m_endSlot = slot;
+    m_active = false;
+    m_prearmed = false;
+    m_captureEndTimer.start();
     char cbuf[2048];
     size_t clen = sizeof(cbuf);
     if (qwen_capture_stats(m_capture, cbuf, &clen) == 0) {
         qInfo().noquote() << "voice-ui: capture-stats" << QByteArray(cbuf, static_cast<int>(clen));
     }
-    const QByteArray stop = simpleCommand("stop");
-    const int rc = dispatchSlot(m_activeSlot, stop);
-    qInfo("voice-ui: asr stop dispatch rc=%d (slot=%d)", rc, m_activeSlot);
-    m_active = false;
-    m_prearmed = false;
-    return rc;
+    qInfo("voice-ui: capture end async queued (slot=%d)", slot);
+    return 0;
 }
 
 int AsrCaptureBackend::cancel()
@@ -385,8 +417,11 @@ int AsrCaptureBackend::cancel()
         return QWEN_ASR_ERR_INVALID_STATE;
     }
 
-    qwen_capture_end(m_capture);
+    qwen_capture_end_async(m_capture);
     m_captureRecording = false;
+    m_captureEnding = true;
+    m_endStopPending = false;
+    m_endSlot = -1;
     const QByteArray cancel = simpleCommand("cancel");
     for (int slot = 0; slot < kSlotCount; ++slot) {
         if (m_asr[slot]) {
@@ -396,6 +431,7 @@ int AsrCaptureBackend::cancel()
     }
     m_active = false;
     m_prearmed = false;
+    m_captureEndTimer.start();
     for (int slot = 0; slot < kSlotCount; ++slot) {
         m_taskActive[slot] = false;
         m_draining[slot] = false;
@@ -403,6 +439,25 @@ int AsrCaptureBackend::cancel()
     }
     prewarmIdleSlots();
     return 0;
+}
+
+void AsrCaptureBackend::onCaptureEndPoll()
+{
+    if (!m_capture) {
+        m_captureEndTimer.stop();
+        return;
+    }
+    if (m_captureEnding && qwen_capture_is_ending(m_capture) != 0) {
+        return;
+    }
+    m_captureEnding = false;
+    m_captureEndTimer.stop();
+    if (m_endStopPending && m_endSlot >= 0) {
+        const int rc = dispatchSlot(m_endSlot, simpleCommand("stop"));
+        qInfo("voice-ui: asr stop dispatch rc=%d (slot=%d, after tail)", rc, m_endSlot);
+        m_endStopPending = false;
+        m_endSlot = -1;
+    }
 }
 
 int AsrCaptureBackend::lease()
@@ -467,7 +522,21 @@ int AsrCaptureBackend::beginCaptureOn(int slot)
     rc = qwen_capture_begin(m_capture, "ui-session");
     qInfo().noquote() << "voice-ui: evt capture_begin_return" << QDateTime::currentMSecsSinceEpoch();
     if (rc == 0) {
+        if (m_captureEnding) {
+            qInfo().noquote() << "voice-ui: evt capture_adopt"
+                              << QDateTime::currentMSecsSinceEpoch();
+        }
+        m_captureEnding = false;
         m_captureRecording = true;
+        if (m_endStopPending && m_endSlot >= 0) {
+            // 新会话已接管采集流；旧句柄的 tail 不再继续，优先保第二段开头。
+            dispatchSlot(m_endSlot, simpleCommand("stop"));
+            qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
+                              << QDateTime::currentMSecsSinceEpoch();
+            m_endStopPending = false;
+            m_endSlot = -1;
+            m_captureEndTimer.stop();
+        }
     }
     return rc;
 }

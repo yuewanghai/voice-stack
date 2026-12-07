@@ -111,12 +111,13 @@ int main(int argc, char *argv[])
         controller.setMockTarget(QStringLiteral("mock-editor"), false, 60000);
     } else {
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::pressReceived,
-                         &controller, [&controller](const TargetTicket &ticket) {
+                         &controller, [&controller](const TargetTicket &ticket,
+                                                    quint64 eventMonoMs) {
                              controller.setTargetTicket(ticket);
-                             controller.onHotkeyPressed();
+                             controller.onHotkeyPressedAt(eventMonoMs);
                          });
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::releaseReceived,
-                         &controller, &VoiceSessionController::onHotkeyReleased);
+                         &controller, &VoiceSessionController::onHotkeyReleasedAt);
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::focusOutReceived,
                          &controller, &VoiceSessionController::onFocusOut);
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::brokerDisconnected,

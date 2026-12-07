@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 
 namespace voice::ui {
 
@@ -49,6 +50,7 @@ private:
     static void logCallback(void *ud, int level, const char *msg, size_t len);
 
     void onHandleSnapshot(int slot, const QString &json);
+    void onCaptureEndPoll();
     void noteSnapshotText(int slot, const QJsonObject &root);
     void resetSlotText(int slot);
     int dispatchSlot(int slot, const QByteArray &cmd);
@@ -69,6 +71,11 @@ private:
     bool m_draining[kSlotCount] = {false, false, false};
     bool m_active = false;
     bool m_captureRecording = false;
+    // qwen_capture_end_async 已排队，tail 还没结束；此时 capture 仍在录音态。
+    bool m_captureEnding = false;
+    bool m_endStopPending = false;
+    int m_endSlot = -1;
+    QTimer m_captureEndTimer;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
     bool m_prearmed = false;
     // 槽位是否可切由 ASR stats 的 prewarm_ready 提供，不再用固定时间猜状态。

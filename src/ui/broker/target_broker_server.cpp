@@ -190,11 +190,15 @@ void TargetBrokerServer::handleMessage(const QJsonObject &message)
             send(reply);
             return;
         }
-        emit pressReceived(ticket);
+        const quint64 eventMonoMs =
+            static_cast<quint64>(message.value(QStringLiteral("event_ms")).toDouble(0));
+        emit pressReceived(ticket, eventMonoMs);
         return;
     }
     if (type == QStringLiteral("release")) {
-        emit releaseReceived();
+        const quint64 eventMonoMs =
+            static_cast<quint64>(message.value(QStringLiteral("event_ms")).toDouble(0));
+        emit releaseReceived(eventMonoMs);
         return;
     }
     if (type == QStringLiteral("focus_out")) {

@@ -9,12 +9,22 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <chrono>
+
 namespace voice::ui {
 
 namespace {
+
+quint64 monotonicMs()
+{
+    return static_cast<quint64>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
 // Finalizing 里“按下又松开”的最短有效按住时长。只用于挡掉 keyboard 去抖级别的
-// 误触；不能用 50–90 ms，否则 UI 主线程忙时会把物理 150 ms 的按住压成 20–30 ms
-// 而误判成短按。更精确的物理按住时长应由 addon 随 release 一起上报。
+// 误触；物理时长由 addon 的 event_ms 提供，不能用 UI 处理事件的时刻计算。
 constexpr int kPendingReleaseMinHoldMs = 20;
 } // namespace
 
@@ -117,12 +127,21 @@ void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive,
 
 void VoiceSessionController::onHotkeyPressed()
 {
+    onHotkeyPressedAt(0);
+}
+
+void VoiceSessionController::onHotkeyPressedAt(quint64 eventMonoMs)
+{
+    if (eventMonoMs == 0) {
+        eventMonoMs = monotonicMs();
+    }
     m_keyDown = true;
-    qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch();
+    qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch()
+                      << "event_mono" << eventMonoMs;
     // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
     if (m_state == SessionState::Cancelling) {
         if (!m_restartPending) {
-            m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
+            m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
         }
         m_restartPending = true;
         m_restartReleased = false;
@@ -144,7 +163,7 @@ void VoiceSessionController::onHotkeyPressed()
             return;
         }
         if (!m_restartPending) {
-            m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
+            m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
         }
         m_restartPending = true;
         m_restartReleased = false;
@@ -166,7 +185,7 @@ void VoiceSessionController::onHotkeyPressed()
     if (m_state == SessionState::Error
         && m_error.action == ErrorAction::Retry
         && m_finalText.trimmed().isEmpty()) {
-        m_restartPressedAt = QDateTime::currentMSecsSinceEpoch();
+        m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
         m_restartPending = true;
         m_restartReleased = false;
         dismissError();
@@ -229,17 +248,31 @@ void VoiceSessionController::startSession(bool overlap)
 
 void VoiceSessionController::onHotkeyReleased()
 {
+    onHotkeyReleasedAt(0);
+}
+
+void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
+{
+    if (eventMonoMs == 0) {
+        eventMonoMs = monotonicMs();
+    }
     m_keyDown = false;
+    qInfo().noquote() << "voice-ui: evt release" << QDateTime::currentMSecsSinceEpoch()
+                      << "event_mono" << eventMonoMs;
     // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
     // 等旧 final 后补一段 start→stop；短按则当作误触，放弃预开采集。
     if (m_state == SessionState::Finalizing) {
         if (m_restartPending) {
-            const qint64 held = QDateTime::currentMSecsSinceEpoch() - m_restartPressedAt;
+            // 必须用 addon 上报的物理事件时间，而不是 UI 处理事件的时刻；
+            // UI 被 capture_end 阻塞时，排队事件的处理时间差会被压成 0。
+            const qint64 held = static_cast<qint64>(eventMonoMs) - m_restartPressedMonoMs;
             if (held >= kPendingReleaseMinHoldMs) {
                 m_restartReleased = true;
-                qInfo().noquote() << "voice-ui: evt pending_released" << held;
+                qInfo().noquote() << "voice-ui: evt pending_released" << held
+                                  << "event_mono" << eventMonoMs;
             } else {
-                qInfo().noquote() << "voice-ui: evt pending_too_short" << held;
+                qInfo().noquote() << "voice-ui: evt pending_too_short" << held
+                                  << "event_mono" << eventMonoMs;
                 clearRestartPending();
             }
         } else if (m_backend) {

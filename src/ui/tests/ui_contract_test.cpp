@@ -146,6 +146,7 @@ private slots:
     void pressDuringFinalizingRestartsAfterFinal();
     void releaseDuringFinalizingDoesNotStart();
     void releaseDuringFinalizingAfterHoldStartsPendingSegment();
+    void releaseDuringFinalizingUsesEventTimeNotProcessingTime();
     void pressDuringFinalizingWaitsForDelivery();
     void pressDuringFinalizingKeepsOldTarget();
     void dualHandleOverlapsBeforeOldFinal();
@@ -434,6 +435,23 @@ void UiContractTest::releaseDuringFinalizingAfterHoldStartsPendingSegment()
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
 }
 
+
+void UiContractTest::releaseDuringFinalizingUsesEventTimeNotProcessingTime()
+{
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // UI 主线程被 capture_end 阻塞时，press/release 会几乎同时被处理；
+    // 物理时长为 120 ms，必须按 addon 的 event_ms 计算，不能被压成 0。
+    m_controller->onHotkeyPressedAt(1000);
+    m_controller->onHotkeyReleasedAt(1120);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    QTRY_COMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QTRY_COMPARE(m_delivery->deliverCalls(), 2);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
 
 void UiContractTest::pressDuringFinalizingWaitsForDelivery()
 {
