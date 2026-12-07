@@ -17,6 +17,7 @@ private slots:
     void beginAndStopOrder();
     void shortPressStopsWithoutWaitingLease();
     void armingTimeoutCancelsHungStart();
+    void hotkeyRetryAfterCaptureLost();
     void normalSessionDeliversOnce();
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
@@ -106,6 +107,24 @@ void UiContractTest::armingTimeoutCancelsHungStart()
     const QStringList calls = m_backend->calls();
     QVERIFY(calls.contains(QStringLiteral("dispatch_cancel")));
     QVERIFY(!m_backend->active());
+}
+
+void UiContractTest::hotkeyRetryAfterCaptureLost()
+{
+    m_controller->onHotkeyPressed();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    m_backend->publishFailure(1014, QStringLiteral("capture lost"));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->errorText(), QStringLiteral("麦克风连接中断"));
+    QCOMPARE(m_controller->errorAction(), QStringLiteral("Retry"));
+
+    // 没有待交付文本时，再按 F8 应复位错误并开新会话。
+    m_controller->onHotkeyPressed();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QVERIFY(m_backend->active());
+    const QStringList calls = m_backend->calls();
+    QVERIFY(calls.count(QStringLiteral("dispatch_start")) >= 2);
 }
 
 void UiContractTest::normalSessionDeliversOnce()

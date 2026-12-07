@@ -107,11 +107,22 @@ void MockBackend::logCall(const QString &call)
     m_calls.append(call);
 }
 
+void MockBackend::publishFailure(int code, const QString &detail)
+{
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_finishTimer.stop();
+    m_active = false;
+    publish(QStringLiteral("failed"), QString(), QString(), 0, 0, code, detail);
+}
+
 void MockBackend::publish(const QString &state,
                           const QString &composing,
                           const QString &finalText,
                           int endedSeq,
-                          int committedTotal)
+                          int committedTotal,
+                          int errorCode,
+                          const QString &errorDetail)
 {
     QJsonObject root;
     root.insert(QStringLiteral("v"), 1);
@@ -121,7 +132,14 @@ void MockBackend::publish(const QString &state,
     root.insert(QStringLiteral("state_seq"), ++m_stateSeq);
     root.insert(QStringLiteral("committed_total"), committedTotal);
     root.insert(QStringLiteral("ended_seq"), endedSeq);
-    root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+    if (errorCode > 0) {
+        QJsonObject e;
+        e.insert(QStringLiteral("code"), errorCode);
+        e.insert(QStringLiteral("msg"), errorDetail);
+        root.insert(QStringLiteral("last_error"), e);
+    } else {
+        root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+    }
     root.insert(QStringLiteral("level"), state == QStringLiteral("streaming") ? (3 + (m_partialTick % 9)) : 0);
 
     if (composing.isEmpty()) {

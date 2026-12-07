@@ -36,6 +36,9 @@ pub const ERR_CAPTURE_PERMISSION_DENIED: c_int = 2002;
 const DRAIN_CHUNK: usize = 2048;
 const DRAIN_IDLE_MS: u64 = 2;
 const DRAIN_BACKOFF_MS: u64 = 5;
+// 设备拔掉/蓝牙断链时，PW 有时只把流打成 PAUSED，不触发 registry remove；
+// 真实麦克风不会连续 1.2 s 完全没有 buffer。超过这个窗口就按设备掉线收尾。
+const CAPTURE_STALL_MS: u64 = 1200;
 
 /* ------------------------------------------------------------- 配置与状态 */
 
@@ -561,6 +564,7 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
     let started = std::time::Instant::now();
     let deadline_ms = cap.cfg.ring_ms as u64;
     let mut first_fed = false;
+    let mut last_fed_at = std::time::Instant::now();
     let mut last_rc: c_int = 0;
 
     loop {
@@ -589,12 +593,33 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
         }
         let n = cap.ring.peek(&mut buf);
         if n == 0 {
+            if first_fed && last_fed_at.elapsed().as_millis() as u64 >= CAPTURE_STALL_MS {
+                // 已经成功喂过帧，却连续 1.2 s 没有新 buffer：设备掉线/流被暂停。
+                cap.set_error("采集流连续 1.2 s 无新帧，判定设备掉线");
+                cap.active.store(false, Ordering::Release);
+                let d = resolve_dispatch_fn();
+                if d != 0 && !asr.is_null() {
+                    let f: DispatchFn = unsafe { std::mem::transmute::<usize, DispatchFn>(d) };
+                    let json = br#"{"cmd":"cancel","reason":"capture_lost"}"#;
+                    unsafe { f(asr, json.as_ptr() as *const c_char, json.len()) };
+                }
+                cap.stop_drain.store(true, Ordering::Release);
+                break;
+            }
             // 起麦后一直没成功喂帧：任务没起来（UI 漏发 start），ring 会绕圈把
             // pre-roll 冲掉，必须主动止损。
             if !first_fed && started.elapsed().as_millis() as u64 > deadline_ms {
                 cap.set_error(&format!(
                     "begin 后 {deadline_ms}ms 无成功喂帧（last_rc={last_rc}），自动关麦"
                 ));
+                cap.active.store(false, Ordering::Release);
+                // 一帧都没喂进去也要通知 ASR 收尾，否则 UI 只看到租约到期，不知道是设备问题。
+                let d = resolve_dispatch_fn();
+                if d != 0 && !asr.is_null() {
+                    let f: DispatchFn = unsafe { std::mem::transmute::<usize, DispatchFn>(d) };
+                    let json = br#"{"cmd":"cancel","reason":"capture_lost"}"#;
+                    unsafe { f(asr, json.as_ptr() as *const c_char, json.len()) };
+                }
                 cap.stop_drain.store(true, Ordering::Release);
                 break;
             }
@@ -609,6 +634,7 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
                 .fed_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
             first_fed = true;
+            last_fed_at = std::time::Instant::now();
         } else {
             last_rc = rc;
             cap.counters

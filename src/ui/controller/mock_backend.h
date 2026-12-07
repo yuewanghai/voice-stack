@@ -33,6 +33,8 @@ public:
     // 模拟真实 ASR 在 start 被接受后先推一帧 idle 快照的行为。
     void setStartWithIdleSnapshot(bool enabled) { m_startWithIdleSnapshot = enabled; }
     void setNeverStreaming(bool enabled) { m_neverStreaming = enabled; }
+    // 回放一次 ASR failed 快照；用于验证 1014 等错误后的重试路径。
+    void publishFailure(int code, const QString &detail = QString());
 
 private:
     void logCall(const QString &call);
@@ -40,7 +42,9 @@ private:
                  const QString &composing,
                  const QString &finalText,
                  int endedSeq,
-                 int committedTotal);
+                 int committedTotal,
+                 int errorCode = 0,
+                 const QString &errorDetail = QString());
     void startStreaming();
     void tickPartial();
     void finishToIdle();

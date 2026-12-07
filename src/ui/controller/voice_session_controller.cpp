@@ -1,6 +1,7 @@
 #include "voice_session_controller.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -98,6 +99,14 @@ void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive,
 
 void VoiceSessionController::onHotkeyPressed()
 {
+    // 1014/1012/1007 这类“可重试、且没有待交付文本”的错误，允许用户直接
+    // 再按一次 F8 重新开始，不必去点 HUD。已有 final 文本的交付失败不在此列，
+    // 否则一次误按会丢掉刚识别出来的句子。
+    if (m_state == SessionState::Error
+        && m_error.action == ErrorAction::Retry
+        && m_finalText.trimmed().isEmpty()) {
+        dismissError();
+    }
     if (m_state != SessionState::Idle || m_sessionActive) {
         return;
     }
@@ -196,6 +205,11 @@ void VoiceSessionController::retryDelivery()
 {
     const QString text = m_finalText.trimmed();
     if (text.isEmpty()) {
+        // 1014/1012/1007 等启动期错误没有待交付文本；按钮的“重试”只把 UI
+        // 复位到 Idle，下一次 F8 重新建会话。真正的交付重试仍走下面的 text 分支。
+        if (m_state == SessionState::Error) {
+            dismissError();
+        }
         return;
     }
     if (m_target.sensitive) {
@@ -229,6 +243,11 @@ void VoiceSessionController::copyCurrentText()
 
 void VoiceSessionController::dismissError()
 {
+    // 失败/超时后 ASR 可能还停在上一任务里，直接 begin 会拿 1003。
+    // 复位错误时先显式 cancel，确保下一次 F8 从干净状态开始。
+    if (m_backend) {
+        m_backend->cancel();
+    }
     clearError();
     invalidateTarget();
     m_sessionActive = false;
@@ -358,6 +377,7 @@ void VoiceSessionController::setError(int code,
     m_error.userText = userText;
     m_error.detail = detail;
     m_error.action = action;
+    qWarning().noquote() << "voice-ui: error" << code << detail;
     emit errorChanged();
     setState(SessionState::Error);
 }
