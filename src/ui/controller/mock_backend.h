@@ -1,0 +1,59 @@
+#ifndef VOICE_UI_MOCK_BACKEND_H
+#define VOICE_UI_MOCK_BACKEND_H
+
+#include "voice_backend.h"
+
+#include <QStringList>
+#include <QTimer>
+
+namespace voice::ui {
+
+/**
+ * 只产生与真实快照同形 JSON 的假后端。
+ *
+ * 用途：UI 状态机/错误回放/交互测试；不打开麦克风，不访问网络。
+ * 行为刻意保守：begin 先 capture_begin 再 dispatch_start；end 先 capture_end 再 dispatch_stop。
+ */
+class MockBackend : public VoiceBackend {
+    Q_OBJECT
+public:
+    explicit MockBackend(QObject *parent = nullptr);
+    ~MockBackend() override = default;
+
+    bool initialize(QString *error) override;
+    void shutdown() override;
+    int beginSession() override;
+    int endAndStop() override;
+    int cancel() override;
+    int lease() override;
+
+    QString statsJson() const override;
+    QStringList calls() const { return m_calls; }
+    bool active() const { return m_active; }
+
+private:
+    void logCall(const QString &call);
+    void publish(const QString &state,
+                 const QString &composing,
+                 const QString &finalText,
+                 int endedSeq,
+                 int committedTotal);
+    void startStreaming();
+    void tickPartial();
+    void finishToIdle();
+
+    QTimer m_streamTimer;
+    QTimer m_partialTimer;
+    QTimer m_finishTimer;
+    QStringList m_calls;
+    bool m_active = false;
+    int m_seq = 0;
+    int m_stateSeq = 0;
+    int m_partialTick = 0;
+    int m_taskSerial = 0;
+    QString m_task;
+};
+
+} // namespace voice::ui
+
+#endif // VOICE_UI_MOCK_BACKEND_H

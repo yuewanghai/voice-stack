@@ -1,0 +1,132 @@
+#ifndef VOICE_UI_VOICE_SESSION_CONTROLLER_H
+#define VOICE_UI_VOICE_SESSION_CONTROLLER_H
+
+#include "text_delivery.h"
+#include "ui_contract.h"
+#include "voice_backend.h"
+
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QTimer>
+
+namespace voice::ui {
+
+/**
+ * 唯一持有 session 状态的对象。
+ *
+ * 它不碰 Qt 控件，不直接调 C ABI；ASR/capture 由 VoiceBackend 实现，
+ * 文本交付由 TextDelivery 实现。HUD/QML 只读属性、调 invokable。
+ */
+class VoiceSessionController : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QString partialText READ partialText NOTIFY partialChanged)
+    Q_PROPERTY(QString finalText READ finalText NOTIFY finalTextChanged)
+    Q_PROPERTY(int level READ level NOTIFY levelChanged)
+    Q_PROPERTY(int elapsedMs READ elapsedMs NOTIFY elapsedChanged)
+    Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
+    Q_PROPERTY(QString errorDetail READ errorDetail NOTIFY errorChanged)
+    Q_PROPERTY(QString errorAction READ errorAction NOTIFY errorChanged)
+    Q_PROPERTY(QString deliveryOutcome READ deliveryOutcome NOTIFY deliveryUpdated)
+    Q_PROPERTY(QString deliveryDetail READ deliveryDetail NOTIFY deliveryUpdated)
+    Q_PROPERTY(QString targetApp READ targetApp NOTIFY targetChanged)
+    Q_PROPERTY(bool targetValid READ targetValid NOTIFY targetChanged)
+
+public:
+    explicit VoiceSessionController(VoiceBackend *backend,
+                                    TextDelivery *delivery,
+                                    QObject *parent = nullptr);
+    ~VoiceSessionController() override;
+
+    bool initialize();
+    void shutdown();
+
+    QString state() const { return stateName(m_state); }
+    QString partialText() const { return m_partialText; }
+    QString finalText() const { return m_finalText; }
+    int level() const { return m_level; }
+    int elapsedMs() const { return m_elapsedMs; }
+    QString errorText() const { return m_error.userText; }
+    QString errorDetail() const { return m_error.detail; }
+    QString errorAction() const { return errorActionName(m_error.action); }
+    QString deliveryOutcome() const { return m_deliveryOutcome; }
+    QString deliveryDetail() const { return m_deliveryDetail; }
+    QString targetApp() const { return m_target.appId; }
+    bool targetValid() const { return m_target.isValid(); }
+
+    SessionState sessionState() const { return m_state; }
+    TargetTicket targetTicket() const { return m_target; }
+    DeliveryResult lastDelivery() const { return m_lastDelivery; }
+
+    void setTargetTicket(const TargetTicket &ticket);
+    Q_INVOKABLE void setMockTarget(const QString &appId, bool sensitive, int ttlMs = 60000);
+
+public slots:
+    Q_INVOKABLE void onHotkeyPressed();
+    Q_INVOKABLE void onHotkeyReleased();
+    Q_INVOKABLE void onCancel();
+    Q_INVOKABLE void onFocusOut();
+    Q_INVOKABLE void retryDelivery();
+    Q_INVOKABLE void copyCurrentText();
+    Q_INVOKABLE void dismissError();
+    Q_INVOKABLE void onHotkeyPressedForTest() { onHotkeyPressed(); }
+
+signals:
+    void stateChanged();
+    void partialChanged();
+    void finalTextChanged();
+    void levelChanged();
+    void elapsedChanged();
+    void errorChanged();
+    void deliveryUpdated();
+    void targetChanged();
+    void deliveryEvent(const QString &outcome, const QString &detail);
+
+private slots:
+    void onSnapshotJson(const QString &json);
+    void onBackendError(int code, const QString &detail);
+    void onUiTick();
+    void onLeaseTick();
+    void onFinalizeTimeout();
+
+private:
+    void setState(SessionState state);
+    void clearSessionText();
+    void clearError();
+    void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
+    void applySnapshot(const QJsonObject &root);
+    void finishSession();
+    void deliverFinal();
+    void handleDelivery(const DeliveryResult &result);
+    void invalidateTarget();
+
+    VoiceBackend *m_backend = nullptr;
+    TextDelivery *m_delivery = nullptr;
+
+    SessionState m_state = SessionState::Disabled;
+    QString m_partialText;
+    QString m_finalText;
+    int m_level = 0;
+    int m_elapsedMs = 0;
+
+    QString m_deliveryOutcome = QStringLiteral("None");
+    QString m_deliveryDetail;
+    DeliveryResult m_lastDelivery;
+
+    UiError m_error;
+    TargetTicket m_target;
+
+    QTimer m_uiTimer;
+    QTimer m_leaseTimer;
+    QTimer m_finalizeTimer;
+
+    qint64 m_lastSeq = -1;
+    QHash<int, QString> m_committedById;
+    int m_endedSeq = 0;
+    bool m_finished = false;
+};
+
+} // namespace voice::ui
+
+#endif // VOICE_UI_VOICE_SESSION_CONTROLLER_H

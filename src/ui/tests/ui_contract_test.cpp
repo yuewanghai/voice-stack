@@ -1,0 +1,163 @@
+#include "mock_backend.h"
+#include "mock_text_delivery.h"
+#include "voice_session_controller.h"
+
+#include <QSignalSpy>
+#include <QtTest>
+
+using namespace voice::ui;
+
+class UiContractTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+
+    void beginAndStopOrder();
+    void normalSessionDeliversOnce();
+    void cancelDoesNotDeliver();
+    void focusOutCancelsAndDoesNotDeliver();
+    void sensitiveTicketBlocksWithoutCopy();
+    void outcomeUnknownDoesNotAutoRetry();
+    void explicitRetryIsCounted();
+
+private:
+    void startRecording();
+    void stopAndWaitFinal();
+
+    MockBackend *m_backend = nullptr;
+    MockTextDelivery *m_delivery = nullptr;
+    VoiceSessionController *m_controller = nullptr;
+};
+
+void UiContractTest::init()
+{
+    m_backend = new MockBackend;
+    m_delivery = new MockTextDelivery;
+    m_controller = new VoiceSessionController(m_backend, m_delivery);
+    QVERIFY(m_controller->initialize());
+    m_controller->setMockTarget(QStringLiteral("mock-editor"), false, 60000);
+}
+
+void UiContractTest::cleanup()
+{
+    delete m_controller;
+    delete m_delivery;
+    delete m_backend;
+    m_controller = nullptr;
+    m_delivery = nullptr;
+    m_backend = nullptr;
+}
+
+void UiContractTest::startRecording()
+{
+    m_controller->onHotkeyPressed();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+}
+
+void UiContractTest::stopAndWaitFinal()
+{
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+void UiContractTest::beginAndStopOrder()
+{
+    startRecording();
+    stopAndWaitFinal();
+
+    const QStringList calls = m_backend->calls();
+    const int captureBegin = calls.indexOf(QStringLiteral("capture_begin"));
+    const int dispatchStart = calls.indexOf(QStringLiteral("dispatch_start"));
+    const int captureEnd = calls.indexOf(QStringLiteral("capture_end"));
+    const int dispatchStop = calls.indexOf(QStringLiteral("dispatch_stop"));
+
+    QVERIFY(captureBegin >= 0);
+    QVERIFY(dispatchStart > captureBegin);
+    QVERIFY(captureEnd >= 0);
+    QVERIFY(dispatchStop > captureEnd);
+}
+
+void UiContractTest::normalSessionDeliversOnce()
+{
+    startRecording();
+    stopAndWaitFinal();
+
+    QVERIFY(m_controller->finalText().contains(QStringLiteral("测试文本")));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::Inserted);
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
+}
+
+void UiContractTest::cancelDoesNotDeliver()
+{
+    startRecording();
+    m_controller->onCancel();
+
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_delivery->deliverCalls(), 0);
+    QCOMPARE(m_controller->finalText(), QString());
+}
+
+void UiContractTest::focusOutCancelsAndDoesNotDeliver()
+{
+    startRecording();
+    m_controller->onFocusOut();
+
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_delivery->deliverCalls(), 0);
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("TargetUnavailable"));
+    QVERIFY(!m_controller->targetValid());
+
+    const QStringList calls = m_backend->calls();
+    QVERIFY(calls.contains(QStringLiteral("capture_end")));
+    QVERIFY(calls.contains(QStringLiteral("dispatch_cancel")));
+}
+
+void UiContractTest::sensitiveTicketBlocksWithoutCopy()
+{
+    m_controller->setMockTarget(QStringLiteral("password-field"), true, 60000);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+
+    QCOMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::SensitiveBlocked);
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("SensitiveBlocked"));
+    QCOMPARE(m_controller->errorAction(), QStringLiteral("Dismiss"));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_delivery->copyCalls(), 0);
+}
+
+void UiContractTest::outcomeUnknownDoesNotAutoRetry()
+{
+    m_delivery->setForceOutcome(DeliveryOutcome::OutcomeUnknown);
+    startRecording();
+    m_controller->onHotkeyReleased();
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::OutcomeUnknown);
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("OutcomeUnknown"));
+    QCOMPARE(m_controller->errorAction(), QStringLiteral("Check"));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+
+    QTest::qWait(600);
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_delivery->copyCalls(), 0);
+}
+
+void UiContractTest::explicitRetryIsCounted()
+{
+    m_delivery->setForceOutcome(DeliveryOutcome::OutcomeUnknown);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+
+    m_controller->retryDelivery();
+    QCOMPARE(m_delivery->deliverCalls(), 2);
+}
+
+QTEST_GUILESS_MAIN(UiContractTest)
+#include "ui_contract_test.moc"

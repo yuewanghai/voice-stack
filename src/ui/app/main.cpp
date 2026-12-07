@@ -1,0 +1,87 @@
+#include "mock_backend.h"
+#include "mock_text_delivery.h"
+#include "voice_session_controller.h"
+
+#ifdef VOICE_UI_HAS_REAL_BACKEND
+#include "asr_capture_backend.h"
+#endif
+
+#include <QCommandLineOption>
+#include <QDebug>
+#include <QCommandLineParser>
+#include <QGuiApplication>
+#include <QQmlContext>
+#include <QQuickView>
+#include <QScreen>
+#include <QTimer>
+#include <QUrl>
+
+#include <memory>
+
+using namespace voice::ui;
+
+int main(int argc, char *argv[])
+{
+    QGuiApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("voice-stack-ui"));
+    app.setApplicationDisplayName(QStringLiteral("Voice Stack UI"));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("voice-stack 5.0 UI 骨架"));
+    parser.addHelpOption();
+    QCommandLineOption demoOption(QStringLiteral("demo"),
+                                  QStringLiteral("启动后自动跑一次录音/收尾演示"));
+    QCommandLineOption realOption(QStringLiteral("real"),
+                                  QStringLiteral("使用真实 ASR/capture C ABI（需要 libqwen_* 与凭据）"));
+    parser.addOption(demoOption);
+    parser.addOption(realOption);
+    parser.process(app);
+
+    std::unique_ptr<VoiceBackend> backend;
+    if (parser.isSet(realOption)) {
+#ifdef VOICE_UI_HAS_REAL_BACKEND
+        backend = std::make_unique<AsrCaptureBackend>();
+#else
+        qCritical("voice-ui 编译时未启用 real backend");
+        return 3;
+#endif
+    } else {
+        backend = std::make_unique<MockBackend>();
+    }
+
+    auto delivery = std::make_unique<MockTextDelivery>();
+    VoiceSessionController controller(backend.get(), delivery.get());
+    if (!controller.initialize()) {
+        return 1;
+    }
+    controller.setMockTarget(QStringLiteral("mock-editor"), false, 60000);
+
+    QQuickView view;
+    view.setColor(Qt::transparent);
+    view.setFlags(Qt::Tool
+                  | Qt::FramelessWindowHint
+                  | Qt::WindowStaysOnTopHint
+                  | Qt::WindowDoesNotAcceptFocus);
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.rootContext()->setContextProperty(QStringLiteral("voiceController"), &controller);
+    view.setSource(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
+
+    if (view.status() == QQuickView::Error) {
+        return 2;
+    }
+
+    view.resize(760, 150);
+    if (QScreen *screen = app.primaryScreen()) {
+        const QRect available = screen->availableGeometry();
+        view.setPosition(available.center().x() - view.width() / 2,
+                         available.bottom() - view.height() + 1);
+    }
+    view.show();
+
+    if (parser.isSet(demoOption)) {
+        QTimer::singleShot(600, &controller, &VoiceSessionController::onHotkeyPressed);
+        QTimer::singleShot(4200, &controller, &VoiceSessionController::onHotkeyReleased);
+    }
+
+    return app.exec();
+}

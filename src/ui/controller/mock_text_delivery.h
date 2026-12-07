@@ -1,0 +1,40 @@
+#ifndef VOICE_UI_MOCK_TEXT_DELIVERY_H
+#define VOICE_UI_MOCK_TEXT_DELIVERY_H
+
+#include "text_delivery.h"
+
+namespace voice::ui {
+
+/**
+ * 只验证结果分型，不真正写目标窗口。
+ *
+ * forceOutcome 用于回放 TargetUnavailable / SensitiveBlocked / Unsupported / OutcomeUnknown；
+ * deliverCalls 用于断言“OutcomeUnknown 不自动重试”。
+ */
+class MockTextDelivery : public TextDelivery {
+    Q_OBJECT
+public:
+    explicit MockTextDelivery(QObject *parent = nullptr);
+
+    DeliveryResult deliver(const QString &text, const TargetTicket &ticket) override;
+    DeliveryResult copy(const QString &text) override;
+    QString name() const override { return QStringLiteral("MockTextDelivery"); }
+
+    void setForceOutcome(DeliveryOutcome outcome) { m_forceOutcome = outcome; }
+    void clearForceOutcome() { m_forceOutcome = DeliveryOutcome::None; }
+    int deliverCalls() const { return m_deliverCalls; }
+    int copyCalls() const { return m_copyCalls; }
+    QString lastText() const { return m_lastText; }
+    QString lastAppId() const { return m_lastAppId; }
+
+private:
+    DeliveryOutcome m_forceOutcome = DeliveryOutcome::None;
+    int m_deliverCalls = 0;
+    int m_copyCalls = 0;
+    QString m_lastText;
+    QString m_lastAppId;
+};
+
+} // namespace voice::ui
+
+#endif // VOICE_UI_MOCK_TEXT_DELIVERY_H

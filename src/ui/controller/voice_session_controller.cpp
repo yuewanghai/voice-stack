@@ -1,0 +1,474 @@
+#include "voice_session_controller.h"
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QTimer>
+
+namespace voice::ui {
+
+VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
+                                               TextDelivery *delivery,
+                                               QObject *parent)
+    : QObject(parent)
+    , m_backend(backend)
+    , m_delivery(delivery)
+{
+    m_uiTimer.setInterval(100);
+    m_leaseTimer.setInterval(1000);
+    m_finalizeTimer.setSingleShot(true);
+    m_finalizeTimer.setInterval(6000);
+
+    connect(&m_uiTimer, &QTimer::timeout, this, &VoiceSessionController::onUiTick);
+    connect(&m_leaseTimer, &QTimer::timeout, this, &VoiceSessionController::onLeaseTick);
+    connect(&m_finalizeTimer, &QTimer::timeout, this, &VoiceSessionController::onFinalizeTimeout);
+
+    if (m_backend) {
+        connect(m_backend, &VoiceBackend::snapshotJson,
+                this, &VoiceSessionController::onSnapshotJson);
+        connect(m_backend, &VoiceBackend::backendError,
+                this, &VoiceSessionController::onBackendError);
+    }
+}
+
+VoiceSessionController::~VoiceSessionController()
+{
+    shutdown();
+}
+
+bool VoiceSessionController::initialize()
+{
+    if (!m_backend || !m_delivery) {
+        setError(1010, QStringLiteral("UI 初始化失败"), QStringLiteral("backend/delivery 为空"),
+                 ErrorAction::Dismiss);
+        setState(SessionState::Disabled);
+        return false;
+    }
+
+    QString error;
+    if (!m_backend->initialize(&error)) {
+        setError(1010, QStringLiteral("UI 初始化失败"), error, ErrorAction::Dismiss);
+        setState(SessionState::Disabled);
+        return false;
+    }
+
+    clearError();
+    setState(SessionState::Idle);
+    return true;
+}
+
+void VoiceSessionController::shutdown()
+{
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    if (m_backend) {
+        m_backend->shutdown();
+    }
+    setState(SessionState::Disabled);
+}
+
+void VoiceSessionController::setTargetTicket(const TargetTicket &ticket)
+{
+    m_target = ticket;
+    emit targetChanged();
+}
+
+void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive, int ttlMs)
+{
+    TargetTicket ticket;
+    ticket.ticketId = QStringLiteral("mock-ticket-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    ticket.appId = appId;
+    ticket.focusEpoch = 1;
+    ticket.sensitive = sensitive;
+    ticket.createdAt = QDateTime::currentDateTimeUtc();
+    if (ttlMs > 0) {
+        ticket.expiresAt = ticket.createdAt.addMSecs(ttlMs);
+    }
+    setTargetTicket(ticket);
+}
+
+void VoiceSessionController::onHotkeyPressed()
+{
+    if (m_state != SessionState::Idle) {
+        return;
+    }
+
+    clearSessionText();
+    clearError();
+    m_finished = false;
+    setState(SessionState::Arming);
+
+    const int rc = m_backend->beginSession();
+    if (rc != 0) {
+        setError(rc, errorUserText(rc), QStringLiteral("begin rc=%1").arg(rc), actionForErrorCode(rc));
+        return;
+    }
+
+    m_elapsedMs = 0;
+    emit elapsedChanged();
+    m_uiTimer.start();
+    m_leaseTimer.start();
+}
+
+void VoiceSessionController::onHotkeyReleased()
+{
+    if (m_state != SessionState::Arming && m_state != SessionState::Recording) {
+        return;
+    }
+
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    setState(SessionState::Finalizing);
+
+    const int rc = m_backend->endAndStop();
+    if (rc != 0) {
+        setError(rc, errorUserText(rc), QStringLiteral("endAndStop rc=%1").arg(rc), actionForErrorCode(rc));
+        return;
+    }
+
+    m_finalizeTimer.start();
+}
+
+void VoiceSessionController::onCancel()
+{
+    if (m_state == SessionState::Disabled || m_state == SessionState::Idle) {
+        return;
+    }
+
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    m_backend->cancel();
+    clearSessionText();
+    clearError();
+    invalidateTarget();
+    m_deliveryOutcome = QStringLiteral("None");
+    m_deliveryDetail = QStringLiteral("已取消");
+    emit deliveryUpdated();
+    setState(SessionState::Idle);
+    emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+}
+
+void VoiceSessionController::onFocusOut()
+{
+    if (m_state != SessionState::Arming
+        && m_state != SessionState::Recording
+        && m_state != SessionState::Finalizing) {
+        return;
+    }
+
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    m_backend->cancel();
+    clearSessionText();
+    clearError();
+    invalidateTarget();
+    m_deliveryOutcome = QStringLiteral("TargetUnavailable");
+    m_deliveryDetail = QStringLiteral("目标窗口已切换，本次已取消");
+    emit deliveryUpdated();
+    setState(SessionState::Idle);
+    emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+}
+
+void VoiceSessionController::retryDelivery()
+{
+    const QString text = m_finalText.trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+    if (m_target.sensitive) {
+        setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(DeliveryOutcome::SensitiveBlocked),
+                 QStringLiteral("ticket marked sensitive"), ErrorAction::Dismiss);
+        return;
+    }
+
+    handleDelivery(m_delivery->deliver(text, m_target));
+}
+
+void VoiceSessionController::copyCurrentText()
+{
+    const QString text = m_finalText.trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+
+    handleDelivery(m_delivery->copy(text));
+}
+
+void VoiceSessionController::dismissError()
+{
+    clearError();
+    invalidateTarget();
+    setState(SessionState::Idle);
+}
+
+void VoiceSessionController::onSnapshotJson(const QString &json)
+{
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        onBackendError(1010, QStringLiteral("快照 JSON 解析失败: %1").arg(parseError.errorString()));
+        return;
+    }
+    applySnapshot(doc.object());
+}
+
+void VoiceSessionController::onBackendError(int code, const QString &detail)
+{
+    if (code == 0) {
+        return;
+    }
+    setError(code, errorUserText(code), detail, actionForErrorCode(code));
+}
+
+void VoiceSessionController::onUiTick()
+{
+    if (m_state != SessionState::Arming && m_state != SessionState::Recording) {
+        m_uiTimer.stop();
+        return;
+    }
+
+    m_elapsedMs += 100;
+    emit elapsedChanged();
+
+    if (m_elapsedMs >= 300000) {
+        m_uiTimer.stop();
+        m_leaseTimer.stop();
+        m_backend->cancel();
+        setError(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"), ErrorAction::Dismiss);
+    }
+}
+
+void VoiceSessionController::onLeaseTick()
+{
+    if (m_state != SessionState::Arming && m_state != SessionState::Recording) {
+        m_leaseTimer.stop();
+        return;
+    }
+    m_backend->lease();
+}
+
+void VoiceSessionController::onFinalizeTimeout()
+{
+    if (m_state == SessionState::Finalizing) {
+        m_backend->cancel();
+        setError(UI_ERR_FINALIZE_TIMEOUT, QStringLiteral("没等到最终结果"),
+                 QStringLiteral("finishing timeout > 6.0 s"), ErrorAction::Dismiss);
+    }
+}
+
+void VoiceSessionController::setState(SessionState state)
+{
+    if (m_state == state) {
+        return;
+    }
+    m_state = state;
+    emit stateChanged();
+}
+
+void VoiceSessionController::clearSessionText()
+{
+    m_partialText.clear();
+    m_finalText.clear();
+    m_level = 0;
+    m_elapsedMs = 0;
+    m_lastSeq = -1;
+    m_endedSeq = 0;
+    m_committedById.clear();
+    m_finished = false;
+    emit partialChanged();
+    emit finalTextChanged();
+    emit levelChanged();
+    emit elapsedChanged();
+}
+
+void VoiceSessionController::clearError()
+{
+    if (m_error.code == 0 && m_error.userText.isEmpty() && m_error.detail.isEmpty()) {
+        return;
+    }
+    m_error = UiError{};
+    emit errorChanged();
+}
+
+void VoiceSessionController::setError(int code,
+                                      const QString &userText,
+                                      const QString &detail,
+                                      ErrorAction action)
+{
+    m_error.code = code;
+    m_error.userText = userText;
+    m_error.detail = detail;
+    m_error.action = action;
+    emit errorChanged();
+    setState(SessionState::Error);
+}
+
+void VoiceSessionController::applySnapshot(const QJsonObject &root)
+{
+    const int seq = root.value(QStringLiteral("seq")).toInt(-1);
+    if (seq >= 0) {
+        if (seq <= m_lastSeq) {
+            return;
+        }
+        m_lastSeq = seq;
+    }
+
+    const int level = root.value(QStringLiteral("level")).toInt(0);
+    if (level != m_level) {
+        m_level = level;
+        emit levelChanged();
+    }
+
+    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
+    if (!composing.isEmpty()) {
+        const QString text = composing.value(QStringLiteral("text")).toString();
+        if (!text.isEmpty() && text != m_partialText) {
+            m_partialText = text;
+            emit partialChanged();
+        }
+    }
+
+    const QJsonArray tail = root.value(QStringLiteral("committed_tail")).toArray();
+    for (const QJsonValue &value : tail) {
+        const QJsonObject sentence = value.toObject();
+        const int sid = sentence.value(QStringLiteral("sid")).toInt(0);
+        const QString text = sentence.value(QStringLiteral("text")).toString();
+        if (sid <= 0 || text.isEmpty() || m_committedById.contains(sid)) {
+            continue;
+        }
+        m_committedById.insert(sid, text);
+        if (!m_finalText.isEmpty() && !m_finalText.endsWith(QLatin1Char('\n'))) {
+            m_finalText += QLatin1Char('\n');
+        }
+        m_finalText += text;
+        emit finalTextChanged();
+    }
+
+    const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
+    if (endedSeq > 0) {
+        m_endedSeq = endedSeq;
+    }
+
+    const QJsonObject lastError = root.value(QStringLiteral("last_error")).toObject();
+    const int errorCode = lastError.value(QStringLiteral("code")).toInt(0);
+    const QString errorMessage = lastError.value(QStringLiteral("msg")).toString();
+
+    const QString asrState = root.value(QStringLiteral("state")).toString();
+    if (asrState == QStringLiteral("starting")) {
+        return;
+    }
+    if (asrState == QStringLiteral("streaming")) {
+        if (m_state == SessionState::Arming || m_state == SessionState::Recording) {
+            setState(SessionState::Recording);
+        }
+        return;
+    }
+    if (asrState == QStringLiteral("finishing")) {
+        m_leaseTimer.stop();
+        if (m_state != SessionState::Error) {
+            setState(SessionState::Finalizing);
+        }
+        m_finalizeTimer.start();
+        return;
+    }
+    if (asrState == QStringLiteral("failed")) {
+        m_uiTimer.stop();
+        m_leaseTimer.stop();
+        m_finalizeTimer.stop();
+        setError(errorCode > 0 ? errorCode : 1008,
+                 errorUserText(errorCode > 0 ? errorCode : 1008),
+                 errorMessage,
+                 actionForErrorCode(errorCode > 0 ? errorCode : 1008));
+        return;
+    }
+    if (asrState == QStringLiteral("idle")) {
+        if (m_state == SessionState::Finalizing || m_endedSeq > 0) {
+            finishSession();
+        } else if (m_state == SessionState::Arming) {
+            setState(SessionState::Idle);
+        }
+        if (errorCode > 0 && m_finalText.trimmed().isEmpty()
+            && m_state != SessionState::Error) {
+            setError(errorCode, errorUserText(errorCode), errorMessage, actionForErrorCode(errorCode));
+        }
+    }
+}
+
+void VoiceSessionController::finishSession()
+{
+    if (m_finished) {
+        return;
+    }
+    m_finished = true;
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+
+    if (m_finalText.trimmed().isEmpty()) {
+        m_deliveryOutcome = QStringLiteral("None");
+        m_deliveryDetail = QStringLiteral("没有识别到文本");
+        emit deliveryUpdated();
+        setState(SessionState::Idle);
+        emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+        invalidateTarget();
+        return;
+    }
+
+    deliverFinal();
+}
+
+void VoiceSessionController::deliverFinal()
+{
+    handleDelivery(m_delivery->deliver(m_finalText.trimmed(), m_target));
+}
+
+void VoiceSessionController::handleDelivery(const DeliveryResult &result)
+{
+    m_lastDelivery = result;
+    m_deliveryOutcome = outcomeName(result.outcome);
+    m_deliveryDetail = result.detail;
+    emit deliveryUpdated();
+    emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
+
+    switch (result.outcome) {
+    case DeliveryOutcome::Inserted:
+    case DeliveryOutcome::CopiedFallback:
+        clearError();
+        setState(SessionState::Idle);
+        invalidateTarget();
+        break;
+    case DeliveryOutcome::TargetUnavailable:
+        setError(UI_ERR_TARGET_LOST, localErrorUserText(result.outcome), result.detail,
+                 actionForOutcome(result.outcome));
+        break;
+    case DeliveryOutcome::SensitiveBlocked:
+        setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(result.outcome), result.detail,
+                 actionForOutcome(result.outcome));
+        break;
+    case DeliveryOutcome::Unsupported:
+        setError(UI_ERR_TARGET_UNSUPPORTED, localErrorUserText(result.outcome), result.detail,
+                 actionForOutcome(result.outcome));
+        break;
+    case DeliveryOutcome::OutcomeUnknown:
+        setError(UI_ERR_DELIVERY_UNKNOWN, localErrorUserText(result.outcome), result.detail,
+                 actionForOutcome(result.outcome));
+        break;
+    case DeliveryOutcome::None:
+        setState(SessionState::Idle);
+        invalidateTarget();
+        break;
+    }
+}
+
+void VoiceSessionController::invalidateTarget()
+{
+    m_target.invalidate();
+    emit targetChanged();
+}
+
+} // namespace voice::ui

@@ -1,0 +1,176 @@
+#include "mock_backend.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTimer>
+
+namespace voice::ui {
+
+namespace {
+const char *kFinalText = "你好，这是语音输入的测试文本。";
+const char *kPartials[] = {
+    "你好，",
+    "你好，这是语音输入",
+    "你好，这是语音输入的测试文本",
+};
+} // namespace
+
+MockBackend::MockBackend(QObject *parent)
+    : VoiceBackend(parent)
+{
+    m_streamTimer.setSingleShot(true);
+    m_finishTimer.setSingleShot(true);
+    m_partialTimer.setInterval(420);
+
+    connect(&m_streamTimer, &QTimer::timeout, this, &MockBackend::startStreaming);
+    connect(&m_partialTimer, &QTimer::timeout, this, &MockBackend::tickPartial);
+    connect(&m_finishTimer, &QTimer::timeout, this, &MockBackend::finishToIdle);
+}
+
+bool MockBackend::initialize(QString *error)
+{
+    if (error) {
+        error->clear();
+    }
+    return true;
+}
+
+void MockBackend::shutdown()
+{
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_finishTimer.stop();
+    m_active = false;
+}
+
+int MockBackend::beginSession()
+{
+    if (m_active) {
+        return 1003;
+    }
+    logCall(QStringLiteral("capture_begin"));
+    logCall(QStringLiteral("dispatch_start"));
+    m_active = true;
+    ++m_taskSerial;
+    m_task = QStringLiteral("mock-%1").arg(m_taskSerial);
+    m_seq = 0;
+    m_stateSeq = 0;
+    m_partialTick = 0;
+
+    publish(QStringLiteral("starting"), QString(), QString(), 0, 0);
+    m_streamTimer.start(120);
+    return 0;
+}
+
+int MockBackend::endAndStop()
+{
+    logCall(QStringLiteral("capture_end"));
+    logCall(QStringLiteral("dispatch_stop"));
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_active = false;
+
+    publish(QStringLiteral("finishing"), QString(), QString(), 0, 0);
+    m_finishTimer.start(140);
+    return 0;
+}
+
+int MockBackend::cancel()
+{
+    logCall(QStringLiteral("capture_end"));
+    logCall(QStringLiteral("dispatch_cancel"));
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_finishTimer.stop();
+    m_active = false;
+    publish(QStringLiteral("idle"), QString(), QString(), 0, 0);
+    return 0;
+}
+
+int MockBackend::lease()
+{
+    logCall(QStringLiteral("dispatch_lease"));
+    return 0;
+}
+
+QString MockBackend::statsJson() const
+{
+    return QStringLiteral("{\"sent_frames\":0,\"queue_depth\":0,\"mock\":true}");
+}
+
+void MockBackend::logCall(const QString &call)
+{
+    m_calls.append(call);
+}
+
+void MockBackend::publish(const QString &state,
+                          const QString &composing,
+                          const QString &finalText,
+                          int endedSeq,
+                          int committedTotal)
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("v"), 1);
+    root.insert(QStringLiteral("seq"), ++m_seq);
+    root.insert(QStringLiteral("task"), m_task);
+    root.insert(QStringLiteral("state"), state);
+    root.insert(QStringLiteral("state_seq"), ++m_stateSeq);
+    root.insert(QStringLiteral("committed_total"), committedTotal);
+    root.insert(QStringLiteral("ended_seq"), endedSeq);
+    root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+    root.insert(QStringLiteral("level"), state == QStringLiteral("streaming") ? (3 + (m_partialTick % 9)) : 0);
+
+    if (composing.isEmpty()) {
+        root.insert(QStringLiteral("composing"), QJsonValue::Null);
+    } else {
+        QJsonObject c;
+        c.insert(QStringLiteral("sid"), 1);
+        c.insert(QStringLiteral("text"), composing);
+        root.insert(QStringLiteral("composing"), c);
+    }
+
+    QJsonArray tail;
+    if (!finalText.isEmpty()) {
+        QJsonObject s;
+        s.insert(QStringLiteral("sid"), 1);
+        s.insert(QStringLiteral("text"), finalText);
+        tail.append(s);
+    }
+    root.insert(QStringLiteral("committed_tail"), tail);
+    root.insert(QStringLiteral("truncated"), false);
+
+    emit snapshotJson(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+}
+
+void MockBackend::startStreaming()
+{
+    if (!m_active) {
+        return;
+    }
+    publish(QStringLiteral("streaming"), QString::fromUtf8(kPartials[0]), QString(), 0, 0);
+    m_partialTimer.start();
+}
+
+void MockBackend::tickPartial()
+{
+    if (!m_active) {
+        m_partialTimer.stop();
+        return;
+    }
+    const int count = static_cast<int>(sizeof(kPartials) / sizeof(kPartials[0]));
+    if (m_partialTick < count - 1) {
+        ++m_partialTick;
+        publish(QStringLiteral("streaming"), QString::fromUtf8(kPartials[m_partialTick]), QString(), 0, 0);
+    } else {
+        m_partialTimer.stop();
+    }
+}
+
+void MockBackend::finishToIdle()
+{
+    m_partialTimer.stop();
+    publish(QStringLiteral("idle"), QString(), QString::fromUtf8(kFinalText), 1, 1);
+}
+
+} // namespace voice::ui

@@ -1,0 +1,40 @@
+#ifndef VOICE_UI_VOICE_BACKEND_H
+#define VOICE_UI_VOICE_BACKEND_H
+
+#include <QObject>
+#include <QString>
+
+namespace voice::ui {
+
+/**
+ * Controller 看到的音频/ASR 后端。
+ *
+ * 真实实现负责 qwen_capture + qwen_asr；MockBackend 只产生与真实快照同形的 JSON。
+ * 所有方法都在 UI 线程调用；快照通过 snapshotJson 信号异步投递，Controller 只解析 JSON。
+ */
+class VoiceBackend : public QObject {
+    Q_OBJECT
+public:
+    explicit VoiceBackend(QObject *parent = nullptr) : QObject(parent) {}
+    ~VoiceBackend() override = default;
+
+    virtual bool initialize(QString *error) = 0;
+    virtual void shutdown() = 0;
+
+    /** capture_begin 成功后再 dispatch(start)；失败时实现方负责回滚 capture。 */
+    virtual int beginSession() = 0;
+    /** 必须先 capture_end，再 dispatch(stop)。 */
+    virtual int endAndStop() = 0;
+    virtual int cancel() = 0;
+    virtual int lease() = 0;
+
+    virtual QString statsJson() const { return QStringLiteral("{}"); }
+
+signals:
+    void snapshotJson(const QString &json);
+    void backendError(int code, const QString &detail);
+};
+
+} // namespace voice::ui
+
+#endif // VOICE_UI_VOICE_BACKEND_H
