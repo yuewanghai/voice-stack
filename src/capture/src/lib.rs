@@ -63,7 +63,7 @@ impl Default for Cfg {
     fn default() -> Self {
         Cfg {
             ring_ms: 1024,
-            preroll_ms: 256,
+            preroll_ms: 512,
             tail_ms: 256,
             resampler: ResamplerKind::Sw,
         }
@@ -165,8 +165,16 @@ pub struct Capture {
     bound: AtomicUsize,
     /// `qwen_asr_feed_pcm` 地址，begin 时解析一次。
     feed_fn: AtomicUsize,
-    /// 阀门：false 时 RT 回调直接丢帧。
+    /// 写阀门：当前实现保持 true，PipeWire 流常开、ring 常写。
+    /// 焦点/锁屏只应影响 `feed_enabled`，不应停止写入。
     active: Arc<AtomicBool>,
+    /// 消费阀门：false 时 drain 不调用 `feed_pcm`，但 ring 仍继续写。
+    /// 恢复时只移动读指针丢弃暂停期积压，不擦除 pre-roll 样本。
+    feed_enabled: AtomicBool,
+    /// 本次会话的 pre-roll / tail（样本毫秒）。begin_ex 可覆盖全局配置；
+    /// 快速重按用 0/0，让旧 tail 与新 pre-roll 都按 release/press 截断。
+    session_preroll_ms: AtomicU64,
+    session_tail_ms: AtomicU64,
     recording: AtomicBool,
     /// end 之后、真正关麦之前的收尾窗口（由 drain 线程完成）。
     ending: AtomicBool,
@@ -216,6 +224,9 @@ impl Capture {
             bound: AtomicUsize::new(0),
             feed_fn: AtomicUsize::new(0),
             active: Arc::new(AtomicBool::new(true)),
+            feed_enabled: AtomicBool::new(true),
+            session_preroll_ms: AtomicU64::new(cfg.preroll_ms as u64),
+            session_tail_ms: AtomicU64::new(cfg.tail_ms as u64),
             recording: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             end_generation: AtomicU64::new(0),
@@ -243,13 +254,9 @@ impl Capture {
     }
 
     /// 生产者入口（测试直接注入；真实路径由 PipeWire 回调驱动）。返回丢弃样本数。
+    ///
+    /// ring 是常写的：焦点/锁屏只影响 ASR 消费，不影响这里写入。
     pub fn push_pcm(&self, pcm: &[i16]) -> u64 {
-        if !self.active.load(Ordering::Relaxed) {
-            self.counters
-                .dropped_bytes
-                .fetch_add((pcm.len() * 2) as u64, Ordering::Relaxed);
-            return pcm.len() as u64;
-        }
         let d = self.ring.write(pcm);
         self.counters.dropped_bytes.fetch_add(d * 2, Ordering::Relaxed);
         d
@@ -291,7 +298,6 @@ impl Capture {
     fn end_async_impl(arc: &Arc<Capture>) -> c_int {
         let s: &Capture = arc;
         if !s.recording.swap(false, Ordering::AcqRel) {
-            s.ring.clear();
             return OK;
         }
         if s.ending.load(Ordering::Acquire) {
@@ -303,10 +309,9 @@ impl Capture {
         let handle = std::thread::Builder::new()
             .name("qwen-capture-end".into())
             .spawn(move || {
-                if me.cfg.tail_ms > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        me.cfg.tail_ms as u64,
-                    ));
+                let tail_ms = me.session_tail_ms.load(Ordering::Acquire);
+                if tail_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(tail_ms));
                 }
                 // 与 begin 的「取消收尾并接管」互斥；谁先拿到 gate 谁决定
                 // 这次是真正关麦，还是让新会话复用同一条 PipeWire 流。
@@ -316,18 +321,20 @@ impl Capture {
                 {
                     return;
                 }
-                me.ending.store(false, Ordering::Release);
+                // 先钉住本次 tail 的终点，再停 drain。流常开后 `flush_ring`
+                // 不可能再“追到空”，必须按样本位置有界收尾，否则会吞掉后续
+                // 已经进入 pre-roll 的新音频。
+                let end_w = me.ring.write_pos();
                 me.stop_drain.store(true, Ordering::Release);
                 if let Some(h) = me.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = h.join();
                 }
-                if let Some(mut b) = me.backend.lock().unwrap_or_else(|e| e.into_inner()).take()
-                {
-                    b.stop();
-                }
-                me.flush_ring();
-                me.ring.clear();
+                me.flush_ring_to(end_w);
+                // 不 stop backend、不 clear ring：流保持热态，ring 继续写，
+                // 下一段 begin 直接用 seek_preroll 回捞按键前音频。
                 me.state.store(0, Ordering::Release);
+                // 收尾真正完成后才清 ending，避免 begin 在 flush 中途并发接管。
+                me.ending.store(false, Ordering::Release);
             });
         match handle {
             Ok(h) => {
@@ -368,8 +375,14 @@ impl Capture {
         self.ending.store(false, Ordering::Release);
     }
 
-    /// 把 ring 里已经采到、还没被 ASR 取走的样本喂完（有界：最多一个 ring）。
+    /// 把 ring 里已经采到、还没被 ASR 取走的样本喂完（有界：最多当前 backlog）。
     fn flush_ring(&self) {
+        self.flush_ring_to(self.ring.write_pos());
+    }
+
+    /// 只喂到固定的写位置 `end_w`。流常开时写指针会继续前进，必须用快照上界，
+    /// 否则 flush 会一直追新样本，把下一段 pre-roll 也喂给旧任务。
+    fn flush_ring_to(&self, end_w: u64) {
         let asr = self.bound.load(Ordering::Acquire);
         let d = self.feed_fn.load(Ordering::Acquire);
         if asr == 0 || d == 0 {
@@ -378,10 +391,15 @@ impl Capture {
         let f: FeedFn = unsafe { std::mem::transmute::<usize, FeedFn>(d) };
         let mut buf = vec![0i16; 2048];
         loop {
+            let r = self.ring.read_pos();
+            if r >= end_w {
+                break;
+            }
             let n = self.ring.peek(&mut buf);
             if n == 0 {
                 break;
             }
+            let n = n.min((end_w - r) as usize);
             let rc = unsafe { f(asr as *mut c_void, buf.as_ptr() as *const u8, n * 2) };
             if rc != 0 {
                 self.counters
@@ -397,9 +415,10 @@ impl Capture {
     }
 
     fn set_active_impl(&self, on: bool) -> c_int {
-        let was = self.active.swap(on, Ordering::AcqRel);
-        if !was && on {
-            // 恢复：先清 ring 再恢复写入，否则暂停期的陈旧音频会混进新句子开头。
+        let was = self.feed_enabled.swap(on, Ordering::AcqRel);
+        if was != on {
+            // 只移动读指针，丢弃“暂停期间不该再送 ASR”的积压；不擦样本。
+            // 后续 begin 的 seek_preroll 仍能把最近 N ms 回捞起来。
             self.ring.clear();
         }
         OK
@@ -426,8 +445,23 @@ impl Capture {
         self.set_active_impl(on)
     }
 
+    /// 隐私边界：锁屏/隐藏时调用，禁止此前的音频进入后续 pre-roll。
+    pub fn mark_preroll_floor(&self) -> c_int {
+        self.ring.mark_floor();
+        OK
+    }
+
+    /// 真正关闭 PipeWire 流。只用于 destroy/设备错误；正常 end 必须保持流常开。
+    fn stop_stream(&self) {
+        self.feed_generation.fetch_add(1, Ordering::AcqRel);
+        if let Some(mut b) = self.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            b.stop();
+        }
+        self.stop_drain.store(true, Ordering::Release);
+    }
+
     pub fn is_active(&self) -> bool {
-        self.active.load(Ordering::Acquire)
+        self.feed_enabled.load(Ordering::Acquire)
     }
 
     pub fn stats_json(&self) -> String {
@@ -448,7 +482,8 @@ impl Capture {
         );
         format!(
             "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"fed_bytes\":{},\"rejected_bytes\":{},\
-             \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"stream_state\":\"{}\",\
+             \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"feed_active\":{},\"write_active\":{},\
+             \"stream_state\":\"{}\",\
              \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
              \"last_error\":\"{}\",{}}}",
             fill_ms,
@@ -457,6 +492,8 @@ impl Capture {
             self.counters.rejected_bytes.load(Ordering::Relaxed),
             self.counters.dropped_bytes.load(Ordering::Relaxed),
             self.counters.xruns.load(Ordering::Relaxed),
+            self.feed_enabled.load(Ordering::Relaxed) as u8,
+            self.feed_enabled.load(Ordering::Relaxed) as u8,
             self.active.load(Ordering::Relaxed) as u8,
             state,
             self.neg_rate.load(Ordering::Relaxed),
@@ -473,9 +510,9 @@ impl Capture {
 }
 
 /// `begin` 需要 `Arc<Capture>` 以便交给 drain 线程，所以它是自由函数而不是方法。
-fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
+fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int {
     let s: &Capture = arc;
-
+    let (preroll_ms, tail_ms) = trim.unwrap_or((s.cfg.preroll_ms, s.cfg.tail_ms));
     if s.recording.load(Ordering::Acquire) {
         return ERR_INVALID_STATE;
     }
@@ -493,6 +530,10 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
         return ERR_ABI_MISMATCH;
     }
     s.feed_fn.store(feed, Ordering::Release);
+
+    // 只有确定能进入 begin 才改会话 trim；失败不污染当前会话。
+    s.session_preroll_ms.store(preroll_ms as u64, Ordering::Release);
+    s.session_tail_ms.store(tail_ms as u64, Ordering::Release);
 
     if let Ok(mut t) = s.task.lock() {
         *t = if task.is_empty() {
@@ -528,7 +569,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
                 s.stop_drain.store(false, Ordering::Release);
                 // 不清 ring：pre-roll 本来就要把按下前（或上一段尾巴附近）的
                 // 音频带上。清掉会让“pending 段 start→stop”变成空会话。
-                let preroll = (s.cfg.preroll_ms as u64) * 16;
+                let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
                 s.ring.seek_preroll(preroll);
                 s.counters
                     .preroll_ms
@@ -545,6 +586,31 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
         }
     } else {
         s.finish_ending();
+    }
+
+    // 流已经常开：end 不再 stop backend。下一次 begin 直接复用同一条流，
+    // 只重置 feed 代际、seek pre-roll、重起 drain。
+    let reusable = {
+        let b = s.backend.lock().unwrap_or_else(|e| e.into_inner());
+        match b.as_ref() {
+            Some(x) => x.state() != 4 && !x.target_lost(),
+            None => false,
+        }
+    };
+    if reusable {
+        s.feed_generation.fetch_add(1, Ordering::AcqRel);
+        s.recording.store(true, Ordering::Release);
+        let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
+        s.ring.seek_preroll(preroll);
+        s.counters
+            .preroll_ms
+            .store(s.ring.available() / 16, Ordering::Relaxed);
+        s.state.store(1, Ordering::Release);
+        return start_drain_thread(arc);
+    }
+    // 复用失败：把死流清掉，走冷启动重开。
+    if let Some(mut b) = s.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        b.stop();
     }
 
     // 2. 开麦。按下时解析当前默认源并钉住它：跟随默认源会让设备拔插被 PipeWire
@@ -593,7 +659,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
         .store(backend.neg_channels() as u64, Ordering::Release);
 
     // 4. 定位 pre-roll（只前不退；冷启动能捞多少捞多少）。
-    let preroll = (s.cfg.preroll_ms as u64) * 16;
+    let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
     s.ring.seek_preroll(preroll);
     s.counters
         .preroll_ms
@@ -604,6 +670,11 @@ fn begin_impl(arc: &Arc<Capture>, task: &str) -> c_int {
     s.recording.store(true, Ordering::Release);
 
     // 5. 起 drain 线程。
+    start_drain_thread(arc)
+}
+
+fn start_drain_thread(arc: &Arc<Capture>) -> c_int {
+    let s: &Capture = arc;
     s.stop_drain.store(false, Ordering::Release);
     let me = arc.clone();
     let stop = s.stop_drain.clone();
@@ -672,6 +743,7 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
     let mut first_fed = false;
     let mut last_fed_at = std::time::Instant::now();
     let mut last_rc: c_int = 0;
+    let mut stop_stream = false;
     let mut feed_generation = cap.feed_generation.load(Ordering::Acquire);
 
     loop {
@@ -686,6 +758,12 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
             first_fed = false;
             started = std::time::Instant::now();
             last_fed_at = std::time::Instant::now();
+        }
+        // 焦点/锁屏只停消费，不停写入。ring 继续累积最近音频，供下一次
+        // begin 的 seek_preroll 使用；暂停期的积压已由 set_active 跳过。
+        if !cap.feed_enabled.load(Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(DRAIN_IDLE_MS));
+            continue;
         }
         let asr = cap.bound.load(Ordering::Acquire) as *mut c_void;
         if asr.is_null() {
@@ -703,6 +781,8 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
         if stream_err {
             cap.set_error("采集流进入 ERROR 或目标节点消失（设备掉线或断链）");
             cap.active.store(false, Ordering::Release);
+            cap.feed_enabled.store(false, Ordering::Release);
+            stop_stream = true;
             let d = resolve_dispatch_fn();
             if d != 0 && !asr.is_null() {
                 let f: DispatchFn = unsafe { std::mem::transmute::<usize, DispatchFn>(d) };
@@ -718,6 +798,8 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
                 // 已经成功喂过帧，却连续 1.2 s 没有新 buffer：设备掉线/流被暂停。
                 cap.set_error("采集流连续 1.2 s 无新帧，判定设备掉线");
                 cap.active.store(false, Ordering::Release);
+                cap.feed_enabled.store(false, Ordering::Release);
+                stop_stream = true;
                 let d = resolve_dispatch_fn();
                 if d != 0 && !asr.is_null() {
                     let f: DispatchFn = unsafe { std::mem::transmute::<usize, DispatchFn>(d) };
@@ -734,6 +816,8 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
                     "begin 后 {deadline_ms}ms 无成功喂帧（last_rc={last_rc}），自动关麦"
                 ));
                 cap.active.store(false, Ordering::Release);
+                cap.feed_enabled.store(false, Ordering::Release);
+                stop_stream = true;
                 // 一帧都没喂进去也要通知 ASR 收尾，否则 UI 只看到租约到期，不知道是设备问题。
                 let d = resolve_dispatch_fn();
                 if d != 0 && !asr.is_null() {
@@ -778,14 +862,16 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
         }
     }
 
-    // 收尾顺序：先停流（不再产生新样本），再把 ring 里已采到的残留喂完，最后清 ring。
-    // 之前直接 clear 会丢掉松键瞬间最多一个 ring 的音频，尾字就是这么没的。
+    // 收尾顺序：先钉住本次可喂的终点，再按需停流，最后有界 flush。
+    // 正常松键不停流、不清 ring：保持热态，后续 begin 直接 seek_preroll。
     if cap.recording.swap(false, Ordering::AcqRel) {
-        if let Some(mut b) = cap.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            b.stop();
+        let end_w = cap.ring.write_pos();
+        if stop_stream {
+            if let Some(mut b) = cap.backend.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                b.stop();
+            }
         }
-        cap.flush_ring();
-        cap.ring.clear();
+        cap.flush_ring_to(end_w);
         cap.state.store(0, Ordering::Release);
     }
 }
@@ -858,6 +944,7 @@ pub unsafe extern "C" fn qwen_capture_destroy(cap: *mut qwen_capture) {
         let boxed = unsafe { Box::from_raw(cap) };
         let _ = Capture::end_impl(&boxed.inner);
         boxed.inner.finish_ending();
+        boxed.inner.stop_stream();
         drop(boxed);
     }));
 }
@@ -931,7 +1018,42 @@ pub unsafe extern "C" fn qwen_capture_begin(cap: *mut qwen_capture, task: *const
                 Err(_) => return ERR_INVALID_CONFIG,
             }
         };
-        begin_impl(&h.inner, &t)
+        begin_impl(&h.inner, &t, None)
+    })
+}
+
+/// 带 per-session trim 的 begin。`preroll_ms`/`tail_ms` 传 -1 表示用全局配置；
+/// 快速重按传 0/0：旧 tail 与新 pre-roll 都按 release/press 截断，不做桥接。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_begin_ex(
+    cap: *mut qwen_capture,
+    task: *const c_char,
+    preroll_ms: c_int,
+    tail_ms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        let t = if task.is_null() {
+            String::new()
+        } else {
+            match CStr::from_ptr(task).to_str() {
+                Ok(s) => s.to_string(),
+                Err(_) => return ERR_INVALID_CONFIG,
+            }
+        };
+        let p = if preroll_ms < 0 {
+            h.inner.cfg.preroll_ms
+        } else {
+            ((preroll_ms as u32) / 32) * 32
+        };
+        let tl = if tail_ms < 0 {
+            h.inner.cfg.tail_ms
+        } else {
+            (((tail_ms as u32) / 32) * 32).min(640)
+        };
+        begin_impl(&h.inner, &t, Some((p, tl)))
     })
 }
 
@@ -953,6 +1075,25 @@ pub unsafe extern "C" fn qwen_capture_end_async(cap: *mut qwen_capture) -> c_int
     })
 }
 
+/// 带 per-session tail 的异步结束。`tail_ms` 传 -1 表示沿用当前会话 trim。
+/// 快速重按在松键时即可传 0，不必等下一段 begin 才发现这是一次快速重按。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_end_async_ex(
+    cap: *mut qwen_capture,
+    tail_ms: c_int,
+) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => {
+            if tail_ms >= 0 {
+                let t = (((tail_ms as u32) / 32) * 32).min(640);
+                h.inner.session_tail_ms.store(t as u64, Ordering::Release);
+            }
+            Capture::end_async_impl(&h.inner)
+        }
+    })
+}
+
 /// 返回 1 表示 tail/关麦尚未完成；0 表示已结束或从未开始收尾。
 #[no_mangle]
 pub unsafe extern "C" fn qwen_capture_is_ending(cap: *mut qwen_capture) -> c_int {
@@ -967,6 +1108,15 @@ pub unsafe extern "C" fn qwen_capture_set_active(cap: *mut qwen_capture, active:
     guard(|| match handle(cap) {
         None => ERR_INVALID_HANDLE,
         Some(h) => h.inner.set_active_impl(active != 0),
+    })
+}
+
+/// 锁屏/隐私边界：把当前写位置设为 pre-roll 下限，之后 seek 不得回捞更早音频。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_mark_preroll_floor(cap: *mut qwen_capture) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => h.inner.mark_preroll_floor(),
     })
 }
 

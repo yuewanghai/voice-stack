@@ -49,6 +49,8 @@ pub struct Ring {
     w: Padded,
     /// 读计数器（样本，单调）。只有消费者写。
     r: Padded,
+    /// pre-roll 下限：锁屏等隐私边界推进到当时写位置，之后 seek 不得回退到它之前。
+    floor: Padded,
     /// 定容样本区，长度恒为 2 的幂。
     ///
     /// 用 `UnsafeCell` 是因为生产者在写、消费者在读，两者在 Rust 的类型系统里
@@ -75,6 +77,7 @@ impl Ring {
         Ring {
             w: Padded::new(0),
             r: Padded::new(0),
+            floor: Padded::new(0),
             buf: UnsafeCell::new(vec![0i16; cap].into_boxed_slice()),
             cap,
             mask: cap - 1,
@@ -217,22 +220,38 @@ impl Ring {
 
     /// 定位 pre-roll：把读指针拉到"最近 `preroll` 个样本"的起点。
     ///
-    /// 规则（《定稿方案》§4.8）：
-    /// - `target = w.saturating_sub(preroll)`，上界不超过 `w`，下界不低于 `w - cap`；
-    /// - **只允许往前跳，永不后退**（`if target > r` 才写）。
+    /// 规则：
+    /// - `target = w - preroll`，下界是 ring 容量和隐私 floor；
+    /// - 允许回退，但不得早于 floor。end 后流常开、r 已追到 w 时，
+    ///   下一次 begin 必须能回退到按键前音频；floor 负责锁屏边界。
     ///
     /// 返回定位后的读位置。冷启动时 ring 里不足 `preroll`，能回捞多少算多少——
     /// "少给就少给，不能给错"。
     pub fn seek_preroll(&self, preroll: u64) -> u64 {
         let w = self.w.0.load(Ordering::Acquire);
         let r = self.r.0.load(Ordering::Acquire);
-        let floor = w.saturating_sub(self.cap as u64);
-        let target = w.saturating_sub(preroll).max(floor);
-        if target > r {
+        let floor = self.floor.0.load(Ordering::Acquire);
+        let ring_floor = w.saturating_sub(self.cap as u64);
+        let target = w
+            .saturating_sub(preroll)
+            .max(ring_floor)
+            .max(floor);
+        if target != r {
             self.r.0.store(target, Ordering::Release);
             target
         } else {
             r
+        }
+    }
+
+    /// 隐私边界：禁止此前的音频再被 pre-roll 回捞。只推进 floor/读指针，
+    /// 不擦缓冲内容；锁屏时调用一次即可，之后 seek 不会跨过这条线。
+    pub fn mark_floor(&self) {
+        let w = self.w.0.load(Ordering::Acquire);
+        self.floor.0.store(w, Ordering::Release);
+        let r = self.r.0.load(Ordering::Acquire);
+        if w > r {
+            self.r.0.store(w, Ordering::Release);
         }
     }
 
@@ -344,16 +363,18 @@ mod tests {
     }
 
     #[test]
-    fn preroll_never_moves_backward() {
+    fn preroll_can_rewind_but_not_before_floor() {
         let ring = Ring::new(16384);
         ring.write(&vec![1i16; 16000]);
-        // 先消费到很靠前的位置
         let _pos1 = ring.seek_preroll(ms_to_samples(320));
         ring.commit(1000);
-        let r_after_commit = ring.read_pos();
-        // 再 seek：target 是 w-320ms，比当前 r 更小（更旧），必须被拒绝
+        // 再 seek：允许回退到 w-320ms，保证 end 后流常开也能回捞按键前音频。
         let pos2 = ring.seek_preroll(ms_to_samples(320));
-        assert_eq!(pos2, r_after_commit, "只允许往前跳，不允许后退");
+        assert_eq!(pos2, ring.write_pos() - ms_to_samples(320));
+        // floor 之后不得再回退。
+        ring.mark_floor();
+        let pos3 = ring.seek_preroll(ms_to_samples(320));
+        assert_eq!(pos3, ring.write_pos(), "锁屏 floor 之后不允许回捞更早音频");
     }
 
     #[test]

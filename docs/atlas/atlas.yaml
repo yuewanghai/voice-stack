@@ -40,6 +40,9 @@ modules:
       - qwen_capture_end_async
       - qwen_capture_is_ending
       - qwen_capture_set_active
+      - qwen_capture_mark_preroll_floor
+      - qwen_capture_begin_ex
+      - qwen_capture_end_async_ex
       - qwen_capture_stats
   - id: asr
     name: ASR
@@ -116,10 +119,10 @@ nodes:
     layout: {col: 2, row: 1, w: 160, h: 96}
     status: verified
     summary: 真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。
-    contract: qwen_capture ABI 2 / 11 symbols
+    contract: qwen_capture ABI 2 / 14 symbols
     source: src/capture/include/qwen_capture.h
-    tests: [cargo test (capture) 19 passed]
-    notes: 无独立 arm；end_async 后 256 ms tail 窗口内 begin 可接管现有流，超过窗口重新开麦。
+    tests: [cargo test (capture) 20 passed]
+    notes: 流在首次 begin 后常开；end 只停喂、不关流不清 ring，后续 begin 复用并回捞 pre-roll。首次 begin 前没有 arm。
   - id: mod.asr
     level: L0
     kind: module
@@ -184,7 +187,7 @@ nodes:
     summary: 14 条模拟矩阵、ABI4 回归、采集 Rust 测试、真麦克风 mock 探针。
     contract: test IDs / results
     source: tools/simtest/run_matrix.sh
-    tests: [simtest 14/14, ABI4 22 passed, capture 19 passed]
+    tests: [simtest 14/14, ABI4 22 passed, capture 20 passed]
     notes: 物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。
   - id: mod.build
     level: L0
@@ -450,7 +453,7 @@ nodes:
     status: implemented
     thread: capture.rt
     source: {path: src/capture/src/lib.rs, symbol: set_active}
-    notes: active=1 先清 ring 再恢复写入。
+    notes: active 只切 ASR 消费，ring 常写；恢复只跳积压不擦样本，锁屏用 mark_preroll_floor。
   - id: capture.feed
     level: L1
     kind: component
@@ -635,7 +638,7 @@ nodes:
     layout: {col: 1, row: 3, w: 230, h: 80}
     status: gap
     source: docs/modules/ui.md
-    notes: 真正 pre-roll 需要 capture 常开/arm；Wayland 悬浮窗/全局热键待验证；1014 只提示重按。
+    notes: capture 常开与 pre-roll 已落地；锁屏 floor 未接 UI 信号；Wayland 悬浮窗/全局热键待验证；1014 只提示重按。
 
   # ---------- L2 ASR TaskState ----------
   - id: asr.state.idle
@@ -899,7 +902,7 @@ edges:
     label: verified_by
     status: verified
     source: src/capture/tests
-    tests: [capture 19 passed]
+    tests: [capture 20 passed]
   - id: e.test.ui
     level: L0
     kind: evidence

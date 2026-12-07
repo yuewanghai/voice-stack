@@ -103,7 +103,7 @@ bool AsrCaptureBackend::initialize(QString *error)
         // 8 s 必须覆盖“旧 final + commit + 下一段 run-task”的最坏窗口；
         // 仅 1024 ms 会在预开麦等待时触发 capture 的 1014 自止损。
         captureConfig.insert(QStringLiteral("ring_ms"), 8192);
-        captureConfig.insert(QStringLiteral("preroll_ms"), 256);
+        captureConfig.insert(QStringLiteral("preroll_ms"), 512);
     }
 
     const QByteArray asrBytes = compact(asrConfig);
@@ -240,6 +240,16 @@ bool AsrCaptureBackend::slotPrewarmReady(int slot) const
 
 int AsrCaptureBackend::beginSession()
 {
+    return beginSessionImpl(false);
+}
+
+int AsrCaptureBackend::beginSessionRapid()
+{
+    return beginSessionImpl(true);
+}
+
+int AsrCaptureBackend::beginSessionImpl(bool rapid)
+{
     if (!m_asr[0] || !m_asr[1] || !m_asr[2] || !m_capture) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
@@ -263,7 +273,7 @@ int AsrCaptureBackend::beginSession()
         if (m_captureRecording) {
             rc = routeTo(nextSlot);
         } else {
-            rc = beginCaptureOn(nextSlot);
+            rc = beginCaptureOn(nextSlot, rapid);
         }
         if (rc != 0) {
             qWarning("voice-ui: capture switch to slot %d failed rc=%d", nextSlot, rc);
@@ -317,7 +327,7 @@ int AsrCaptureBackend::beginSession()
             return rc;
         }
     } else {
-        rc = beginCaptureOn(slot);
+        rc = beginCaptureOn(slot, rapid);
         if (rc != 0) {
             qWarning("voice-ui: capture_begin failed rc=%d", rc);
             return rc;
@@ -506,7 +516,7 @@ int AsrCaptureBackend::routeTo(int slot)
     return qwen_capture_route(m_capture, m_asr[slot]);
 }
 
-int AsrCaptureBackend::beginCaptureOn(int slot)
+int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
 {
     if (slot < 0 || slot >= kSlotCount || !m_capture || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
@@ -519,7 +529,7 @@ int AsrCaptureBackend::beginCaptureOn(int slot)
         return rc;
     }
     qInfo().noquote() << "voice-ui: evt capture_begin_call" << QDateTime::currentMSecsSinceEpoch();
-    rc = qwen_capture_begin(m_capture, "ui-session");
+    rc = qwen_capture_begin_ex(m_capture, "ui-session", rapid ? 0 : -1, rapid ? 0 : -1);
     qInfo().noquote() << "voice-ui: evt capture_begin_return" << QDateTime::currentMSecsSinceEpoch();
     if (rc == 0) {
         if (m_captureEnding) {

@@ -230,7 +230,7 @@ void VoiceSessionController::startSession(bool overlap)
     setState(SessionState::Arming);
     qInfo().noquote() << "voice-ui: evt start_session" << QDateTime::currentMSecsSinceEpoch();
 
-    const int rc = m_backend->beginSession();
+    const int rc = overlapAllowed ? m_backend->beginSessionRapid() : m_backend->beginSession();
     if (rc != 0) {
         // begin 失败时后端可能仍留着上一任务（例如 1003）；必须 cancel 收口，
         // 否则 UI 已报错、ASR 还占着麦克风，下一次按 F8 也恢复不了。

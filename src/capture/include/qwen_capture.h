@@ -57,7 +57,7 @@ typedef struct qwen_capture qwen_capture;
  * 默认配置：
  *   {
  *     "ring_ms":        1024,     // 环容量；必须是 2 的幂样本数（1024ms=16384 样本）
- *     "preroll_ms":     256,      // begin 时回捞的历史音频长度（0–640，32 ms 网格）
+ *     "preroll_ms":     512,      // begin 时回捞的历史音频长度（0–640，32 ms 网格）
  *     "resampler":      "sw",     // 5.0 只实现 "sw"；"pw" 返回 1002，不静默降级
  *     "target_rate":    16000,    // 只接受 16000，其他值返回 1002
  *     "target_channels":1,
@@ -84,7 +84,7 @@ typedef struct qwen_capture qwen_capture;
 int qwen_capture_create(const char *cfg_json, qwen_capture **out);
 
 /**
- * 销毁采集器。若处于录音中，先隐式 end（关麦、清 ring），再释放。
+ * 销毁采集器。若处于录音中，先隐式 end（停喂、收 tail），再显式关流释放。
  *
  * 阻塞上限约 200ms（等 PipeWire stream 断连）。传 NULL 无操作。
  * destroy 之后句柄立即失效，任何调用返回 1001。
@@ -137,9 +137,9 @@ int qwen_capture_route(qwen_capture *cap, qwen_asr *asr);
  *              不参与任何路由。传 NULL 等价于 "default"。
  *
  * 行为：
- *  1. 打开麦克风，按 resampler 配置决定是本库转 16k 还是声明 16k 让 graph 转
- *  2. 把 ring 里最近 preroll_ms 的历史音频标记为待发送（只取最近 256 ms；
- *     冷启动时 ring 里不足 256 ms，能回捞多少算多少，见 docs/contracts/capture.md）
+ *  1. 若已有健康的 PipeWire 流则复用；冷启动才打开麦克风
+ *  2. 把 ring 里最近 preroll_ms 的历史音频标记为待发送（冷启动时不足，
+ *     能回捞多少算多少，见 docs/contracts/capture.md）
  *  3. 开始按 uplink 帧长喂 qwen_asr_feed_pcm
  *
  * **可以早于 dispatch("start") 调用**。此时 feed_pcm 返回 1003，帧被拒且不推进
@@ -156,13 +156,27 @@ int qwen_capture_route(qwen_capture *cap, qwen_asr *asr);
 int qwen_capture_begin(qwen_capture *cap, const char *task);
 
 /**
- * 松开：关麦、停止喂帧、清空 ring。
+ * 带 per-session trim 的 begin。
+ *
+ * @param preroll_ms  -1 = 用全局配置；0–ring_ms，按 32 ms 网格取整
+ * @param tail_ms     -1 = 用全局配置；0–640，按 32 ms 网格取整
+ *
+ * 快速重按传 0/0：旧 tail 与新 pre-roll 都按 release/press 截断，不做桥接。
+ * 其他场景传 -1/-1 即等同 `qwen_capture_begin`。
+ */
+int qwen_capture_begin_ex(qwen_capture *cap, const char *task, int preroll_ms, int tail_ms);
+
+/**
+ * 松开：停止喂帧、把 tail 内尾音采完；**不关麦、不清 ring**。
  *
  * 幂等：未处于录音中时返回 0。
  *
  * 本函数**不会**替宿主发 dispatch("stop")——stop 是 ASR 侧的动作，由宿主决定。
- * 松键顺序是硬契约：先 end()，让 drain 线程把 tail_ms 内的尾音采完、停喂、关麦；
+ * 松键顺序是硬契约：先 end()，让 drain 线程把 tail_ms 内的尾音采完、停喂；
  * 再 dispatch("stop")，让 ASR flush + finish。反过来会丢最后一句的尾字。
+ *
+ * 流保持热态：下一次 begin 直接复用同一条 PipeWire 流，ring 继续写，
+ * 因此 end 期间及空闲期都能保留按键前音频（受 mark_preroll_floor 约束）。
  *
  * @return 0 / 1001
  */
@@ -171,7 +185,8 @@ int qwen_capture_end(qwen_capture *cap);
 /**
  * 异步结束：tail 由采集库的收尾线程完成，函数立即返回。
  *
- * 返回 0 只表示收尾已排队；真正关麦要用 `qwen_capture_is_ending` 检查。
+ * 返回 0 只表示收尾已排队；真正完成收尾用 `qwen_capture_is_ending` 检查。
+ * 收尾只停喂帧，不关 PipeWire 流；下一次 begin 复用同一条流。
  * 收尾窗口内调用 `qwen_capture_begin` 可以取消收尾并接管同一条 PipeWire 流，
  * 用于快速重按：不会清空 ring，复用已开麦的 stream，不重新付 open 成本。
  *
@@ -179,24 +194,45 @@ int qwen_capture_end(qwen_capture *cap);
  */
 int qwen_capture_end_async(qwen_capture *cap);
 
+/**
+ * 带 per-session tail 的异步结束。`tail_ms` 传 -1 表示沿用当前会话 trim；
+ * 传 0 表示只投喂 ring 里已有残留，不再额外采尾音。
+ * 快速重按可在松键时传 0，不必等下一段 begin 才发现。
+ */
+int qwen_capture_end_async_ex(qwen_capture *cap, int tail_ms);
+
 /** 1 = tail/关麦仍在进行；0 = 已结束或没有收尾。 */
 int qwen_capture_is_ending(qwen_capture *cap);
 
 /**
- * 焦点变化。
+ * ASR 消费使能（焦点/锁屏）。
  *
- * @param active 1 = 恢复，0 = 暂停
+ * @param active 1 = 恢复喂 ASR，0 = 暂停喂 ASR
  *
- * active=0：停止向 ring 写入，但不关麦（保持设备热态，便于快速恢复）、
- *           不停止喂帧（已缓冲的部分继续送完）。
- * active=1：**先清空 ring 再恢复写入**。这条顺序被收进库内部，
- *           因为"恢复不清 ring"会让暂停期间的陈旧音频混进新句子的开头。
+ * 三层语义（5.2 起）：
+ *  - 流层：PipeWire stream 始终打开，本调用不关麦；
+ *  - 写入层：ring **始终写入**，暂停期也保留最近音频，供下一次 begin 的 pre-roll；
+ *  - 消费层：active=0 只停 drain 喂帧，已缓冲但还没发出去的积压由内部跳过。
+ *
+ * active=1 恢复时只移动读指针跳过暂停期积压，**不擦样本**；
+ * 之后 begin 的 seek_preroll 仍能回捞最近 N ms。
+ * 锁屏等隐私边界请用 `qwen_capture_mark_preroll_floor`。
  *
  * 创建后默认为 active=1。重复设置同值返回 0。
  *
  * @return 0 / 1001
  */
 int qwen_capture_set_active(qwen_capture *cap, int active);
+
+/**
+ * 隐私边界：把当前写位置设为 pre-roll 下限。
+ *
+ * 之后 `qwen_capture_begin` 的 seek_preroll 不会回捞这条线之前的音频。
+ * 建议在锁屏/会话隐藏时调用一次；不改变 stream 与 ring 写入。
+ *
+ * @return 0 / 1001
+ */
+int qwen_capture_mark_preroll_floor(qwen_capture *cap);
 
 /* ---------------------------------------------------------------------------
  * 诊断面
@@ -219,7 +255,9 @@ int qwen_capture_set_active(qwen_capture *cap, int active);
  *   rejected_bytes    被拒（1002/1003/1004）的字节数
  *   dropped_bytes     ring 溢出 + end 清空丢掉的字节数
  *   xruns             重采样真失败次数（soxr 返回错误）；「本次没吐样本」不计入
- *   active            1 / 0，对应 set_active
+ *   active            1 / 0，等同 feed_active，保留兼容
+ *   feed_active       1 / 0，drain 是否在喂 ASR（对应 set_active）
+ *   write_active      1 / 0，ring 是否在写入（常开模式下恒为 1，流错误时为 0）
  *   stream_state      "running" / "paused" / "idle"
  *   neg_rate          与设备实际协商出的采样率（可能是 48000，不是 16000）
  *   neg_channels      与设备实际协商出的声道数（下混前的值）

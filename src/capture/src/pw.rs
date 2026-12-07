@@ -235,7 +235,7 @@ unsafe extern "C" fn on_pcm(ud: *mut c_void, mono: *const f32, frames: u32, rate
         hot.diag_frames_max.store(frames as u64, Ordering::Relaxed);
     }
 
-    // 焦点丢失：不写 ring（关闭阀门），音频直接丢——不让暂停期的声音混进新句子。
+    // 写阀门：只有设备级失败才关；焦点/锁屏走 feed 闸门，不在这里丢音频。
     if !hot.active.load(Ordering::Relaxed) {
         // `dropped_bytes` 的账本统一用 16k/mono/S16 字节数，和 drain 侧一致：
         // 原生率帧数先折算到 16k 采样数，再乘 2 变成字节。

@@ -267,3 +267,45 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 - `active` 三层语义、锁屏清 ring、失焦清未发数据仍未实现。
 - 双 cursor 的真实 Rust 实现、cursor 超时淘汰、ring 容量按最慢 cursor 计算，均未做。
 - 真实物理 F8 + Fcitx5 addon 的端到端链路未复测；本脚本绕过 addon 的 60 ms 合并窗口。
+
+## 八、5.2 落地：流常开、per-session trim、floor
+
+本轮把结论落到生产代码，范围是采集层与 UI 接线，不引入 VAD、不做 multi-reader per-session cursor。
+
+### 8.1 代码变化
+
+- 流层：`end_async` 不再 `backend.stop()`，也不 `ring.clear()`；只按 end 时的 `write_pos` 快照做有界 flush。下一次 `begin` 发现 backend 健康就复用，不再付开流与格式协商成本；`destroy` 才显式 `stop_stream`。
+- 写入层：`push_pcm` 去掉 `active` 丢弃分支，ring 常写；`set_active` 只切 `feed_enabled`，暂停期继续保留最近音频。
+- 消费层：`drain_loop` 每轮检查 `feed_enabled`；暂停时不喂 ASR，但写指针继续前进。恢复只移动读指针跳过积压，不擦样本。
+- pre-roll 回捞：`Ring::seek_preroll` 允许回退，但不得早于 `floor`。这一步是关键：end 后 `r` 已追到 `w`，若仍坚持“只前进”，下一次 begin 永远回捞不到按键前音频。
+- 隐私边界：`Ring::mark_floor` + `qwen_capture_mark_preroll_floor`。锁屏时推进 floor，之后的 seek 不能跨过它；UI 尚未接系统锁屏信号。
+- 快速重按：`qwen_capture_begin_ex(preroll_ms, tail_ms)` 与 `qwen_capture_end_async_ex(tail_ms)`；UI 的 `beginSessionRapid()` 传 `0/0`，普通会话传 `-1/-1`。split 只作用于快速重按，不全局改 0。
+- 默认 pre-roll：`Cfg::default()` 与 UI capture config 从 256 改为 512。
+
+### 8.2 测试
+
+```bash
+cd src/capture
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH cargo test
+PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH \
+  cargo run --release --example ring_bench
+cd ../..
+cmake --build build/ui -j4
+ctest --test-dir build/ui --output-on-failure
+python3 tools/repress_probe.py --gap-ms 250 --runs 3
+```
+
+结果：
+
+- capture：unit 12 + integration 8 全通过。新增覆盖“暂停仍写、恢复可回捞、floor 阻断旧音频、暂停不记 dropped_bytes、stats 区分 feed/write”。
+- ring_bench：8192 ms ring，单读 1.6 µs/音频秒，双读 1.9 µs/音频秒；`seek_preroll` 1.3–2.3 ns/次。floor 分支没有引入可测成本。
+- UI：24 + 7 测试全通过；mock 250 ms 快速重按 3 次 `lost=false`，press2→Recording 中位 121 ms，相对 press1 的 128 ms 为 -7 ms，属于噪声范围。
+- 真实 ASR + 真麦克风的端到端仍未复测；`begin_ex` 的收益是“避免开流 + pre-roll 可用”，不是首字延迟数字。
+
+### 8.3 仍未覆盖
+
+- 首次 `begin` 之前没有 pre-roll：`create` 不开麦，进程启动到第一次按键这段仍为空。
+- 锁屏 floor 只有 API，UI 未接系统锁屏信号；当前锁屏音频仍可能被下一次 pre-roll 回捞。
+- 快速重按 split 的收益仍只是 11 条里“略优、8 平 1 负”，没有强统计；本轮只保证行为可开关、可回退。
+- multi-reader 的 per-session cursor、`min(r)` 容量、超时淘汰仍未做。
+- `run-task` 后立即发前几帧的 opt-in 探针仍未做。

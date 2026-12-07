@@ -24,6 +24,11 @@ public:
     /** capture_begin 成功后再 dispatch(start)；失败时实现方负责回滚 capture。 */
     virtual int beginSession() = 0;
     /**
+     * 快速重按专用：新会话 pre-roll/tail 都取 0，按 release/press 截断。
+     * 默认退回普通 begin，不支持 per-session trim 的后端仍可工作。
+     */
+    virtual int beginSessionRapid() { return beginSession(); }
+    /**
      * 预开采集但不启动 ASR 任务：用于 Finalizing 期间第二次按下。
      * 音频先留在 capture ring，等旧会话收尾后再 dispatch(start)。
      * 默认空实现，Mock/真实后端可覆盖。

@@ -31,10 +31,13 @@ scope: src/capture
 | `qwen_capture_bind` | 绑定 ASR 句柄，只在未录音时允许 |
 | `qwen_capture_route` | 录音中切换目标 ASR 句柄（A/B/C 槽位池） |
 | `qwen_capture_begin` | 开麦、回捞 pre-roll、开始喂帧；`ending` 时接管现有流 |
-| `qwen_capture_end` | **同步**关麦、停止喂帧、清 ring；兼容旧调用点 |
+| `qwen_capture_end` | **同步**停止喂帧、收 tail；不关流、不清 ring |
 | `qwen_capture_end_async` | **异步**排队收尾，立即返回；tail 在独立线程完成 |
 | `qwen_capture_is_ending` | 查询异步收尾是否仍在进行 |
-| `qwen_capture_set_active` | 焦点变化：暂停/恢复写入 |
+| `qwen_capture_set_active` | 焦点变化：暂停/恢复 ASR 消费（ring 仍写） |
+| `qwen_capture_mark_preroll_floor` | 锁屏隐私边界：禁止回捞此前的音频 |
+| `qwen_capture_begin_ex` | 带 per-session pre-roll/tail 的 begin |
+| `qwen_capture_end_async_ex` | 带 per-session tail 的异步 end |
 | `qwen_capture_stats` | 读采集统计 JSON |
 
 > `end_async` / `is_ending` 是新增符号，未改 ABI 主版本；旧宿主只链 `end` 时行为不变。新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。
@@ -44,26 +47,26 @@ scope: src/capture
 | 字段 | 默认 | 约束 |
 | --- | --- | --- |
 | `ring_ms` | 1024 | 16k 下必须是 2 的幂样本数且 ≥100 ms；1024 合法，640 不合法。5.0 UI 默认显式配 8192，给 Finalizing 重按与旧 final 交付留 8 s 余量；库默认仍是 1024，其他调用方不受影响 |
-| `preroll_ms` | 256 | ≤ ring_ms；按 32 ms 网格向下取整；0–640 |
+| `preroll_ms` | 512 | ≤ ring_ms；按 32 ms 网格向下取整；0–640 |
 | `tail_ms` | 256 | 0–640；按 32 ms 网格向下取整 |
 | `resampler` | `"sw"` | 5.0 只实现 `sw`；传 `pw` 返回 1002，不静默降级 |
 | `target_rate` | 16000 | 只接受 16000 |
 | `target_channels` | 1 | 只接受 1 |
 | `target_format` | `"s16"` | 只接受 s16 |
 
-`preroll_ms` 是 begin 时从 ring 回捞的历史音频长度。冷启动 ring 里不足配置值时，能回捞多少算多少；探针冷启动常为 0。
+`preroll_ms` 是 begin 时从 ring 回捞的历史音频长度。5.2 起默认 512：256 ms 只能部分改善首词，512 ms 在真实录音上明显更稳。冷启动 ring 里不足配置值时，能回捞多少算多少；探针冷启动常为 0。
 
 ## 4. 生命周期
 
 ```text
 create（探测设备，不开麦）
   → bind(asr)
-  → begin(task)        开麦、回捞 pre-roll、开始喂
-  → set_active(0/1)    焦点暂停/恢复，可多次
+  → begin(task)        冷启动开麦；已有健康流则复用；回捞 pre-roll、开始喂
+  → set_active(0/1)    焦点暂停/恢复 ASR 消费，可多次；ring 始终写
   → route(asr2)        录音中切到备用句柄；旧句柄仍可继续收尾
-  → end_async()        立即返回；tail 在独立线程完成
-  → begin(task)        若仍在 tail 窗口，接管现有流，不重新开麦
-  → end() / destroy()  同步收尾 + 释放
+  → end_async()        立即返回；tail 在独立线程完成，**不关流、不清 ring**
+  → begin(task)        复用同一条流；ring 继续写，pre-roll 直接回捞
+  → end() / destroy()  同步收尾；destroy 才显式关流
 ```
 
 ### 4.1 `bind`
@@ -88,10 +91,11 @@ create（探测设备，不开麦）
 
 ### 4.2.1 `begin` 在 tail 窗口内接管
 
-- 条件：`ending=1`，且收尾线程还没拿到 `end_gate` 完成关麦；`backend` / `drain` 仍存在。
+- 条件：`ending=1`，且收尾线程还没拿到 `end_gate` 完成收尾；`backend` / `drain` 仍存在。
 - 动作：代际 +1、`ending=0`、取走并 detach 收尾线程（不 join）、`feed_generation+1`、`recording=1`、`stop_drain=0`。
 - ring **不清空**，从当前写指针 `seek_preroll(preroll_ms)` 重新定位。这样第二次按下前的 pre-roll（包括 prearm 期间已经写入的音频）不会丢。
-- 返回 0，不重新开麦。典型接管窗口是 `tail_ms`（默认 256 ms）；超过窗口、收尾线程已经关流时，`begin` 发现 `backend/drain` 缺失，走正常重开路径。
+- 返回 0，不重新开麦。流在 end 后本来就保持常开，因此不再依赖 tail 窗口；只有设备错误导致 `backend` 缺失时才走冷启动重开。
+- 快速重按走 `begin_ex(..., 0, 0)`：新会话 pre-roll/tail 都为 0，按 release/press 截断，不做桥接。
 - `begin` 接管和 `end_async` 的收尾线程用 `end_gate` 互斥；谁先拿到 gate 谁决定“复用流”还是“真正关麦”。
 
 ### 4.3 `end`、`end_async` 与 `stop` 的顺序（硬契约）
@@ -116,8 +120,9 @@ create（探测设备，不开麦）
 
 ### 4.4 `set_active`
 
-- `active=0`：停止向 ring 写入，但不关麦、不停止喂帧；已缓冲部分继续送完。
-- `active=1`：**先清空 ring 再恢复写入**。这条顺序在库内部完成，避免暂停期间的陈旧音频混进新句子开头。
+- `active=0`：只停 drain 喂 ASR；**ring 继续写**，PipeWire 流不关。
+- `active=1`：恢复喂帧；只移动读指针跳过暂停期积压，**不擦样本**，后续 begin 的 pre-roll 仍能回捞。
+- 三层语义分别由 stream（常开）、`active` 写阀门（恒真）、`feed_enabled` 消费阀门控制；锁屏隐私边界用 `mark_preroll_floor`。
 - 创建后默认 active=1；重复设置同值返回 0。
 
 ## 5. 数据面契约
@@ -147,7 +152,9 @@ create（探测设备，不开麦）
 | `rejected_bytes` | 被拒（1002/1003/1004）的字节数 |
 | `dropped_bytes` | ring 溢出 + end 清空丢掉的字节数 |
 | `xruns` | soxr 真失败次数；“本次没吐样本”不计入 |
-| `active` | 1/0，对应 set_active |
+| `active` | 1/0，等同 `feed_active`，保留兼容 |
+| `feed_active` | 1/0，drain 是否在喂 ASR（对应 set_active） |
+| `write_active` | 1/0，ring 是否在写入；常开模式下流健康时恒为 1 |
 | `stream_state` | `running` / `paused` / `idle` |
 | `neg_rate` | 与设备实际协商的采样率（可能是 48000） |
 | `neg_channels` | 协商声道数（下混前） |
@@ -167,7 +174,8 @@ create（探测设备，不开麦）
 
 ## 8. 已知限制
 
-- 没有独立 `arm` 接口：无法在按键前常开采集流。当前的“接管”只在 `end_async` 的 tail 窗口内复用同一条 PipeWire 流；超过 256 ms 后下一次 `begin` 仍要重新开麦（典型 `capture_begin` 约 28 ms）。冷启动 pre-roll 常为 0。
+- 首次使用前没有独立 `arm` 接口：`create` 仍不开麦，所以进程启动到第一次 `begin` 之间没有按键前音频。第一次 `begin` 之后流保持常开，后续按键都能回捞 pre-roll；冷启动 pre-roll 仍可能为 0。
+- 锁屏隐私 floor 已提供 `qwen_capture_mark_preroll_floor`，但 UI 尚未接系统锁屏信号；未调用时，锁屏期间的音频仍可能被下一次 pre-roll 回捞。
 - tail 窗口内接管会优先保第二段开头；旧句柄的 release→press 尾音可能被截，旧尾字损失需要在产品层明确取舍。
 - `resampler:"pw"` 未实现，传 `pw` 直接 1002。
 - 物理拔 DM30 无法稳定触发 1014；测试用销毁目标节点方式模拟。本机已验证销毁虚拟 `module-pipe-source` 节点后约 1.2 s 出现 UI 1014，且不提交；但重载该虚拟源后第二次采集仍 1014，虚拟源不能替代物理 DM30 热插拔。
@@ -180,7 +188,7 @@ cd src/capture
 cargo test
 ```
 
-覆盖：ring 溢出、pre-roll 冷/热、帧守恒、真实设备探针、PipeWire 垫片。`cargo test` 当前 unit 12 + integration 7；`tests/abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不计入这 19 条。
+覆盖：ring 溢出、pre-roll 冷/热/floor、暂停仍写、帧守恒、真实设备探针、PipeWire 垫片。`cargo test` 当前 unit 12 + integration 8；`tests/abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不计入这 19 条。
 
 契约级测试必须覆盖：
 
@@ -188,6 +196,6 @@ cargo test
 2. `end` 先于 `stop`：尾音被采到，final 不被 1003 砍掉。
 3. `end_async` 后立即 `begin`：同一条流被接管，不重新开麦，pre-roll 仍可用。
 4. `end_async` 的 tail 窗口内 `feed_pcm` 返回 1003 时不提前关麦。
-5. `set_active(0)` 后恢复：ring 被清空，旧音频不混入新句。
+5. `set_active(0)` 后恢复：只跳过旧积压，ring 样本仍在，pre-roll 可回捞；floor 之后不可回捞。
 6. ASR 先 destroy：采集层下一次 feed 拿到 1001 并关麦。
 7. ring 溢出：`dropped_bytes` 增长，不阻塞 RT 线程。

@@ -30,6 +30,7 @@ public:
     bool initialize(QString *error) override;
     void shutdown() override;
     int beginSession() override;
+    int beginSessionRapid() override;
     int prearmSession() override;
     void discardPrearm() override;
     int endAndStop() override;
@@ -55,7 +56,8 @@ private:
     void resetSlotText(int slot);
     int dispatchSlot(int slot, const QByteArray &cmd);
     int routeTo(int slot);
-    int beginCaptureOn(int slot);
+    int beginCaptureOn(int slot, bool rapid = false);
+    int beginSessionImpl(bool rapid);
     void prewarmSlot(int slot);
     bool slotPrewarmReady(int slot) const;
 

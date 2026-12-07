@@ -92,19 +92,53 @@ fn preroll_cold_and_warm() {
 }
 
 #[test]
-fn inactive_drops_instead_of_buffering() {
+fn inactive_stops_feed_but_keeps_ring_writing() {
     let cap = Capture::new(Cfg::default());
     cap.set_active(false);
+    assert!(!cap.is_active());
     let dropped = cap.push_pcm(&[0i16; 2048]);
-    assert_eq!(dropped, 2048, "active=0 时音频直接丢，不进 ring");
+    assert_eq!(dropped, 0, "active=0 只停 ASR 消费，ring 必须继续写");
     let ring = cap.ring();
-    assert_eq!(ring.available(), 0);
+    assert_eq!(ring.available(), 2048, "暂停期音频应留在 ring，供后续 pre-roll");
 
-    // 恢复：必须先清 ring，再恢复写入
+    // 恢复只跳过暂停期积压，不擦样本；pre-roll 仍能回捞。
     cap.set_active(true);
-    assert_eq!(ring.available(), 0, "恢复时 ring 应为空");
+    assert_eq!(ring.available(), 0, "恢复时跳过旧积压");
+    ring.seek_preroll(ms_to_samples(128));
+    assert_eq!(ring.available(), ms_to_samples(128), "pre-roll 样本仍在 ring 里");
     cap.push_pcm(&[0i16; 2048]);
-    assert_eq!(ring.available(), 2048);
+    assert_eq!(ring.available(), ms_to_samples(128) + 2048);
+}
+
+/// `mark_floor` 是隐私边界：锁屏后不得再回捞更早音频。
+#[test]
+fn preroll_floor_blocks_old_audio() {
+    let cap = Capture::new(Cfg::default());
+    let ring = cap.ring();
+    ring.write(&vec![1i16; ms_to_samples(400) as usize]);
+    cap.mark_preroll_floor();
+    ring.write(&vec![2i16; ms_to_samples(400) as usize]);
+    ring.seek_preroll(ms_to_samples(1024));
+    assert_eq!(ring.available(), ms_to_samples(400), "只能回捞 floor 之后的 400ms");
+}
+
+/// 账本单位：ring 常写后，暂停不再产生丢弃；只有真正溢出才记账。
+#[test]
+fn inactive_does_not_count_dropped_bytes() {
+    let cap = Capture::new(Cfg::default());
+    cap.set_active(false);
+    let chunk: Vec<i16> = vec![0; 1600];
+    let d = cap.push_pcm(&chunk);
+    assert_eq!(d, 0, "暂停不丢样本");
+    let stats = cap.stats_json();
+    assert!(
+        stats.contains("\"dropped_bytes\":0"),
+        "暂停不应产生 dropped_bytes：{stats}"
+    );
+    assert!(
+        stats.contains("\"feed_active\":0") && stats.contains("\"write_active\":1"),
+        "stats 必须区分 feed 与 write：{stats}"
+    );
 }
 
 #[test]
@@ -120,23 +154,6 @@ fn overflow_never_loses_more_than_capacity() {
     let total = 1000 * 256u64;
     let kept = ring.available();
     assert_eq!(dropped_total, total - kept, "丢弃数 = 写入 - 留存");
-}
-
-/// 账本单位：阀门关闭时丢的 16k 样本必须按“字节”记账，不是按样本数。
-#[test]
-fn dropped_bytes_uses_sixteen_k_bytes_not_samples() {
-    let cap = Capture::new(Cfg::default());
-    cap.set_active(false);
-    // 48k 一帧 256 样本，经 soxr 折算到 16k 是 85.33 样本 ≈ 86；
-    // 这里直接按 16k 域名下注：1600 样本 → 应记 3200 字节。
-    let chunk: Vec<i16> = vec![0; 1600];
-    let d = cap.push_pcm(&chunk);
-    assert_eq!(d, 1600, "返回的是丢弃样本数");
-    let stats = cap.stats_json();
-    assert!(
-        stats.contains("\"dropped_bytes\":3200"),
-        "阀门关闭时必须记字节数（期望 3200）：{stats}"
-    );
 }
 
 /// ring 溢出路径同样按字节记账，且账本与“写不进 ring 的那部分”严格对齐。
@@ -160,7 +177,7 @@ fn dropped_bytes_on_ring_overflow_is_bytes() {
 fn cfg_tail_grid_and_bounds() {
     // 默认：pre-roll 2 帧、tail 2 帧。
     let d = qwen_capture::Cfg::default();
-    assert_eq!(d.preroll_ms, 256);
+    assert_eq!(d.preroll_ms, 512);
     assert_eq!(d.tail_ms, 256);
 
     // 非 32 ms 整数倍向下取整，不报错（真实值进 stats）。
