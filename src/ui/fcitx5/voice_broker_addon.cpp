@@ -56,6 +56,9 @@ constexpr int kTicketTtlSeconds = 300;
 // X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
 // 若期间收到 press，则判定为自动重复并取消这次 release。
 constexpr int kReleaseDelayMs = 60;
+// 桌面弹窗/浏览器切窗可能造成短暂 FocusOut。给 400 ms 宽限：
+// 同一 InputContext 在宽限内回来则继续本次录音，超过才向 UI 取消。
+constexpr int kFocusGraceMs = 400;
 
 class VoiceBrokerAddon : public AddonInstance {
 public:
@@ -168,6 +171,8 @@ private:
     void disconnectFromUi()
     {
         m_releaseTimer.reset();
+        m_focusOutTimer.reset();
+        m_focusOutTicket.clear();
         m_io.reset();
         if (m_fd >= 0) {
             ::close(m_fd);
@@ -317,6 +322,67 @@ private:
         writeJson(result);
     }
 
+    void sendFocusOut(const QString &ticketId)
+    {
+        if (!m_connected || ticketId.isEmpty()) {
+            return;
+        }
+        QJsonObject message;
+        message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
+        message.insert(QStringLiteral("ticket_id"), ticketId);
+        writeJson(message);
+    }
+
+    void cancelFocusOutGrace()
+    {
+        m_focusOutTimer.reset();
+        m_focusOutTicket.clear();
+    }
+
+    void flushFocusOutNow()
+    {
+        if (m_focusOutTimer) {
+            m_focusOutTimer.reset();
+        }
+        if (m_pressed && !m_ticketId.isEmpty()) {
+            sendFocusOut(m_ticketId);
+            m_pressed = false;
+        }
+        m_focusOutTicket.clear();
+    }
+
+    void scheduleFocusOutGrace()
+    {
+        if (!m_instance || m_focusOutTimer) {
+            return;
+        }
+        m_focusOutTicket = m_ticketId;
+        m_focusOutTimer = m_instance->eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC,
+            fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kFocusGraceMs) * 1000,
+            0,
+            [this](EventSourceTime *, uint64_t) {
+                m_focusOutTimer.reset();
+                const QString ticket = m_focusOutTicket;
+                m_focusOutTicket.clear();
+                if (!m_pressed || m_ticketId.isEmpty() || m_ticketId != ticket) {
+                    return false;
+                }
+                InputContext *ctx = m_context.get();
+                if (ctx && ctx->hasFocus()) {
+                    // 同一 target 在宽限内回来了；本次录音继续。
+                    return false;
+                }
+                FCITX_INFO() << "voicebroker: focus grace expired";
+                sendFocusOut(ticket);
+                m_context.unwatch();
+                m_ticketId.clear();
+                m_pressed = false;
+                // 不清 m_keyHeld：用户可能还按着 F8，自动重复不能再开 session。
+                return false;
+            });
+    }
+
     void onKeyEvent(Event &event)
     {
         auto &keyEvent = static_cast<KeyEvent &>(event);
@@ -336,12 +402,7 @@ private:
             // 焦点切换事件可能晚于按键事件。若旧会话还在按住，先显式取消，
             // 避免旧 session 继续录音、最后拿旧 ticket 去提交新窗口。
             const bool wasHeld = m_keyHeld;
-            if (m_connected && m_pressed && !m_ticketId.isEmpty()) {
-                QJsonObject message;
-                message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
-                message.insert(QStringLiteral("ticket_id"), m_ticketId);
-                writeJson(message);
-            }
+            flushFocusOutNow();
             m_context = context->watch();
             ++m_focusEpoch;
             m_ticketId.clear();
@@ -395,6 +456,12 @@ private:
         if (!context) {
             return;
         }
+        if (context == m_context.get()) {
+            // 短暂失焦后回到同一 InputContext：撤销待发送 focus_out，继续本次会话。
+            cancelFocusOutGrace();
+            return;
+        }
+        flushFocusOutNow();
         m_context = context->watch();
         ++m_focusEpoch;
         m_ticketId.clear();
@@ -408,11 +475,9 @@ private:
         if (!context || context != m_context.get()) {
             return;
         }
-        if (m_connected && !m_ticketId.isEmpty()) {
-            QJsonObject message;
-            message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
-            message.insert(QStringLiteral("ticket_id"), m_ticketId);
-            writeJson(message);
+        if (m_pressed && !m_ticketId.isEmpty()) {
+            scheduleFocusOutGrace();
+            return;
         }
         m_context.unwatch();
         m_ticketId.clear();
@@ -428,12 +493,10 @@ private:
         }
         if (context->capabilityFlags().test(fcitx::CapabilityFlag::PasswordOrSensitive)
             && m_pressed) {
-            // 录音过程中切到密码框：让 UI 取消并给出可见错误。
+            // 录音过程中切到密码框：不让宽限继续，立即让 UI 取消并给出可见错误。
+            cancelFocusOutGrace();
             if (m_connected) {
-                QJsonObject message;
-                message.insert(QStringLiteral("type"), QStringLiteral("focus_out"));
-                message.insert(QStringLiteral("ticket_id"), m_ticketId);
-                writeJson(message);
+                sendFocusOut(m_ticketId);
             }
             m_pressed = false;
             // 不清 m_keyHeld；松开后才允许下一次按键开 session。
@@ -453,6 +516,11 @@ private:
                 m_releaseTimer.reset();
                 m_keyHeld = false;
                 if (!m_pressed) {
+                    return false;
+                }
+                if (m_focusOutTimer) {
+                    // 松键时目标仍在宽限期内失焦：按取消处理，不向旧 target 提交。
+                    flushFocusOutNow();
                     return false;
                 }
                 m_pressed = false;
@@ -509,6 +577,8 @@ private:
     QByteArray m_buffer;
 
     std::unique_ptr<EventSourceTime> m_releaseTimer;
+    std::unique_ptr<EventSourceTime> m_focusOutTimer;
+    QString m_focusOutTicket;
     std::unique_ptr<EventSourceIO> m_io;
     std::unique_ptr<EventSourceTime> m_reconnectTimer;
     std::unique_ptr<fcitx::HandlerTableEntry<EventHandler>> m_keyWatcher;

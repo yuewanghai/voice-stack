@@ -60,7 +60,9 @@ int MockBackend::beginSession()
 
     publish(m_startWithIdleSnapshot ? QStringLiteral("idle") : QStringLiteral("starting"),
             QString(), QString(), 0, 0);
-    m_streamTimer.start(120);
+    if (!m_neverStreaming) {
+        m_streamTimer.start(120);
+    }
     return 0;
 }
 

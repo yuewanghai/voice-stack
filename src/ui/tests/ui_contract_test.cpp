@@ -16,6 +16,7 @@ private slots:
 
     void beginAndStopOrder();
     void shortPressStopsWithoutWaitingLease();
+    void armingTimeoutCancelsHungStart();
     void normalSessionDeliversOnce();
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
@@ -91,6 +92,20 @@ void UiContractTest::shortPressStopsWithoutWaitingLease()
     const QStringList calls = m_backend->calls();
     QVERIFY(calls.contains(QStringLiteral("capture_end")));
     QVERIFY(calls.contains(QStringLiteral("dispatch_stop")));
+}
+
+void UiContractTest::armingTimeoutCancelsHungStart()
+{
+    m_controller->setArmingTimeoutMs(80);
+    m_backend->setStartWithIdleSnapshot(true);
+    m_backend->setNeverStreaming(true);
+    m_controller->onHotkeyPressed();
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->errorText(), QStringLiteral("连接确认超时"));
+    const QStringList calls = m_backend->calls();
+    QVERIFY(calls.contains(QStringLiteral("dispatch_cancel")));
+    QVERIFY(!m_backend->active());
 }
 
 void UiContractTest::normalSessionDeliversOnce()

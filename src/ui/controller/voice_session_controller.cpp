@@ -21,10 +21,13 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     m_leaseTimer.setInterval(1000);
     m_finalizeTimer.setSingleShot(true);
     m_finalizeTimer.setInterval(6000);
+    m_armingTimer.setSingleShot(true);
+    m_armingTimer.setInterval(8000);
 
     connect(&m_uiTimer, &QTimer::timeout, this, &VoiceSessionController::onUiTick);
     connect(&m_leaseTimer, &QTimer::timeout, this, &VoiceSessionController::onLeaseTick);
     connect(&m_finalizeTimer, &QTimer::timeout, this, &VoiceSessionController::onFinalizeTimeout);
+    connect(&m_armingTimer, &QTimer::timeout, this, &VoiceSessionController::onArmingTimeout);
 
     if (m_backend) {
         connect(m_backend, &VoiceBackend::snapshotJson,
@@ -65,6 +68,7 @@ void VoiceSessionController::shutdown()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_armingTimer.stop();
     m_sessionActive = false;
     if (m_backend) {
         m_backend->shutdown();
@@ -115,6 +119,7 @@ void VoiceSessionController::onHotkeyPressed()
     emit elapsedChanged();
     m_uiTimer.start();
     m_leaseTimer.start();
+    m_armingTimer.start();
 }
 
 void VoiceSessionController::onHotkeyReleased()
@@ -128,6 +133,7 @@ void VoiceSessionController::onHotkeyReleased()
 
     m_uiTimer.stop();
     m_leaseTimer.stop();
+    m_armingTimer.stop();
     setState(SessionState::Finalizing);
 
     const int rc = m_backend->endAndStop();
@@ -149,6 +155,7 @@ void VoiceSessionController::onCancel()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_armingTimer.stop();
     m_backend->cancel();
     m_sessionActive = false;
     clearSessionText();
@@ -172,6 +179,7 @@ void VoiceSessionController::onFocusOut()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_armingTimer.stop();
     m_backend->cancel();
     m_sessionActive = false;
     clearSessionText();
@@ -224,6 +232,7 @@ void VoiceSessionController::dismissError()
     clearError();
     invalidateTarget();
     m_sessionActive = false;
+    m_armingTimer.stop();
     setState(SessionState::Idle);
 }
 
@@ -259,6 +268,7 @@ void VoiceSessionController::onUiTick()
     if (m_elapsedMs >= 300000) {
         m_uiTimer.stop();
         m_leaseTimer.stop();
+        m_armingTimer.stop();
         m_backend->cancel();
         m_sessionActive = false;
         setError(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"), ErrorAction::Dismiss);
@@ -279,9 +289,30 @@ void VoiceSessionController::onFinalizeTimeout()
     if (m_state == SessionState::Finalizing) {
         m_backend->cancel();
         m_sessionActive = false;
+        m_armingTimer.stop();
         setError(UI_ERR_FINALIZE_TIMEOUT, QStringLiteral("没等到最终结果"),
                  QStringLiteral("finishing timeout > 6.0 s"), ErrorAction::Dismiss);
     }
+}
+
+void VoiceSessionController::setArmingTimeoutMs(int ms)
+{
+    m_armingTimer.setInterval(ms > 0 ? ms : 8000);
+}
+
+void VoiceSessionController::onArmingTimeout()
+{
+    if (!m_sessionActive || m_state != SessionState::Arming) {
+        return;
+    }
+    m_armingTimer.stop();
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_backend->cancel();
+    m_sessionActive = false;
+    setError(1012, errorUserText(1012),
+             QStringLiteral("%1 ms 内没有进入 streaming").arg(m_armingTimer.interval()),
+             actionForErrorCode(1012));
 }
 
 void VoiceSessionController::setState(SessionState state)
@@ -386,6 +417,7 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         return;
     }
     if (asrState == QStringLiteral("streaming")) {
+        m_armingTimer.stop();
         if (m_state == SessionState::Arming || m_state == SessionState::Recording) {
             setState(SessionState::Recording);
         }
@@ -393,6 +425,7 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
     }
     if (asrState == QStringLiteral("finishing")) {
         m_leaseTimer.stop();
+        m_armingTimer.stop();
         if (m_state != SessionState::Error) {
             setState(SessionState::Finalizing);
         }
@@ -403,6 +436,7 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         m_uiTimer.stop();
         m_leaseTimer.stop();
         m_finalizeTimer.stop();
+        m_armingTimer.stop();
         setError(errorCode > 0 ? errorCode : 1008,
                  errorUserText(errorCode > 0 ? errorCode : 1008),
                  errorMessage,
@@ -432,6 +466,7 @@ void VoiceSessionController::finishSession()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_armingTimer.stop();
 
     if (m_finalText.trimmed().isEmpty()) {
         m_deliveryOutcome = QStringLiteral("None");

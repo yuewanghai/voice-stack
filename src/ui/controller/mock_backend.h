@@ -32,6 +32,7 @@ public:
     bool active() const { return m_active; }
     // 模拟真实 ASR 在 start 被接受后先推一帧 idle 快照的行为。
     void setStartWithIdleSnapshot(bool enabled) { m_startWithIdleSnapshot = enabled; }
+    void setNeverStreaming(bool enabled) { m_neverStreaming = enabled; }
 
 private:
     void logCall(const QString &call);
@@ -55,6 +56,7 @@ private:
     int m_taskSerial = 0;
     QString m_task;
     bool m_startWithIdleSnapshot = false;
+    bool m_neverStreaming = false;
 };
 
 } // namespace voice::ui

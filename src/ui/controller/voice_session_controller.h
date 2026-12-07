@@ -71,6 +71,8 @@ public slots:
     Q_INVOKABLE void copyCurrentText();
     Q_INVOKABLE void dismissError();
     Q_INVOKABLE void onHotkeyPressedForTest() { onHotkeyPressed(); }
+    // 测试用：缩短/恢复 Arming 看门狗，默认 8 s。
+    void setArmingTimeoutMs(int ms);
 
 signals:
     void stateChanged();
@@ -89,6 +91,7 @@ private slots:
     void onUiTick();
     void onLeaseTick();
     void onFinalizeTimeout();
+    void onArmingTimeout();
 
 private:
     void setState(SessionState state);
@@ -120,6 +123,8 @@ private:
     QTimer m_uiTimer;
     QTimer m_leaseTimer;
     QTimer m_finalizeTimer;
+    // start 已接受但迟迟没有 streaming 时，避免 Arming 挂到 300 s 墙钟上限。
+    QTimer m_armingTimer;
 
     qint64 m_lastSeq = -1;
     QHash<int, QString> m_committedById;
