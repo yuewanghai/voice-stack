@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 1cd2c99
+verified_commit: 31e29fb
 scope: product
 ---
 
@@ -11,7 +11,7 @@ scope: product
 
 **当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；`56732b4` 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 `setMask`，Idle 缩到 1×1）、加了 UI 单实例锁、统一 `failSession` 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`，避免 `cancel → 立刻 begin` 撞 1003；commit 已发出时不接受取消。
 
-**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。早期版本用“预开采集 + 等旧 final 回 Idle 再 `begin`”，真实 ASR 中位 166 ms；本轮升级为**同进程双 ASR 句柄热备**：一个当前句柄、一个 `prewarm` 只握手的备用句柄，旧 final 不再阻塞新会话。Controller 在 `Finalizing` 中直接 `startSession(true)`，采集层 `qwen_capture_route` 在录音中切换到备用句柄；旧 final 由 backend 用 `deferredFinal` 异步回传，仍投递到旧 `m_sessionTarget`，不会串到新窗口。真实 ASR、gap 250 ms、3 次实测：press2 → Recording 中位 **81 ms（80–96）**、`lost=0`；分段为 `capture_begin` 约 28 ms + `run-task → task-started` 约 52 ms，旧 final 等待 0 ms。独立库级验证 `prewarm → start → streaming` 65 ms，不 prewarm 冷启动 297 ms。核心目标不是降低延迟，而是不丢用户已经说出的字；双句柄只是把旧 final 从热路径移走。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+**快速重按（2026-12-08）**：松开 F8 后进入 `Finalizing` 的窗口期内再按，不再丢第二段。早期版本用“预开采集 + 等旧 final 回 Idle 再 `begin`”，真实 ASR 中位 166 ms；本轮升级为**同进程 A/B/C 三槽 ASR 池**：一个当前槽、两个 `prewarm` 只握手的 ready 槽，旧 final 不再阻塞新会话。Controller 在 `Finalizing` 中直接 `startSession(true)`，采集层 `qwen_capture_route` 在录音中切换到 ready 槽；旧 final 由 backend 用 `deferredFinal(slot, text)` 异步回传，Controller 按槽位投递到对应的旧 target，不会串到新窗口。2026-12-08 真实 ASR 5 连按对照：180 ms 间隔 / 150 ms 按住，两槽 4/5、稳定丢 1 段；三槽 3 次全部 5/5、0 丢段；100 ms 档两槽丢 2 段且偶发 Error，三槽丢 1 段、0 Error。核心目标不是降低延迟，而是不丢用户已经说出的字；三槽解决容量，短按和 100 ms 极限仍需 addon 物理按住时长或预输入 RMS 门控。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -106,7 +106,7 @@ sequenceDiagram
 
 | 约束 | 原因 |
 | --- | --- |
-| 一个 ASR 句柄一个 writer | 多 writer 会打乱帧序；库不保证并发 feed 的顺序；双句柄热备只让一个句柄接 PCM，另一个只预连接 |
+| 一个 ASR 句柄一个 writer | 多 writer 会打乱帧序；库不保证并发 feed 的顺序；槽位池只让 active 槽接 PCM，其余槽只预连接 |
 | 多订阅只广播快照 | 4 个订阅者是观察者，不是 4 个任务 |
 | `end` 先于 `stop` | 先收尾音再收任务，避免最后一句被 1003 砍掉 |
 | lease 在 UI 线程 | 它证明 UI 事件循环还活着；放后台线程就失去意义 |
@@ -123,7 +123,7 @@ sequenceDiagram
 | 首字延迟 P50 | ≤ 450 ms | 405 ms | 待真实 Fcitx5 交付后复测 |
 | 首字延迟 P95 | ≤ 700 ms | 645 ms | 待复测；样本偏少 |
 | 末字到 final P95 | ≤ 650 ms | ≤ 593 ms | 待真实交付后复测 |
-| Finalizing 中重按 → 新会话 Recording | ≤ 150 ms，且第二段不丢 | 单句柄 166 ms → 双句柄 81 ms（gap 250 ms，真实 ASR，3 次） | 探针可复跑；待扩样本与物理麦克风 |
+| Finalizing 中重按 → 新会话 Recording | ≤ 150 ms，且第二段不丢 | 双句柄 81 ms（gap 250 ms）；三槽 180/150 连按 5/5 | 探针可复跑；100 ms 极限仍有 1 段丢失 |
 | 本地 RTF | ≤ 2.0% | ≤ 1.7% | 待复测 |
 | 硬租约收尾上限 | ≤ 6.0 s | 6.0 s（设计值） | ASR 侧已验证；UI 侧待注入 |
 | 单次录音上限 | 300 s | 300 s | 代码默认值；ticket TTL 330 s，留 30 s 余量 |
@@ -163,7 +163,7 @@ sequenceDiagram
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
-- `./build/ui/voice-ui-tests`：22 passed（含双句柄 overlap 用例），全部通过。
+- `./build/ui/voice-ui-tests`：23 passed（含三槽 overlap 与 pending release 用例），全部通过。
 - `./build/ui/voice-ui-broker-tests`：7 个集成用例，全部通过。
 - HUD 输入穿透：X11 `xwininfo -shape` 录音态为 `460x68+150+68`，Idle 为 `1×1`。
 - 单实例：第一个 `--demo` 运行中启动第二个，第二个返回 0 且不产生新进程。

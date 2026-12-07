@@ -1,36 +1,36 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: 5a1af5d
+verified_commit: 31e29fb
 scope: 快速重按的 ASR 槽位池与就绪策略
 ---
 
-# 快速重按：槽位池与就绪策略时序评估
+# 快速重按：槽位池与就绪策略（已实现）
 
 ## 结论先行
 
-1. **A/B/C 三槽有正收益**：在当前双槽实现下，5 连按在 gap≤100 ms 或旧 final≥300 ms 时已经会丢段；三槽能把大部分场景从“丢 1 段”变成“5/5 接住”。
-2. **250 ms 固定闸门应该去掉**：它不是协议要求，而是 `prewarm` 后的本地时间闸门，约占槽位恢复周期的一半。改成事件驱动 ready 后，三槽在 final=500 ms、gap=60 ms 的极端场景也能做到 5/5。
-3. **60 ms 不能替代 ready 事件**：实测 prewarm 约 65 ms，60 ms 比它还短；在模型里 60 ms 等价于 65 ms，看似可用，但真实网络稍慢就会在握手完成前 dispatch。
-4. **四槽在 5 连按场景没有额外收益**：三槽 + 事件 ready 已经覆盖测试矩阵；四槽只对更长的连按或更慢的 final 有意义，成本和状态复杂度不值得先上。
-5. **这仍不是“竞争问题”的完整解**：槽位池解决容量，解决不了旧快照、单 pending、1003 和 commit 归属；这些需要会话代际与有界队列。
+1. **A/B/C 三槽对 180 ms 级连按有稳定正收益**：真实 raw 节拍 5 连按，两槽 3 次均 4/5、固定丢 1 段；三槽 3 次均 5/5、0 丢段。
+2. **250 ms 固定闸门已从正常路径移除**：它不是协议要求，而是 `prewarm` 后的本地时间闸门；现改为读取 ASR `prewarm_ready`，预连接成功即可用。
+3. **60 ms 不能替代 ready 事件**：实测 prewarm 约 65 ms，60 ms 比它还短；真实网络稍慢就会在握手完成前 dispatch。三槽把 250 ms 从正常路径去掉，但没有把 60 ms 当成就绪保证。
+4. **四槽没有先上**：三槽已覆盖 180 ms 档；100 ms 档剩余丢段的主因是“物理按住被 UI 主线程压缩到 <20 ms”，不是槽位数。四槽对这条路径收益有限。
+5. **槽位池解决容量，不自动解决竞争**：旧快照、1003、commit 归属仍需代际过滤、失败 cancel、按槽 target 映射。单 pending 有界队列仍未做；当前用 20 ms 最短按住兜底，不是完整队列。
 
-> 本文的表格是时间模型，不是真实 broker 实测。模型脚本：`tools/slot_timing_sim.py`。
+> 本文的模型表是时间推演；真实结果见 `docs/reports/rapid-repress-2026-12-08.md`。模型脚本：`tools/slot_timing_sim.py`。
 
-## 时序分解
+## 时序分解（改造前基线）
 
-当前槽位从“上一段松手”到“能接下一段”的时间：
+下面这组数值是第一批改造前的基线，用来解释为什么 250 ms 不是协议要求；当前实现已改为真实 `prewarm_ready`。槽位从“上一段松手”到“能接下一段”的时间：
 
 \[
 T_{\text{slot}} = D_{\text{release}} + F_{\text{final}} + P_{\text{prewarm}} + G_{\text{ready}}
 \]
 
-| 项 | 当前值 | 说明 |
+| 项 | 改造前基线 | 说明 |
 | --- | ---: | --- |
 | `D_release` | 60 ms | addon 松手后的 release 去抖/合并窗口 |
 | `F_final` | 80–500 ms | 旧段 final 到达；慢网络或长文本会更长 |
 | `P_prewarm` | 约 65 ms | 实测 `prewarm_connection=true` 的连接建立 |
-| `G_ready` | 250 ms | `m_spareReadyAfter` 固定闸门 |
+| `G_ready` | 250 ms | `m_spareReadyAfter` 固定闸门（已移除） |
 
 所以当前单槽恢复约 **455–875 ms**，不是 60 ms。三槽不是“每 60 ms 轮转一次”，而是每约 150–290 ms 才稳定提供一个可用槽位。
 
@@ -115,35 +115,46 @@ bool canStartOverlap() const {
 
 即使不增加第三槽，事件 ready 也能让双槽在这个中等场景从“丢 1 段”变成“5/5”，但需要队列兜住松手后的 pending 段。
 
-## 是否落地
+## 已落地的两批改造
 
-### 推荐：分阶段，暂不整体落“三槽 + 60 ms”
+### 第一批：真实 ready + 代际过滤（提交 7bf2d30）
 
-1. **先落事件驱动 ready**：去掉 `m_spareReadyAfter=250` 的正常路径固定等待，改为 `prewarm` 成功回调置 ready；保留兜底超时。
-2. **再落三槽池**：A/B/C 三个句柄，ready 池选槽；暂不上四槽。
-3. **补有界 pending 队列**：`m_restartPending` 从 bool 改成有界队列，解决“松手早于旧 final 就丢段”。
-4. **补会话代际过滤**：旧槽 idle 快照不能结束新会话，避免假 Idle → 1003。
-5. **短按单独处理**：PreStart / 最短按住 / 预输入 RMS 门控，避免误触占槽。
+1. ASR stats 增加 `prewarm_ready`：`finish_connect(Prewarm)` 成功置 1；`begin_connect`、失败、`run-task`、断链清 0。
+2. `canStartOverlap()` 删除正常路径的 `m_spareReadyAfter=250`，改查备用槽 `prewarm_ready`。
+3. `m_awaitingStart[slot]` 丢弃先到的旧 `idle`，修掉假 Idle → 下一次 1003。
+4. `startSession()` 失败先 cancel 后端再进 Error；`1003` 改 `Retry`。
+5. Finalizing 中按下又松开：按住 ≥20 ms 保留 pending，旧 final 后补 `start→stop`。
 
-### 不推荐
+### 第二批：A/B/C 三槽池
 
-- **不要只把 250 改成 60**：它可能比真实 prewarm 还短，属于把“等太久”换成“可能没准备好”。
-- **不要用四槽替代队列**：四槽只是多一张桌子，不能保证每一段都被记住。
-- **不要认为三槽自动解决竞争**：竞争是会话所有权问题，不是槽位数问题。
+1. `kSlotCount=3`，非 active 的两个槽都 `prewarm`；`findReadySlot()` 从真实 ready 池选槽。
+2. `m_drainingSlot` 改成 `m_draining[3]`，允许多个旧槽同时收尾。
+3. `deferredFinal(text)` 改成 `deferredFinal(slot, text)`；Controller 按槽位保存旧 target，多旧 final FIFO 串行 commit。
+4. `VoiceBackend::activeSlot()` 让 Controller 在 overlap 前记录旧槽 target。
 
-## 验证边界
+## 真实测试结果
 
-本文只做了时间模型，没有改产品代码，也没有跑真实三槽 broker。下一步若要落地，需要补：
+真实 ASR、虚拟麦克风、broker 直连；raw 节拍探针，5 连按，3 次重复：
 
-- 真实 `prewarm` 成功事件与 `ConnState` 的映射；
-- 三槽下真实 5 连按探针（不是 broker 直连绕过 addon 的版本）；
-- 物理 F8 / Fcitx5 addon 路径的端到端复测；
-- 旧 final 跨窗口、1003 恢复、短按 PreStart 的真实日志验证。
+| 间隔 / 按住 | 两槽启动 | 两槽丢段 | 三槽启动 | 三槽丢段 | 三槽 Error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 180 / 150 ms | 4/5 ×3 | 1 ×3 | **5/5 ×3** | **0 ×3** | 0 |
+| 100 / 100 ms | 4/5 ×3 | 2 ×3 | 4/5 ×3 | 1 ×3 | 0 |
+
+对齐探针（等 UI 收到 press 再计 hold）三槽 60/60 5 连按 5/5、8 连按 8/8，但 press→Recording 涨到 370–581 ms；它会把 gap 拉大，不能用来证明容量。
+
+## 边界与未做
+
+- **100 ms 级仍可能丢 1 段**：UI 主线程忙时 press/release 被压缩，Controller 看到的按住时长可能只有 20 ms 级；不是加第四槽能解决。
+- **最短按住阈值不能调高**：20 ms 是当前兜底；更准的做法是 addon 在 release 消息里带上物理 `held_ms`。
+- **四槽未做**：先解决物理按住时长上报，再考虑第四槽。
+- **真实物理 F8 / Fcitx5 addon 端到端未复测**：本报告探针绕过 addon 60 ms 去抖。
+- **三槽成本未量化**：多一条 WS、一套会话缓冲和保活；需要单独测内存与空闲成本。
 
 复跑命令：
 
 ```bash
+python3 /tmp/rapid_tap_probe.py --segments 5 --gap-ms 180 --hold-ms 150 --ui build/ui/voice-ui
+python3 /tmp/rapid_tap_probe.py --segments 5 --gap-ms 100 --hold-ms 100 --ui build/ui/voice-ui
 python3 tools/slot_timing_sim.py
-python3 tools/slot_timing_sim.py --final 300 --gap 100
-python3 tools/slot_timing_sim.py --final 500 --gap 60
 ```

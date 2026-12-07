@@ -43,8 +43,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>采集契约</h1>
-  <div class="sub">qwen-capture ABI 2</div>
-  <div class="tags"><span class="tag">采集</span><span class="tag">契约</span><span class="tag">ABI</span></div>
+  <div class="sub">qwen_capture：begin/end、feed、route、stats</div>
+  <div class="tags"><span class="tag">契约</span><span class="tag">capture</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="srccapture">采集层契约（src/capture）</h1>
@@ -82,7 +82,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td><code>qwen_capture_route</code></td>
-<td>录音中原子切换目标 ASR 句柄（双句柄热备）</td>
+<td>录音中原子切换目标 ASR 句柄（A/B/C 槽位池）</td>
 </tr>
 <tr>
 <td><code>qwen_capture_begin</code></td>
@@ -169,7 +169,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <ul>
 <li>与 <code>bind</code> 的差别：<strong>允许在 <code>recording=1</code> 时调用</strong>，不做 <code>end → bind → begin</code>。</li>
 <li>实现只改 <code>bound</code> 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 <code>end</code> 之前不被 destroy。</li>
-<li>新句柄尚未 <code>start</code> 时 <code>feed_pcm</code> 返回 1003，帧留在 ring 不推进读指针；<code>dispatch("start")</code> 成功后自然补喂。这是双句柄热备“第二段开头不丢”的基础。</li>
+<li>新句柄尚未 <code>start</code> 时 <code>feed_pcm</code> 返回 1003，帧留在 ring 不推进读指针；<code>dispatch("start")</code> 成功后自然补喂。这是槽位池“第二段开头不丢”的基础。</li>
 <li>返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。</li>
 </ul>
 <h3 id="42-begin">4.2 <code>begin</code></h3>

@@ -1,7 +1,7 @@
 ---
 status: current
 version: 5.0.0-alpha.1
-verified_commit: v5.0.0-alpha.1
+verified_commit: 31e29fb
 scope: src/capture
 ---
 
@@ -29,7 +29,7 @@ scope: src/capture
 | `qwen_capture_create` | 创建采集器，不打开麦克风 |
 | `qwen_capture_destroy` | 隐式 end、断流、释放 |
 | `qwen_capture_bind` | 绑定 ASR 句柄，只在未录音时允许 |
-| `qwen_capture_route` | 录音中原子切换目标 ASR 句柄（双句柄热备） |
+| `qwen_capture_route` | 录音中原子切换目标 ASR 句柄（A/B/C 槽位池） |
 | `qwen_capture_begin` | 开麦、回捞 pre-roll、开始喂帧 |
 | `qwen_capture_end` | 关麦、停止喂帧、清 ring |
 | `qwen_capture_set_active` | 焦点变化：暂停/恢复写入 |
@@ -71,7 +71,7 @@ create（探测设备，不开麦）
 
 - 与 `bind` 的差别：**允许在 `recording=1` 时调用**，不做 `end → bind → begin`。
 - 实现只改 `bound` 原子槽；drain 线程下一帧起读新句柄。切换瞬间旧句柄可能还会收到一帧，调用方必须保证旧句柄在 `end` 之前不被 destroy。
-- 新句柄尚未 `start` 时 `feed_pcm` 返回 1003，帧留在 ring 不推进读指针；`dispatch("start")` 成功后自然补喂。这是双句柄热备“第二段开头不丢”的基础。
+- 新句柄尚未 `start` 时 `feed_pcm` 返回 1003，帧留在 ring 不推进读指针；`dispatch("start")` 成功后自然补喂。这是槽位池“第二段开头不丢”的基础。
 - 返回：0；1001 cap/asr 为空。没有录音中状态机检查，也不做隐式 end/bind/begin。
 
 ### 4.2 `begin`

@@ -43,8 +43,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>UI 模块</h1>
-  <div class="sub">VoiceSessionController + HUD + Fcitx5 broker</div>
-  <div class="tags"><span class="tag">UI</span><span class="tag">HUD</span><span class="tag">Fcitx5</span></div>
+  <div class="sub">Controller / HUD / broker / 真实 commit</div>
+  <div class="tags"><span class="tag">模块</span><span class="tag">UI</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="ui-srcui">UI 工程与交互（src/ui）</h1>
@@ -534,8 +534,11 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>取消竞态收口</strong>：真实后端 <code>cancel()</code> 之后 ASR 不一定立刻推 <code>idle</code>；如果用户马上再按 F8，旧实现会直接 <code>begin</code>，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 <code>Cancelling</code> 瞬态：<code>onCancel/onFocusOut/dismissError/failSession</code> 先把状态置 <code>Cancelling</code>、停四个会话定时器，再发 <code>cancel()</code>；只有收到 ASR <code>idle</code> 才 <code>finishCancel()</code>。<code>onHotkeyPressed</code> 在 <code>Cancelling</code> 期间不 <code>begin</code>，而是记 <code>m_restartPending</code>；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 <code>Idle</code>，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 <code>begin</code> 仍可能撞上未收尾的真实任务。</p>
 <p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
 <p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
-<p>回归：<code>voice-ui-tests</code> 22 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
+<p>回归：<code>voice-ui-tests</code> 23 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
 <h3 id="511-finalizing">5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离</h3>
+<blockquote>
+<p>本节是 5.0 早期基线记录；“Finalizing 中松开就清 pending”已被 5.13 的 20 ms pending 规则覆盖。当前行为以 5.13 为准。</p>
+</blockquote>
 <p>旧实现里，松键后进入 <code>Finalizing</code> 的几十到几百毫秒内再按 F8，按键会被当成“旧会话还没收尾”而丢弃；用户已经开始说话，但第二段音频没有进入新的 ASR 任务。现在分三层处理：</p>
 <ol>
 <li><strong>按键排队</strong>：<code>Finalizing</code> 中按下置 <code>m_restartPending</code>、<code>m_keyDown=true</code>。旧 final 交付完成（<code>Inserted/CopiedFallback/None</code>）后调用 <code>settleAndMaybeRestart()</code>，只有 <code>Idle &amp;&amp; !m_sessionActive &amp;&amp; m_restartPending &amp;&amp; m_keyDown</code> 才 <code>startSession()</code>。旧 final 成功不再清掉新按下的 pending；若在 <code>Finalizing</code> 中又松开，则清 pending 并丢弃预开采集。</li>
@@ -715,57 +718,51 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <li>双 WS A 不修复按键丢失（已由 <code>m_restartPending</code> 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。</li>
 </ul>
 <p>方案 A 已按 5.13 落地；本节保留的是决策依据和“为什么不做 B / 不在按下时新建 WS”的边界。</p>
-<h3 id="513-a">5.13 双句柄热备（方案 A，已实现）</h3>
-<p>实现把“旧 final 必须回 Idle 才能开下一段”从热路径移走，同时保留单采集流：</p>
+<h3 id="513-asr-50">5.13 三槽 ASR 池（5.0 快速重按，已实现）</h3>
+<p>双句柄只能保证“一条旧任务收尾时，另一条还能接一段”；连续 5 次快速按压时，第三条仍会撞到两个槽都在 draining。本轮把实现升级为 <strong>A/B/C 三槽池</strong>，并把“备用槽是否可用”从固定时间猜测改成真实连接状态：</p>
 <ul>
-<li><code>AsrCaptureBackend</code> 同进程创建两个 <code>qwen_asr</code> 句柄：<code>m_asr[0]</code> / <code>m_asr[1]</code>，同一 <code>qwen_capture</code>。<code>m_activeSlot</code> 是当前会话，<code>m_spareSlot</code> 是只预连接、不 <code>run-task</code> 的备用句柄。</li>
-<li>初始化时对备用句柄 <code>dispatch({"cmd":"prewarm"})</code>，并在 ASR 配置里显式 <code>prewarm_connection=true</code>；否则会话层 <code>prewarm()</code> 会因默认 false 直接返回，备用句柄等于没热。</li>
-<li><code>canStartOverlap()</code> 只在“当前句柄仍有活跃任务 + 备用句柄空闲 + 预连接已过 250 ms 宽限”时返回 true。Controller 在 <code>Finalizing</code> 中看到 true 就 <code>startSession(true)</code>，不等旧 final。</li>
-<li><code>beginSession()</code> 在 overlap 分支把 <code>m_drainingSlot</code> 指向旧句柄、<code>m_activeSlot</code> 切到备用句柄；采集已经 <code>end</code> 时先 <code>capture_begin</code> 再 <code>route</code>，然后 <code>dispatch(start)</code>。旧句柄继续 <code>finish</code>，不再接 PCM。</li>
-<li>采集层新增 <code>qwen_capture_route(cap, asr)</code>：允许录音中原子换 <code>bound</code> 指针，不做 <code>end → bind → begin</code>；旧句柄生命周期由 Runtime 保证到 <code>end</code>。capture ABI 1→2、SONAME <code>.1→.2</code>，符号从 8 个增到 9 个。</li>
-<li>旧句柄的 partial/final 不再进 Controller 的当前快照；<code>AsrCaptureBackend</code> 自己按 <code>sid</code> 累积 <code>committed_tail</code>，在旧句柄回 <code>idle/failed</code> 时发 <code>VoiceBackend::deferredFinal(text)</code>。空文本也发一帧，用来清 <code>deferredPending</code>。</li>
-<li>Controller 在 <code>startSession(true)</code> 前把旧 <code>m_sessionTarget</code> 存进 <code>m_deferredTarget</code>，再覆盖成新 ticket；<code>onDeferredFinal</code> 用旧 target 单独 <code>deliver</code>，不调 <code>handleDelivery</code>、不把失败升级成当前会话的 Error。新会话的 live partial/final 仍走原快照路径。</li>
-<li>旧句柄回 idle 后 <code>prewarm</code> 重新预热，作为下一次的备用；句柄按 A/B 轮换，不销毁重建。</li>
+<li><code>AsrCaptureBackend</code> 同进程创建三个 <code>qwen_asr</code> 句柄，共享一个 <code>qwen_capture</code>。<code>m_activeSlot</code> 是当前接 PCM 的槽，其余空闲槽在初始化时全部 <code>dispatch({"cmd":"prewarm"})</code>，只握手、不 <code>run-task</code>。</li>
+<li>ASR 配置显式 <code>prewarm_connection=true</code>；否则会话层 <code>prewarm()</code> 默认直接返回，槽位等于没热。</li>
+<li>ASR <code>StatsSnapshot</code> / <code>qwen_asr_stats</code> 新增 <code>prewarm_ready</code>：<code>finish_connect(Prewarm)</code> 成功置 1，开始 <code>run-task</code>、握手失败、断链都清 0。<code>canStartOverlap()</code> 不再看 <code>m_spareReadyAfter=250</code>，而是遍历非 active、非任务态、非 draining 的槽，读取 <code>prewarm_ready</code>，选第一个真实可用的槽。</li>
+<li><code>beginSession()</code> 的 overlap 分支把旧槽标为 <code>m_draining[old]=true</code>，把 <code>m_activeSlot</code> 切到 <code>findReadySlot()</code>，采集已经录音就 <code>qwen_capture_route</code>，否则 <code>capture_begin</code>；dispatch 失败会路由回旧槽，不让采集悬空。</li>
+<li>旧槽回 <code>idle/failed</code> 时发 <code>deferredFinal(slot, text)</code>；空文本也发，用来清该槽的 target。Controller 按槽位保存旧 <code>m_sessionTarget</code>，多个旧 final 进入先进先出队列，串行 commit；不再用一个 <code>m_deferredTarget</code> 覆盖所有旧会话。</li>
+<li>快照代际过滤：每个槽在 dispatch 成功后置 <code>m_awaitingStart[slot]=true</code>，只有看到本次任务的 <code>starting/streaming/finishing/failed</code> 才解除；先到的旧 <code>idle</code> 直接丢弃，避免“新会话刚 start 就被旧 idle 压回 Idle”，下一次 begin 撞 1003。</li>
+<li>Controller 的 <code>startSession()</code> 失败现在走 <code>failSession()</code>：先 cancel 后端再进 Error，不再留下“UI 报错、ASR 还占着麦克风”的半开状态；<code>1003</code> 的错误动作从 <code>Dismiss</code> 改为 <code>Retry</code>，用户再按 F8 可以走 cancel→idle→restart。</li>
+<li><code>Finalizing</code> 里按下又松开：按住 ≥20 ms 的 pending 段不再被 <code>clearRestartPending()</code> 丢掉；旧 final 后用它补一次 <code>start→stop</code>，把预开采集 ring 里的音频交付。短于 20 ms 的只当键盘去抖级别误触。</li>
 </ul>
-<p><strong>实测（2026-12-08，release/5.0，真实 ASR，虚拟麦克风，gap 250 ms，3 次）</strong>：</p>
+<p><strong>真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风，A/B 两槽对照 vs A/B/C 三槽）</strong>：</p>
 <table>
 <thead>
 <tr>
-<th>指标</th>
-<th>单句柄（40aaab3）</th>
-<th>双句柄（本轮）</th>
+<th>间隔 / 按住</th>
+<th style="text-align: right;">两槽启动</th>
+<th style="text-align: right;">两槽丢段</th>
+<th style="text-align: right;">三槽启动</th>
+<th style="text-align: right;">三槽丢段</th>
+<th style="text-align: right;">三槽 Error</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>press2 → Recording</td>
-<td>166 ms（5 次中位）</td>
-<td><strong>81 ms（80–96，3 次）</strong></td>
+<td>180 / 150 ms，3 次</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;"><strong>5/5</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;">0</td>
 </tr>
 <tr>
-<td>其中 <code>start_session → dispatch</code></td>
-<td>0–1 ms</td>
-<td>26–32 ms（含 <code>capture_begin</code>）</td>
-</tr>
-<tr>
-<td>其中 <code>dispatch → first_streaming</code></td>
-<td>51 ms</td>
-<td>52–63 ms</td>
-</tr>
-<tr>
-<td>旧 final 等待</td>
-<td>113 ms（68%）</td>
-<td>0 ms（不再进热路径）</td>
-</tr>
-<tr>
-<td>第二段丢失</td>
-<td>0</td>
-<td>0</td>
+<td>100 / 100 ms，3 次</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">4/5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
 </tr>
 </tbody>
 </table>
-<p>库级单独验证：同一 <code>qwen_asr</code> 句柄 <code>prewarm → start → streaming</code> 为 65 ms；不 prewarm 的冷启动为 297 ms。说明 80 ms 里主要是 <code>capture_begin</code>（约 28 ms）+ <code>run-task → task-started</code>（约 52 ms），不是握手。</p>
-<p><code>voice-ui-tests</code> 的 <code>dualHandleOverlapsBeforeOldFinal</code> 用假双句柄后端验证了：旧 final 前按下直接 <code>Recording</code>；旧 final 到达后用 <code>old-editor</code> 交付，且不改变当前 <code>Recording</code>；新会话结束才用 <code>new-editor</code>。真实探针只验证时序与 <code>lost=0</code>，旧 final 文本在真实语音下的跨窗口交付仍需物理麦克风 + 真实目标窗口复测。</p>
+<p>180 ms 档从稳定丢 1 段变成 3 次全 5/5；100 ms 档减少 1 段丢失并消除 Error，但仍会在第 5 次、按住被 UI 主线程压到 &lt;20 ms 时丢 1 段。这个结果说明三槽解决容量，不解决“物理按住时长被 UI 排队压缩”和 100 ms 级连按的极限。</p>
+<p><code>voice-ui-tests</code> 23 项、<code>voice-ui-broker-tests</code> 7 项、<code>ctest</code> 2/2 全部通过。<code>dualHandleOverlapsBeforeOldFinal</code> 用假三槽后端验证旧 final 前按下直接 <code>Recording</code>、旧 final 用 <code>old-editor</code> 单独交付、新会话结束才用 <code>new-editor</code>；<code>releaseDuringFinalizingAfterHoldStartsPendingSegment</code> 验证按住超过阈值的 pending 段不会丢。</p>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 <code>setMask()</code>，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。</p>
 <table>
@@ -854,8 +851,8 @@ signals:
 <ul>
 <li>ASR ABI 必须等于 <code>QWEN_ASR_ABI_VERSION</code>，capture ABI 必须等于 <code>QWEN_CAPTURE_ABI_VERSION</code>。</li>
 <li>配置来自 <code>QWEN_ASR_CFG</code> / <code>QWEN_CAPTURE_CFG</code>；ASR 缺省回落到 <code>DASHSCOPE_API_KEY</code>。</li>
-<li>双句柄：<code>initialize</code> 创建两个 ASR 句柄，备用句柄先 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径切到备用句柄后 <code>dispatch(start)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
-<li>快照回调带 slot 号：当前句柄的 JSON 直接 <code>emit snapshotJson</code>；旧句柄的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal</code>。</li>
+<li>三槽：<code>initialize</code> 创建三个 ASR 句柄，非 active 槽全部 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径选 <code>prewarm_ready</code> 槽后 <code>dispatch(start)</code>；<code>endAndStop</code> 先 <code>capture_end</code> 再 <code>dispatch(stop)</code>。</li>
+<li>快照回调带 slot 号：当前槽的 JSON 直接 <code>emit snapshotJson</code>；draining 槽的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal(slot, text)</code>；Controller 按槽位映射旧 target。</li>
 <li><code>qwen_capture_route</code> 在录音中切换 <code>bound</code>；调用方保证旧句柄不早于 <code>capture_end</code> 销毁。</li>
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>

@@ -536,7 +536,7 @@ nodes:
     status: design
     thread: ui.main
     source: docs/modules/ui.md
-    notes: controller 不直接 feed；真实路径是 capture → asr；双句柄时 backend 持两 ASR、一个 capture，录音中 route 切换。
+    notes: controller 不直接 feed；真实路径是 capture → asr；槽位池中 backend 持多 ASR、一个 capture，录音中 route 切换。
   - id: ui.port.capture
     level: L1
     kind: port

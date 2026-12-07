@@ -1,7 +1,7 @@
 ---
 status: current
 version: 5.0.0-alpha.1
-verified_commit: v5.0.0-alpha.1
+verified_commit: 31e29fb
 scope: src/asr
 owner: voice-stack
 ---
@@ -163,7 +163,7 @@ stateDiagram-v2
 
 | 命令 | 语义 | 约束 |
 | --- | --- | --- |
-| `{"cmd":"prewarm"}` | 只握手、不 run-task | 仅 idle；需 `prewarm_connection=true`；用于双句柄热备 |
+| `{"cmd":"prewarm"}` | 只握手、不 run-task | 仅 idle；需 `prewarm_connection=true`；用于三槽池热备，成功后 `stats.prewarm_ready=1` |
 | `{"cmd":"start","task":{"name":"..."},"lease_ms":3000}` | 启动任务 | 仅 idle；`lease_ms` 500–10000 |
 | `{"cmd":"stop"}` | 正常收尾，flush 残尾 | idle 返回 0；不重复报错 |
 | `{"cmd":"cancel"}` | 取消，尽快停 | idle 返回 0 |
@@ -193,7 +193,7 @@ stateDiagram-v2
 | `snapshot_heartbeat_ms` | 500 | 100–5000 |
 | `lease_ttl_ms` | 3000 | 500–10000；start 的 `lease_ms` 覆盖全局 |
 | `max_task_ms` | 300000 | 60000–600000；墙钟兜底 |
-| `prewarm_connection` | `false` | `true` 时 `prewarm` 才真正建链；UI 双句柄后端显式打开 |
+| `prewarm_connection` | `false` | `true` 时 `prewarm` 才真正建链；UI 三槽后端显式打开 |
 
 ## 8. 快照契约
 
@@ -282,7 +282,7 @@ t=6.0s   硬到期后再等 1.5s；仍未 finished 则 Reset 回 idle
 
 ## 11. 可观测性
 
-`qwen_asr_stats` 输出 JSON，字段包括：`lag_ms`、`sent_frames`、`fed_frames`、`dropped_frames`、`in_ring_frames`、`rtt_ms`、`preroll_frames`、`queue_dropped`、`tasks_done`、`tasks_failed`，4.1 新增 `lease_suspect`、`lease_late_count`、`lease_hard_count`。
+`qwen_asr_stats` 输出 JSON，字段包括：`lag_ms`、`sent_frames`、`fed_frames`、`dropped_frames`、`in_ring_frames`、`rtt_ms`、`preroll_frames`、`queue_dropped`、`tasks_done`、`tasks_failed`，4.1 新增 `lease_suspect`、`lease_late_count`、`lease_hard_count`；5.0 新增 `prewarm_ready`（1 表示预连接已建立且仍 Idle，可被 UI 槽位池直接 start）。
 
 ```text
 lag_ms              当前任务待发音频时长（毫秒，非帧）

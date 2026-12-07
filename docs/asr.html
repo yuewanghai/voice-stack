@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ASR 会话核心（5.0）</title>
+<title>ASR 模块</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,9 +42,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>ASR 会话核心（5.0）</h1>
-  <div class="sub">src/asr 的 ABI、线程、状态机、租约、快照与验收</div>
-  <div class="tags"><span class="tag">ASR/ABI 4/5.0</span></div>
+  <h1>ASR 模块</h1>
+  <div class="sub">Qwen ASR：ABI、状态机、租约、快照、错误码</div>
+  <div class="tags"><span class="tag">模块</span><span class="tag">ASR</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="asr-srcasr">ASR 会话核心（src/asr）</h1>
@@ -427,7 +427,7 @@ PW  PipeWire 线程（采集层内部）
 <tr>
 <td><code>{"cmd":"prewarm"}</code></td>
 <td>只握手、不 run-task</td>
-<td>仅 idle；需 <code>prewarm_connection=true</code>；用于双句柄热备</td>
+<td>仅 idle；需 <code>prewarm_connection=true</code>；用于三槽池热备，成功后 <code>stats.prewarm_ready=1</code></td>
 </tr>
 <tr>
 <td><code>{"cmd":"start","task":{"name":"..."},"lease_ms":3000}</code></td>
@@ -555,7 +555,7 @@ PW  PipeWire 线程（采集层内部）
 <tr>
 <td><code>prewarm_connection</code></td>
 <td><code>false</code></td>
-<td><code>true</code> 时 <code>prewarm</code> 才真正建链；UI 双句柄后端显式打开</td>
+<td><code>true</code> 时 <code>prewarm</code> 才真正建链；UI 三槽后端显式打开</td>
 </tr>
 </tbody>
 </table>
@@ -753,7 +753,7 @@ t=6.0s   硬到期后再等 1.5s；仍未 finished 则 Reset 回 idle
 </tbody>
 </table>
 <h2 id="11">11. 可观测性</h2>
-<p><code>qwen_asr_stats</code> 输出 JSON，字段包括：<code>lag_ms</code>、<code>sent_frames</code>、<code>fed_frames</code>、<code>dropped_frames</code>、<code>in_ring_frames</code>、<code>rtt_ms</code>、<code>preroll_frames</code>、<code>queue_dropped</code>、<code>tasks_done</code>、<code>tasks_failed</code>，4.1 新增 <code>lease_suspect</code>、<code>lease_late_count</code>、<code>lease_hard_count</code>。</p>
+<p><code>qwen_asr_stats</code> 输出 JSON，字段包括：<code>lag_ms</code>、<code>sent_frames</code>、<code>fed_frames</code>、<code>dropped_frames</code>、<code>in_ring_frames</code>、<code>rtt_ms</code>、<code>preroll_frames</code>、<code>queue_dropped</code>、<code>tasks_done</code>、<code>tasks_failed</code>，4.1 新增 <code>lease_suspect</code>、<code>lease_late_count</code>、<code>lease_hard_count</code>；5.0 新增 <code>prewarm_ready</code>（1 表示预连接已建立且仍 Idle，可被 UI 槽位池直接 start）。</p>
 <pre><code class="language-text">lag_ms              当前任务待发音频时长（毫秒，非帧）
 sent_frames         已发上行帧数
 fed_frames          已接收帧数

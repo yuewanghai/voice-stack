@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>快速重按改造报告</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>快速重按改造报告</h1>
+  <div class="sub">真实 ready + 三槽池：第一批/第二批对比测试</div>
+  <div class="tags"><span class="tag">5.0</span><span class="tag">快速重按</span><span class="tag">三槽</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="ready">快速重按改造报告：真实 ready + 三槽池</h1>
+<h2 id="_1">结论</h2>
+<ol>
+<li><strong>第一批（真实 ready + 代际过滤）修掉了“假 Idle → 1003”的结构性入口</strong>。<code>m_spareReadyAfter=250</code> 已从正常路径移除；备用槽能否使用改看 <code>qwen_asr_stats</code> 的 <code>prewarm_ready</code>。旧 <code>idle</code> 快照不会再结束刚启动的新会话。</li>
+<li><strong>第二批三槽池对 180 ms 级连按有稳定正收益</strong>：A/B 两槽在 180/150 的 3 次测试里都是 4/5、固定丢 1 段；A/B/C 三槽 3 次全部 5/5、0 丢段。</li>
+<li><strong>100 ms 级连按只改善了一半</strong>：两槽固定丢 2 段、偶发 Error；三槽丢 1 段、0 Error。三槽解决的是“槽位容量”，不是“物理按住时长被 UI 排队压缩”。</li>
+<li><strong>短按门控目前只是兜底</strong>：Controller 用 20 ms 的最短 pending 按住时长。不能再调高到 50–90 ms，否则 UI 主线程忙时会把物理 150 ms 的按住压成 20–30 ms，反而误丢。</li>
+<li><strong>四槽没有先上</strong>：三槽已经把 180 ms 档做到 5/5；100 ms 档的剩余 1 段靠第四槽只能再拖一小段，不能解决按住时长压缩。</li>
+</ol>
+<h2 id="_2">一、改了哪些东西</h2>
+<h3 id="ready_1">第一批：真实 ready 与代际</h3>
+<ul>
+<li>ASR <code>StatsSnapshot</code> / <code>qwen_asr_stats</code> 新增 <code>prewarm_ready</code>。</li>
+<li><code>finish_connect(Prewarm)</code> 成功置 1；</li>
+<li><code>begin_connect(Prewarm)</code>、预热失败、<code>run-task</code> 开始、断链都清 0。</li>
+<li><code>AsrCaptureBackend</code> 不再用 <code>m_spareReadyAfter=250</code> 做正常闸门；<code>canStartOverlap()</code> 读取备用槽的 <code>prewarm_ready</code>。</li>
+<li>每个槽在 dispatch 成功后置 <code>m_awaitingStart[slot]</code>；active 槽先到的 <code>idle</code> 快照直接丢弃，只有看到 <code>starting/streaming/finishing/failed</code> 才解除。这修掉了“新会话刚 start 就被旧 idle 压回 Idle，下一次 begin 拿 1003”的路径。</li>
+<li><code>startSession()</code> 失败改走 <code>failSession()</code>：先 cancel 后端再进 Error；<code>1003</code> 的动作从 <code>Dismiss</code> 改为 <code>Retry</code>。</li>
+<li><code>Finalizing</code> 里按下又松开：按住 ≥20 ms 时保留 pending，旧 final 后补一次 <code>start→stop</code>，不再 <code>clearRestartPending()</code> 直接丢音频。</li>
+</ul>
+<h3 id="abc">第二批：A/B/C 三槽</h3>
+<ul>
+<li><code>AsrCaptureBackend</code> 从 2 个句柄扩到 3 个；初始化时非 active 的两个槽都 <code>prewarm</code>。</li>
+<li><code>m_drainingSlot</code> 单槽改成 <code>m_draining[3]</code>；允许多个旧槽同时收尾。</li>
+<li><code>findReadySlot()</code> 遍历非 active、非任务态、非 draining 的槽，按 <code>prewarm_ready</code> 选槽。</li>
+<li><code>deferredFinal(text)</code> 改成 <code>deferredFinal(slot, text)</code>；Controller 用 <code>QHash&lt;int, TargetTicket&gt;</code> 按槽位保存旧 target，多个旧 final 进 FIFO 队列串行 commit。</li>
+<li><code>VoiceBackend</code> 增加 <code>activeSlot()</code>，Controller 在 overlap 前用它记录旧槽的 target。</li>
+</ul>
+<h2 id="_3">二、测试方法</h2>
+<p>真实 ASR、虚拟麦克风、broker 直连 <code>voice-ui --broker --real</code>，5 次按压。</p>
+<p>两套探针：</p>
+<ul>
+<li><strong>raw 节拍探针</strong>：按固定 <code>gap/hold</code> 发 <code>press/release</code>，不等 UI 状态。它更接近“物理按键已经按完，UI 还在忙”的情况；UI 日志里的按住时长会被主线程排队压缩。</li>
+<li><strong>对齐探针</strong>：等 UI 收到 <code>press</code> 再开始计 hold，避免压缩。它会人为拉大实际 gap，结果偏乐观。</li>
+</ul>
+<p>主表用 raw 节拍探针，3 次重复；对齐探针只做 sanity check。</p>
+<p>对照二进制：<code>/tmp/vs300-base-build/voice-ui</code>（5a1af5d，双槽 + 250 ms）。实验二进制：<code>build/ui/voice-ui</code>（feature/slot-pool，第二批提交 31e29fb）。</p>
+<h2 id="_4">三、结果</h2>
+<h3 id="31-5-raw-3">3.1 5 连按，raw 节拍，3 次</h3>
+<table>
+<thead>
+<tr>
+<th>间隔 / 按住</th>
+<th style="text-align: right;">两槽启动</th>
+<th style="text-align: right;">两槽丢段</th>
+<th style="text-align: right;">两槽 Error</th>
+<th style="text-align: right;">三槽启动</th>
+<th style="text-align: right;">三槽丢段</th>
+<th style="text-align: right;">三槽 Error</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>180 / 150 ms</td>
+<td style="text-align: right;">4/5 ×3</td>
+<td style="text-align: right;">1 ×3</td>
+<td style="text-align: right;">0 ×3</td>
+<td style="text-align: right;"><strong>5/5 ×3</strong></td>
+<td style="text-align: right;"><strong>0 ×3</strong></td>
+<td style="text-align: right;">0 ×3</td>
+</tr>
+<tr>
+<td>100 / 100 ms</td>
+<td style="text-align: right;">4/5 ×3</td>
+<td style="text-align: right;">2 ×3</td>
+<td style="text-align: right;">1/0/0</td>
+<td style="text-align: right;">4/5 ×3</td>
+<td style="text-align: right;">1 ×3</td>
+<td style="text-align: right;">0 ×3</td>
+</tr>
+</tbody>
+</table>
+<h3 id="32-sanity">3.2 对齐探针 sanity</h3>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>两槽 180/150</td>
+<td>5/5，0 Error</td>
+</tr>
+<tr>
+<td>三槽 180/150</td>
+<td>5/5，0 Error</td>
+</tr>
+<tr>
+<td>三槽 5 连按 60/60</td>
+<td>5/5，0 Error，使用 slot 0→1→2</td>
+</tr>
+<tr>
+<td>三槽 8 连按 60/60</td>
+<td>8/8 启动，0 Error，但 press→Recording 涨到 370–581 ms</td>
+</tr>
+</tbody>
+</table>
+<p>对齐探针会把实际 gap 拉大，所以两槽也能 5/5；它不能用来证明容量。容量证据看 raw 表。</p>
+<h3 id="33">3.3 现有回归</h3>
+<ul>
+<li><code>voice-ui-tests</code>：23 passed；</li>
+<li><code>voice-ui-broker-tests</code>：7 passed；</li>
+<li><code>ctest --test-dir build/ui</code>：2/2；</li>
+<li><code>cargo test --manifest-path src/capture/Cargo.toml</code>：unit 12 + integration 7 全过；</li>
+<li>ASR <code>cargo build --release --features abi-v4</code>：通过，SONAME <code>.4</code>。</li>
+</ul>
+<h2 id="bug">四、哪些 bug 被修掉</h2>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>触发</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>假 Idle → 下一次 1003</td>
+<td>新会话 start 后旧句柄 idle 快照先到，<code>clearSessionText()</code> 把 <code>m_lastSeq</code> 重置，旧快照被接受</td>
+<td><code>m_awaitingStart[slot]</code> 代际过滤；旧 idle 直接丢弃</td>
+</tr>
+<tr>
+<td>1003 后按 F8 不恢复</td>
+<td><code>1003</code> 映射 <code>Dismiss</code>；<code>startSession()</code> 失败只设 Error、不 cancel 后端</td>
+<td><code>1003</code> 改 <code>Retry</code>；失败走 <code>failSession()</code>，先 cancel</td>
+</tr>
+<tr>
+<td>第三段被静默丢弃</td>
+<td>Finalizing 里按下又很快松手，<code>clearRestartPending()</code> 直接 <code>discardPrearm()</code></td>
+<td>按住 ≥20 ms 保留 pending；旧 final 后 start→stop 交付</td>
+</tr>
+<tr>
+<td>旧 final 串 target</td>
+<td>只有一个 <code>m_deferredTarget</code></td>
+<td>按槽位 <code>QHash&lt;int, TargetTicket&gt;</code> + FIFO 队列</td>
+</tr>
+<tr>
+<td>250 ms 空等</td>
+<td>预连接 65 ms 已完成仍要等 250 ms</td>
+<td>改真实 <code>prewarm_ready</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="_5">五、没解决/有风险</h2>
+<ol>
+<li><strong>100 ms 级 5 连按仍可能丢 1 段</strong>。根因不是槽位，是 UI 主线程忙时 press/release 在队列里被压缩；Controller 看到的按住时长可能只有 20 ms 级。</li>
+<li><strong>最短按住阈值不能再调高</strong>。20 ms 是当前兜底；更精确的做法是 addon 在 release 消息里带上物理 <code>held_ms</code>，Controller 不再用 UI 收包时间估算。</li>
+<li><strong>三槽成本没有量化</strong>。多一条 WS、一套 <code>qwen-asr-snap</code> / <code>lease-watchdog</code> / 会话缓冲；内存和空闲保活成本需要单独测。</li>
+<li><strong>真实物理 F8 / Fcitx5 addon 端到端未复测</strong>。本报告的 broker 探针绕过 addon 的 60 ms 去抖；真实按键路径还需要物理键盘 + 焦点窗口。</li>
+<li><strong>四槽没有做</strong>。如果后续要把 100 ms 档也做到 5/5，先解决物理按住时长上报，再考虑第四槽；单加槽位收益有限。</li>
+</ol>
+<h2 id="_6">六、复跑</h2>
+<pre><code class="language-bash"># 两槽对照（5a1af5d）
+python3 /tmp/rapid_tap_probe.py --segments 5 --gap-ms 180 --hold-ms 150 \
+  --ui /tmp/vs300-base-build/voice-ui
+
+# 三槽
+python3 /tmp/rapid_tap_probe.py --segments 5 --gap-ms 180 --hold-ms 150 \
+  --ui build/ui/voice-ui
+
+# 回归
+cmake --build build/ui -j4
+./build/ui/voice-ui-tests
+./build/ui/voice-ui-broker-tests
+ctest --test-dir build/ui --output-on-failure
+</code></pre>
+</section></main></body></html>
