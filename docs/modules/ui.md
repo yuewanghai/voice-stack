@@ -241,6 +241,7 @@ addon 按键回归（真实 Fcitx5 5.1.12 + X11，目标为 Qt Widgets `QLineEdi
 | 录音中失焦 700 ms 再回原目标 | 宽限到期发 `focus_out`；目标无文本、无 commit |
 | 无语音 6 s | 无提交；累计 `fed_bytes` 从 185948 增到 370916，本次静音新增约 185 KB（约 5.8 s），说明静音也会上传 |
 | 录音中杀 UI | 无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交 |
+| 录音中销毁虚拟麦克风节点 | `voice-ui: error 1014 capture lost`，无提交；目标窗口无文本 |
 
 ### 5.6 真实 ASR + 真实 commit 验证
 
@@ -279,7 +280,22 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 - 密码字段仍走立即 `focus_out`，不进入宽限。
 - 宽限期间松键：addon 直接发 `focus_out`，不向旧 target 发 `release`，避免旧窗口收到半段提交。
 
-`ctest --test-dir build/ui --output-on-failure` 仍为 2/2；`voice-ui-tests` 含 9 个契约用例。
+`ctest --test-dir build/ui --output-on-failure` 仍为 2/2；`voice-ui-tests` 含 10 个契约用例。
+
+### 5.9 拔麦 1014 与热键重试（56732b4）
+
+真实拔麦在 PipeWire 里不一定把流打成 `ERROR`，也可能只变成 `PAUSED` 或干脆不再出 buffer。旧采集层在“已喂过帧、随后无帧”时会一直等到 ASR 租约软到期，UI 只看到“收尾中”，不知道是设备掉了。
+
+`56732b4` 补了两层：
+
+- capture drain 增加 1.2 s 无帧看门狗：`first_fed` 之后连续 1.2 s `ring.peek()==0`，或 `begin` 后 1.2 s 一帧都没喂进去，都置 `active=false` 并 `dispatch({"cmd":"cancel","reason":"capture_lost"})`。ASR 记 1014 并推 `failed` 快照。
+- Controller 的 `dismissError()` 先 `backend->cancel()`，避免 ASR 还停在上一任务、下一次 `begin` 直接拿 1003。`onHotkeyPressed` 在 `Error + Retry + 无待交付文本` 时先复位错误再开新会话；HUD 的“重试”在没有 final 文本时也只复位到 Idle，不再是无动作按钮。
+
+实测（X11 + Fcitx5 5.1.12 + 虚拟 `module-pipe-source`）：
+
+- 录音 1 s 后销毁源节点：约 1.2 s 后出现 `voice-ui: error 1014 capture lost`，目标无新 commit；松键不再向旧 target 提交。
+- 恢复源节点后按 F8：控制器清错并 `asr start dispatch rc=0`，说明热键重试路径成立；但本夹具重载 `module-pipe-source` 后第二次采集仍报 1014，虚拟源不能替代物理 DM30 的热插拔验收。
+- `voice-ui-tests` 新增 `hotkeyRetryAfterCaptureLost`：Mock 推 1014 失败快照后，再按 F8 能进入新 `Recording`，`dispatch_start` 至少 2 次。
 
 ## 6. HUD 实现
 
@@ -399,7 +415,7 @@ signals:
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
 | 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | capture 前加能量/VAD 门控，保留 256 ms pre-roll |
 | 焦点宽限只覆盖单一 X11 目标 | 多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证 | 保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参 |
-| 断网/拔麦恢复未做故障注入 | 1006/1007 重连、1014 热插拔的恢复行为未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入 |
+| 断网/拔麦恢复只做了 1014 注入 | 1014 已能上报并热键重试；1006/1007 跨任务恢复、物理 DM30 热插拔未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入；ASR 当前重连只恢复链路，不恢复旧 task |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
 
 这些缺口不否定当前主路径的价值，但意味着 **5.0.0 正式 tag 不能现在打**。产品级验收仍需物理麦克风 + 真实云端 + 多桌面目标窗口、故障注入和指标复测。
@@ -407,7 +423,7 @@ signals:
 ### 9.1 后续加固优先级
 
 1. **P0 端侧 VAD + 硬会话上限**：静音不上传；超过单次上限强制 `stop`，不依赖租约。
-2. **P0 断网/拔麦恢复**：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。
+2. **P0 断网恢复语义**：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。
 3. **P1 热键可配置 + 冲突检测**：F8 与 OpenLess 等 addon 冲突时能改键。
 4. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
 5. **P1 单实例与打包**：UI 单实例锁、addon 安装/卸载、用户级服务守护。

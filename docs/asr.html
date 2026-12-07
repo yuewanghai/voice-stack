@@ -7,7 +7,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
 .hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
-.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
 .hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
 .tags{margin-top:16px}
 .tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
@@ -44,16 +44,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <header class="hero">
   <h1>ASR 会话核心（5.0）</h1>
   <div class="sub">src/asr 的 ABI、线程、状态机、租约、快照与验收</div>
-  <div class="tags"><span class="tag">ASR</span><span class="tag">ABI 4</span><span class="tag">5.0</span></div>
+  <div class="tags"><span class="tag">ASR/ABI 4/5.0</span></div>
 </header>
 <main class="wrap"><section class="card">
-<hr>
-<p>status: current
-version: 5.0.0-alpha.1
-verified_commit: v5.0.0-alpha.1
-scope: src/asr
-owner: voice-stack</p>
-<hr>
 <h1 id="asr-srcasr">ASR 会话核心（src/asr）</h1>
 <p>本文是 <code>qwen-asr-core</code> 在 voice-stack 5.0 中的唯一权威说明。它描述库的边界、C ABI、线程模型、状态机、租约、快照、错误码与验收口径。旧版《4.0 定稿方案》《开发指导》《现状-流水线与状态机》已归档，只在追溯历史时使用。</p>
 <h2 id="1">1. 定位</h2>
@@ -803,7 +796,7 @@ lease_suspect/hard_count  软/硬租约触发次数
 <li>真云端 13 s 短跑未跨过 Ping 周期，<code>rtt_ms</code> 仍为 0；rtt 由 PingEcho 单测证明。</li>
 <li>44.1 kHz 只测 CPU，未测识别质量。</li>
 <li>热插拔自动恢复、token 刷新、队列高水位暂停策略尚未实现。</li>
-<li>1014 掉线后的语义未定：提示重按还是自动重新 arm（不自动 start）。</li>
+<li>1014 掉线后的语义已定为“UI 提示重按，下一次 F8 新建会话”；不做自动 re-arm/自动 start。采集层在 1.2 s 无帧或 begin 后 1.2 s 无帧时主动 <code>cancel(reason:"capture_lost")</code>。</li>
 </ul>
 <h2 id="14">14. 复用说明</h2>
 <p>本模块可独立复用到其他 Linux 语音项目，只要满足三条：</p>

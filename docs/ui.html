@@ -463,6 +463,10 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <td>录音中杀 UI</td>
 <td>无提交；F8 原样落到目标窗口；UI 重启后 addon 自动重连并可继续提交</td>
 </tr>
+<tr>
+<td>录音中销毁虚拟麦克风节点</td>
+<td><code>voice-ui: error 1014 capture lost</code>，无提交；目标窗口无文本</td>
+</tr>
 </tbody>
 </table>
 <h3 id="56-asr-commit">5.6 真实 ASR + 真实 commit 验证</h3>
@@ -494,7 +498,20 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <li>密码字段仍走立即 <code>focus_out</code>，不进入宽限。</li>
 <li>宽限期间松键：addon 直接发 <code>focus_out</code>，不向旧 target 发 <code>release</code>，避免旧窗口收到半段提交。</li>
 </ul>
-<p><code>ctest --test-dir build/ui --output-on-failure</code> 仍为 2/2；<code>voice-ui-tests</code> 含 9 个契约用例。</p>
+<p><code>ctest --test-dir build/ui --output-on-failure</code> 仍为 2/2；<code>voice-ui-tests</code> 含 10 个契约用例。</p>
+<h3 id="59-1014-56732b4">5.9 拔麦 1014 与热键重试（56732b4）</h3>
+<p>真实拔麦在 PipeWire 里不一定把流打成 <code>ERROR</code>，也可能只变成 <code>PAUSED</code> 或干脆不再出 buffer。旧采集层在“已喂过帧、随后无帧”时会一直等到 ASR 租约软到期，UI 只看到“收尾中”，不知道是设备掉了。</p>
+<p><code>56732b4</code> 补了两层：</p>
+<ul>
+<li>capture drain 增加 1.2 s 无帧看门狗：<code>first_fed</code> 之后连续 1.2 s <code>ring.peek()==0</code>，或 <code>begin</code> 后 1.2 s 一帧都没喂进去，都置 <code>active=false</code> 并 <code>dispatch({"cmd":"cancel","reason":"capture_lost"})</code>。ASR 记 1014 并推 <code>failed</code> 快照。</li>
+<li>Controller 的 <code>dismissError()</code> 先 <code>backend-&gt;cancel()</code>，避免 ASR 还停在上一任务、下一次 <code>begin</code> 直接拿 1003。<code>onHotkeyPressed</code> 在 <code>Error + Retry + 无待交付文本</code> 时先复位错误再开新会话；HUD 的“重试”在没有 final 文本时也只复位到 Idle，不再是无动作按钮。</li>
+</ul>
+<p>实测（X11 + Fcitx5 5.1.12 + 虚拟 <code>module-pipe-source</code>）：</p>
+<ul>
+<li>录音 1 s 后销毁源节点：约 1.2 s 后出现 <code>voice-ui: error 1014 capture lost</code>，目标无新 commit；松键不再向旧 target 提交。</li>
+<li>恢复源节点后按 F8：控制器清错并 <code>asr start dispatch rc=0</code>，说明热键重试路径成立；但本夹具重载 <code>module-pipe-source</code> 后第二次采集仍报 1014，虚拟源不能替代物理 DM30 的热插拔验收。</li>
+<li><code>voice-ui-tests</code> 新增 <code>hotkeyRetryAfterCaptureLost</code>：Mock 推 1014 失败快照后，再按 F8 能进入新 <code>Recording</code>，<code>dispatch_start</code> 至少 2 次。</li>
+</ul>
 <h2 id="6-hud">6. HUD 实现</h2>
 <p>窗口是 760×150 透明 <code>QQuickView</code>，<code>Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus</code>，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。</p>
 <table>
@@ -668,9 +685,9 @@ signals:
 <td>保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参</td>
 </tr>
 <tr>
-<td>断网/拔麦恢复未做故障注入</td>
-<td>1006/1007 重连、1014 热插拔的恢复行为未验收</td>
-<td>断网 3 s、拔插 DM30、服务端 idle 三类注入</td>
+<td>断网/拔麦恢复只做了 1014 注入</td>
+<td>1014 已能上报并热键重试；1006/1007 跨任务恢复、物理 DM30 热插拔未验收</td>
+<td>断网 3 s、拔插 DM30、服务端 idle 三类注入；ASR 当前重连只恢复链路，不恢复旧 task</td>
 </tr>
 <tr>
 <td>打包未定</td>
@@ -683,7 +700,7 @@ signals:
 <h3 id="91">9.1 后续加固优先级</h3>
 <ol>
 <li><strong>P0 端侧 VAD + 硬会话上限</strong>：静音不上传；超过单次上限强制 <code>stop</code>，不依赖租约。</li>
-<li><strong>P0 断网/拔麦恢复</strong>：1006/1007 重连、1014 热插拔自动 re-arm，补故障注入。</li>
+<li><strong>P0 断网恢复语义</strong>：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。</li>
 <li><strong>P1 热键可配置 + 冲突检测</strong>：F8 与 OpenLess 等 addon 冲突时能改键。</li>
 <li><strong>P1 指标闭环</strong>：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。</li>
 <li><strong>P1 单实例与打包</strong>：UI 单实例锁、addon 安装/卸载、用户级服务守护。</li>

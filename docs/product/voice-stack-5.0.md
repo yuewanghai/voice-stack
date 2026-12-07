@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: d30711e
+verified_commit: 56732b4
 scope: product
 ---
 
@@ -9,7 +9,7 @@ scope: product
 
 本文回答三个问题：5.0 交付什么、各模块如何串成一条输入法、验收时看哪些数。ASR 的接口细节在 `docs/modules/asr.md`，采集契约在 `docs/contracts/capture.md`，UI 在 `docs/modules/ui.md`。
 
-**当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+**当前状态**：UI 主路径已提交到 `release/5.0`。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 `InputContext`，通过 Unix socket 把 ticket 送到 UI，最终走 `InputContext::commitString()`。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 `这是一次真实语音输入测试。`。短按 F8 会留下活跃会话的缺陷在 `0655d2a` 修复；`d30711e` 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；`56732b4` 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。测试仍依赖虚拟麦克风和焦点守护脚本，物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
 
 ## 1. 产品定义
 
@@ -31,13 +31,13 @@ scope: product
 - 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
 - 现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。
 
-## 1.1 当前实现状态（d30711e）
+## 1.1 当前实现状态（56732b4）
 
 | 部件 | 状态 | 说明 |
 | --- | --- | --- |
 | ASR | 可用 | ABI 4，9 符号；租约/收尾/错误码已有 |
-| capture | 可用 | ABI 1，8 符号；`begin/end`、`feed_pcm`、stats |
-| UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗 |
+| capture | 可用 | ABI 1，8 符号；`begin/end`、`feed_pcm`、stats；1.2 s 无帧看门狗上报 1014 |
+| UI Controller | 已实现 | 五态、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位 |
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Error |
 | Mock 后端 | 已实现 | 与真实快照同形；可回放失败结果 |
 | 真实 ASR/capture 适配 | 已通过一次组合验证 | `--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
@@ -143,7 +143,7 @@ sequenceDiagram
 | UI 崩溃/事件循环卡死 | 3 s 软告警；4.5 s 硬收尾；6 s 内关链、关麦；当前契约已具备，真实注入待做 |
 | 网络断开 | 库内重连最多 3 次；失败推 1007；UI 提示重试 |
 | 密钥失效 | 1006；不重试；UI 打开设置 |
-| 麦克风拔出 | 1014；采集层关麦；UI 提示重按 |
+| 麦克风拔出 | 1.2 s 无帧 -> 1014；采集层关麦；UI 提示重按，F8 可直接重开 |
 | 云端 300 s 未结束 | 1013；UI 提示分段 |
 | 快照丢帧 | `sync` 重同步；按 `seq` 去重 |
 | 重复 final | 按 `sid` 去重；`ended_seq` 只认领一次 |
@@ -158,7 +158,7 @@ sequenceDiagram
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
-- `./build/ui/voice-ui-tests`：9 个契约用例，全部通过。
+- `./build/ui/voice-ui-tests`：10 个契约用例，全部通过。
 - `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png`：QML 加载无绑定错误，并渲染 760×150 HUD 帧。
 
 ### 6.2 产品级
@@ -194,6 +194,7 @@ sequenceDiagram
 | UI 线程同步 destroy | 退出可能卡 1.5 s | 正式接入时把 destroy 移到后台线程 |
 | 密钥泄露 | 账号风险 | `config/local.env` 隔离；轮换历史密钥 |
 | 焦点宽限只在单一 X11 目标验证 | 多桌面/Wayland 的 FocusIn/Out 时序未知 | 保留 400 ms；多桌面矩阵复测 |
+| 物理 DM30 热插拔未验收 | 虚拟 `module-pipe-source` 重载后第二次采集仍 1014，不能代表真实设备 | 用 DM30 真拔插，确认 1014 后下一次 F8 能正常开麦 |
 | 旧文档误用 | 接口对不上 | `status` 头 + `archive/` 只读 |
 
 ## 8. 版本与发布
@@ -202,6 +203,7 @@ sequenceDiagram
 - `1b8c3a5`：UI 骨架（Controller + Mock + QML + 契约测试），未打新 tag。
 - `29c957a`：Fcitx5 target broker + addon + 真实 `commitString` 主路径；本机 X11/GTK 验证通过，未打新 tag。
 - `d30711e`：Arming 8 s 看门狗 + 400 ms 焦点宽限；真实组合下 150 ms 失焦继续、700 ms 失焦取消，未打新 tag。
+- `56732b4`：采集层 1.2 s 无帧 -> 1014；Controller 错误复位 cancel + F8 重试。真实注入已验证 1014 与重试 begin，物理 DM30 待验，未打新 tag。
 - `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
 发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`，采集 `libqwen_capture.so.1`。

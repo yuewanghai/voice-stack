@@ -315,7 +315,7 @@ lease_suspect/hard_count  软/硬租约触发次数
 - 真云端 13 s 短跑未跨过 Ping 周期，`rtt_ms` 仍为 0；rtt 由 PingEcho 单测证明。
 - 44.1 kHz 只测 CPU，未测识别质量。
 - 热插拔自动恢复、token 刷新、队列高水位暂停策略尚未实现。
-- 1014 掉线后的语义未定：提示重按还是自动重新 arm（不自动 start）。
+- 1014 掉线后的语义已定为“UI 提示重按，下一次 F8 新建会话”；不做自动 re-arm/自动 start。采集层在 1.2 s 无帧或 begin 后 1.2 s 无帧时主动 `cancel(reason:"capture_lost")`。
 
 ## 14. 复用说明
 
