@@ -336,7 +336,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **环形缓冲**：UI 未显式设置 `QWEN_CAPTURE_CFG` 时默认 `ring_ms=8192`、`preroll_ms=256`，给“旧 final + commit + 下一段 run-task”留 8 s；capture 库自身默认仍是 1024，直接调库的调用方不受影响。
 
-**量化工具**：`tools/repress_probe.py` 用 broker 协议拉起 `build/ui/voice-ui`，自动发第一段 press/release、在 `release → press2` 之间等待指定 gap，并解析 `voice-ui: state <name> <epoch_ms>` 与 `voice-ui: prearm <epoch_ms>`。它不做伪双 WS 数字；当前代码没有第二条并发 ASR 任务，只有单任务 + 预开采集。`--no-prearm` 是同一路径的 A/B。
+**量化工具**：`tools/repress_probe.py` 用 broker 协议拉起 `build/ui/voice-ui`，自动发第一段 press/release、在 `release → press2` 之间等待指定 gap，并解析 `voice-ui: state <name> <epoch_ms>` 与 `voice-ui: evt <name> <epoch_ms>`。事件点包括 `press`、`prearm_call`、`capture_prearm_return`、`start_session`、`asr_dispatch_start`、`asr_dispatch_return`、`first_streaming`。它不做伪双 WS 数字；当前代码没有第二条并发 ASR 任务，只有单任务 + 预开采集。`--no-prearm` 是同一路径的 A/B。
 
 ```bash
 # Mock 后端，快速、可重复
@@ -358,12 +358,49 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 | Mock，gap 250 ms，不预开 | 123 ms（116–129，3 次） | 131 ms（123–132，3 次） | 404 ms | 0 | 正常回 Idle |
 | 真实 ASR，gap 250 ms，预开 | 365 ms（321–411，5 次） | 160 ms（133–183，5 次） | 441 ms（413–463，5 次） | 0 | 正常回 Idle |
 | 真实 ASR，gap 250 ms，不预开 | 339 ms（320–359，5 次） | 225 ms（205–424，5 次，含 1 次 424 异常） | 491 ms（476–704，5 次，含 1 次 704 异常） | 0 | 正常回 Idle |
+| 真实 ASR，gap 250 ms，预开（2026-12-08 复测） | 319 ms（313–323，5 次） | 166 ms（161–167，5 次） | — | 0 | 正常回 Idle |
 
 真实日志里预开发生在旧 `Finalizing` 尚未回到 `Idle` 之前（`voice-ui: prearm` 早于旧会话 `state Idle`），说明第二段音频从按下就开始进 ring；不预开时采集要等旧 final 交付后才开始，状态只差约 65 ms（预开 160 ms vs 不预开 225 ms），但被旧收尾吞掉的音频是整个旧 finalize 窗口（约 280 ms）。`gap=60 ms` 的 Mock 路径也测过：仍然 `lost=0`，press2 → Recording 约 214 ms，因为第二段必须等旧 final 完成；这是“延迟换不丢字”的取舍，不是按键被忽略。
 
 **和“原先”比到底差多少**：冷启动一次新会话的 press → Recording 是 365 ms；快速重按的 press2 → Recording 是 160 ms，反而短 205 ms，因为采集在按下时已经预开，旧 final 交付与采集建立重叠。但从松键算起，第二段 441 ms 才进入 Recording，比冷启动 365 ms 多 76 ms；这 76 ms 里包含用户自己留的 250 ms 间隔和旧会话约 280 ms 收尾。若走旧行为——等旧会话回 Idle 再重新按一次——按本机数据约为 `389 ms（release→Idle）+ 365 ms（cold press）= 754 ms`；新路径 441 ms，少约 313 ms。结论：不是快速重按“多花”了延迟，而是把原本会丢掉第二段的路，改成了 441 ms 内接上、且从按下就开始收音频。
 
 `voice-ui-tests` 新增 `pressDuringFinalizingRestartsAfterFinal`、`releaseDuringFinalizingDoesNotStart`、`pressDuringFinalizingWaitsForDelivery`、`pressDuringFinalizingKeepsOldTarget`；当前 21 passed。`pressDuringFinalizingKeepsOldTarget` 用延迟交付验证旧 final 只投旧 `mock-editor`、新会话才投 `new-editor`。
+
+### 5.12 166 ms 的分段预算与双 WebSocket 判定
+
+复测 5 次真实 ASR、gap 250 ms、预开采集，press2 → Recording 中位 166 ms。把这段拆开：
+
+| 分段 | 中位 | 占总延迟 | 说明 |
+| --- | --- | --- | --- |
+| broker 送 press → Controller 收到 | 1 ms | <1% | Unix socket + 事件循环，不是瓶颈 |
+| press2 → `prearm_call` | 0 ms | 0% | 同步调用，立即开始建 PipeWire 流 |
+| `capture_prearm_return` | 23 ms | 与旧 final 并行 | 预开采集在这段时间完成，不额外叠加到总延迟 |
+| press2 → 旧会话回 `Idle` | 113 ms | 68% | 旧 final 等待 + commit 收尾；第二段必须等它让出单 ASR 句柄 |
+| `Idle` → `start_session` | 1 ms | <1% | 状态机排队开销 |
+| `Idle` → `asr_dispatch_start` | 0 ms | 0% | 立即发 `start` |
+| `dispatch(start)` → 首帧 `streaming` | 51 ms | 31% | 复用已有 WS，只发 `run-task` 并等 `task-started` |
+
+结论很明确：**当前 166 ms 里，68% 是在等旧 final 让出单 ASR 句柄，31% 才是新任务启动；握手不在热路径里。** 当前 ASR 句柄在旧任务 `finish` 后仍保留 WS，第二段 `dispatch → streaming` 只要 51 ms；如果每次都在按下时新建 WS，独立探针实测是 157 ms 握手 + 52 ms `run-task → task-started`，合计 210 ms，比现在的 166 ms 更差。
+
+独立 ASR WS 基准 `tools/asr_ws_probe.py` 不经过 UI 和 `qwen_asr` 库，直接按 DashScope duplex 协议测控制面。2026-12-08 本机 5 次：
+
+| 路径 | 握手 | `run-task → task-started` | 说明 |
+| --- | --- | --- | --- |
+| 冷启动新建 WS | 157 ms | 52 ms | 按下才建链，合计约 210 ms |
+| 预连接、未 `run-task` | 160 ms（可提前做） | 52 ms | 按下时只剩 `run-task` |
+| 热备：A 运行中预连接 B | B 握手 160 ms | B `run-task` 52 ms | B 在 A 收尾后可直接启动 |
+| 预连接且已 `run-task` | 160 ms | 0（任务已就绪） | 按下后才喂音，3 次首字 308–313 ms；空闲任务占配额 |
+
+预连接的空闲 WS 在本机保持 10 s 仍可用，`run-task` 后仍在 44–54 ms 内回 `task-started`；这说明“提前握手、按下再 `run-task`”在协议层可行。但“提前 `run-task`”会让云端任务在用户开口前就计费/占配额，而且 partial、commit、取消都要处理双任务，不适合默认路径。
+
+**判定**：
+
+- **双 WebSocket 方案 A（两条连接，第二条只预连接，不预 `run-task`）值得做。** 它能把 113 ms 的旧 final 等待从热路径移走，按下后只剩 52 ms 左右的 `run-task → task-started`；叠加 23 ms 预开采集（可并行）后，press2 → Recording 预计 50–70 ms，比现在少约 100 ms。收益来自“旧 final 与新会话解耦”，不是省握手。
+- **方案 B（第二条已 `run-task`、持续喂静音）不建议做默认。** 它能再省 52 ms，但空闲任务一直计费、占配额，还会引入 partial 重复、commit 串行、取消隔离和空闲超时；为了几十毫秒不值得。
+- **“按下时新建 WS”不应做。** 210 ms > 166 ms，是负收益。
+- 双 WS A 不修复按键丢失（已由 `m_restartPending` 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。
+
+若后续实现 A，Controller 需要：两条 ASR 句柄、A 运行中预连接 B、press2 时 B `dispatch(start)`、B 的 ticket 独立快照、旧 final 与新 partial 分路、commit 串行队列、B 长时间空闲的回收策略。当前没有改这些代码；本轮只加了观测点和两个基准脚本。
 
 ## 6. HUD 实现
 

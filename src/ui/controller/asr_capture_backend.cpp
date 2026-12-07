@@ -1,6 +1,7 @@
 #include "asr_capture_backend.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -162,7 +163,9 @@ int AsrCaptureBackend::beginSession()
     if (m_prearmed) {
         m_prearmed = false;
         const QByteArray start = startCommand();
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
         const int rc = qwen_asr_dispatch(m_asr, start.constData(), static_cast<size_t>(start.size()));
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
         qInfo("voice-ui: asr start dispatch rc=%d (prearmed)", rc);
         if (rc != 0) {
             qwen_capture_end(m_capture);
@@ -172,14 +175,18 @@ int AsrCaptureBackend::beginSession()
         return 0;
     }
 
+    qInfo().noquote() << "voice-ui: evt capture_begin_call" << QDateTime::currentMSecsSinceEpoch();
     int rc = qwen_capture_begin(m_capture, "ui-session");
+    qInfo().noquote() << "voice-ui: evt capture_begin_return" << QDateTime::currentMSecsSinceEpoch();
     if (rc != 0) {
         qWarning("voice-ui: capture_begin failed rc=%d", rc);
         return rc;
     }
 
     const QByteArray start = startCommand();
+    qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
     rc = qwen_asr_dispatch(m_asr, start.constData(), static_cast<size_t>(start.size()));
+    qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
     qInfo("voice-ui: asr start dispatch rc=%d", rc);
     if (rc != 0) {
         qwen_capture_end(m_capture);
@@ -199,7 +206,9 @@ int AsrCaptureBackend::prearmSession()
         return 0;
     }
 
+    qInfo().noquote() << "voice-ui: evt capture_prearm_begin" << QDateTime::currentMSecsSinceEpoch();
     const int rc = qwen_capture_begin(m_capture, "ui-session-prearm");
+    qInfo().noquote() << "voice-ui: evt capture_prearm_return" << QDateTime::currentMSecsSinceEpoch();
     if (rc != 0) {
         qWarning("voice-ui: capture prearm failed rc=%d", rc);
         return rc;

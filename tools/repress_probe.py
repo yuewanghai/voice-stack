@@ -29,7 +29,10 @@ import time
 from pathlib import Path
 
 STATE_RE = re.compile(r"voice-ui: state\s+(\w+)\s+(\d+)")
-PREARM_RE = re.compile(r"voice-ui: prearm\s+(\d+)")
+EVT_RE = re.compile(r"voice-ui: evt\s+(\w+)\s+(\d+)")
+
+def evt_times(log: str, name: str) -> list[int]:
+    return [int(m.group(2)) for m in EVT_RE.finditer(log) if m.group(1) == name]
 
 
 def iso_now() -> str:
@@ -186,8 +189,32 @@ def run_once(ui_cmd: list[str], env: dict[str, str], gap_ms: int, hold_ms: int, 
             t_idle = 0
 
         events = probe.state_events()
-        prearms = [int(m.group(1)) for m in PREARM_RE.finditer(
-            log_path.read_text(encoding="utf-8", errors="replace"))]
+        log_text = log_path.read_text(encoding="utf-8", errors="replace")
+
+        def first_evt(name: str, since: int) -> int:
+            vals = [t for t in evt_times(log_text, name) if t >= since]
+            return vals[0] if vals else 0
+
+        def first_state(name: str, since: int) -> int:
+            vals = [t for n, t in events if n == name and t >= since]
+            return vals[0] if vals else 0
+
+        # 只取第二次按下之后的链路事件，避免混入第一次会话。
+        e_press2 = first_evt("press", t_press2)
+        e_prearm_call = first_evt("prearm_call", t_press2)
+        e_capture_prearm = first_evt("capture_prearm_return", t_press2)
+        e_start = first_evt("start_session", t_press2)
+        e_dispatch = first_evt("asr_dispatch_start", t_press2)
+        e_dispatch_ret = first_evt("asr_dispatch_return", t_press2)
+        e_streaming = first_evt("first_streaming", t_press2)
+        e_partial = first_evt("first_partial", t_press2)
+        old_idle = first_state("Idle", t_release)
+        if not lost and t_recording2 and old_idle > t_recording2:
+            old_idle = 0
+
+        def delta(a: int, b: int):
+            return (a - b) if a and b else None
+
         return {
             "gap_ms": gap_ms,
             "press1_to_recording_ms": t_recording1 - t_press1,
@@ -196,8 +223,20 @@ def run_once(ui_cmd: list[str], env: dict[str, str], gap_ms: int, hold_ms: int, 
             "press2_to_recording_ms": (t_recording2 - t_press2) if not lost else None,
             "release_to_recording2_ms": (t_recording2 - t_release) if not lost else None,
             "lost": lost,
-            "prearm": any(ts >= t_press2 for ts in prearms),
+            "prearm": bool(e_prearm_call and e_capture_prearm),
             "press2_to_idle_ms": (t_idle - t_press2) if t_idle else None,
+            # 分段：按下 -> 预开采集 -> 旧 final 回 Idle -> start_session -> dispatch -> 首帧 streaming
+            "broker_to_controller_press_ms": delta(e_press2, t_press2),
+            "press2_to_prearm_call_ms": delta(e_prearm_call, e_press2),
+            "prearm_capture_begin_ms": delta(e_capture_prearm, e_prearm_call),
+            "press2_to_old_idle_ms": delta(old_idle, e_press2) if old_idle >= e_press2 else None,
+            "old_final_wait_ms": delta(old_idle, e_press2) if old_idle >= e_press2 else 0,
+            "old_idle_to_start_session_ms": delta(e_start, old_idle) if old_idle else None,
+            "start_session_to_dispatch_ms": delta(e_dispatch, e_start),
+            "dispatch_call_ms": delta(e_dispatch_ret, e_dispatch),
+            "dispatch_to_first_streaming_ms": delta(e_streaming, e_dispatch),
+            "first_streaming_to_recording_ms": delta(t_recording2, e_streaming) if not lost else None,
+            "press2_to_first_partial_ms": delta(e_partial, e_press2),
             "states": events,
         }
     finally:
@@ -250,6 +289,24 @@ def main() -> int:
                     vals_sorted[len(vals_sorted) // 2]
                     - cold_sorted[len(cold_sorted) // 2]
                 ),
+                "segments_median_ms": {
+                    k: sorted([r[k] for r in rows if r.get(k) is not None])[
+                        len([r for r in rows if r.get(k) is not None]) // 2
+                    ]
+                    for k in (
+                        "broker_to_controller_press_ms",
+                        "press2_to_prearm_call_ms",
+                        "prearm_capture_begin_ms",
+                        "old_final_wait_ms",
+                        "old_idle_to_start_session_ms",
+                        "start_session_to_dispatch_ms",
+                        "dispatch_call_ms",
+                        "dispatch_to_first_streaming_ms",
+                        "first_streaming_to_recording_ms",
+                        "press2_to_first_partial_ms",
+                    )
+                    if any(r.get(k) is not None for r in rows)
+                },
             }, ensure_ascii=False))
     return 0
 

@@ -1,5 +1,6 @@
 #include "mock_backend.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -52,10 +53,16 @@ int MockBackend::beginSession()
     }
     if (m_prearmed) {
         logCall(QStringLiteral("dispatch_start"));
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
         m_prearmed = false;
     } else {
         logCall(QStringLiteral("capture_begin"));
+        qInfo().noquote() << "voice-ui: evt capture_begin_call" << QDateTime::currentMSecsSinceEpoch();
+        qInfo().noquote() << "voice-ui: evt capture_begin_return" << QDateTime::currentMSecsSinceEpoch();
         logCall(QStringLiteral("dispatch_start"));
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
+        qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
     }
     m_active = true;
     m_cancelPending = false;
@@ -79,6 +86,8 @@ int MockBackend::prearmSession()
         return 0;
     }
     logCall(QStringLiteral("capture_arm"));
+    qInfo().noquote() << "voice-ui: evt capture_prearm_begin" << QDateTime::currentMSecsSinceEpoch();
+    qInfo().noquote() << "voice-ui: evt capture_prearm_return" << QDateTime::currentMSecsSinceEpoch();
     m_prearmed = true;
     return 0;
 }

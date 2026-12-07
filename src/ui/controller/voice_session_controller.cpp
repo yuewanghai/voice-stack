@@ -108,6 +108,7 @@ void VoiceSessionController::setMockTarget(const QString &appId, bool sensitive,
 void VoiceSessionController::onHotkeyPressed()
 {
     m_keyDown = true;
+    qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch();
     // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
     if (m_state == SessionState::Cancelling) {
         m_restartPending = true;
@@ -121,7 +122,7 @@ void VoiceSessionController::onHotkeyPressed()
         // 先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
         // 旧 final/commit 完成后再 dispatch(start)，不丢第二段开头。
         if (m_prearmEnabled && m_backend) {
-            qInfo().noquote() << "voice-ui: prearm"
+            qInfo().noquote() << "voice-ui: evt prearm_call"
                               << QDateTime::currentMSecsSinceEpoch();
             const int rc = m_backend->prearmSession();
             if (rc != 0) {
@@ -160,6 +161,7 @@ void VoiceSessionController::startSession()
     clearError();
     m_finished = false;
     setState(SessionState::Arming);
+    qInfo().noquote() << "voice-ui: evt start_session" << QDateTime::currentMSecsSinceEpoch();
 
     const int rc = m_backend->beginSession();
     if (rc != 0) {
@@ -528,6 +530,9 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
     if (!composing.isEmpty()) {
         const QString text = composing.value(QStringLiteral("text")).toString();
         if (!text.isEmpty() && text != m_partialText) {
+            if (m_partialText.isEmpty()) {
+                qInfo().noquote() << "voice-ui: evt first_partial" << QDateTime::currentMSecsSinceEpoch();
+            }
             m_partialText = text;
             emit partialChanged();
         }
@@ -564,6 +569,10 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
     }
     if (asrState == QStringLiteral("streaming")) {
         m_armingTimer.stop();
+        if (m_state == SessionState::Arming) {
+            qInfo().noquote() << "voice-ui: evt first_streaming"
+                              << QDateTime::currentMSecsSinceEpoch();
+        }
         if (m_state == SessionState::Arming || m_state == SessionState::Recording) {
             setState(SessionState::Recording);
         }
