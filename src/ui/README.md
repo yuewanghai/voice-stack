@@ -36,6 +36,9 @@ cmake --build build/ui -j4
 
 # 无窗口环境冒烟；有桌面时直接运行会弹出底部胶囊
 QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo
+
+# 渲染一帧 HUD 到 PNG 后退出（用于文档/回归对比）
+QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo --snapshot /tmp/voice-ui-hud.png
 ```
 
 `--demo` 会在启动后 0.6 s 模拟按下、4.2 s 模拟松开，便于观察 Arming → Recording → Finalizing → Idle 的完整链路。

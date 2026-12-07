@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QCommandLineParser>
 #include <QGuiApplication>
+#include <QImage>
 #include <QQmlContext>
 #include <QQuickView>
 #include <QScreen>
@@ -33,8 +34,12 @@ int main(int argc, char *argv[])
                                   QStringLiteral("启动后自动跑一次录音/收尾演示"));
     QCommandLineOption realOption(QStringLiteral("real"),
                                   QStringLiteral("使用真实 ASR/capture C ABI（需要 libqwen_* 与凭据）"));
+    QCommandLineOption snapshotOption(QStringLiteral("snapshot"),
+                                      QStringLiteral("渲染一帧到 PNG 后退出"),
+                                      QStringLiteral("path"));
     parser.addOption(demoOption);
     parser.addOption(realOption);
+    parser.addOption(snapshotOption);
     parser.process(app);
 
     std::unique_ptr<VoiceBackend> backend;
@@ -81,6 +86,22 @@ int main(int argc, char *argv[])
     if (parser.isSet(demoOption)) {
         QTimer::singleShot(600, &controller, &VoiceSessionController::onHotkeyPressed);
         QTimer::singleShot(4200, &controller, &VoiceSessionController::onHotkeyReleased);
+    }
+
+    if (parser.isSet(snapshotOption)) {
+        const QString path = parser.value(snapshotOption);
+        QTimer::singleShot(1500, &view, [&view, &app, path]() {
+            const QImage image = view.grabWindow();
+            if (image.isNull()) {
+                qWarning("voice-ui: snapshot is null");
+            } else if (!image.save(path)) {
+                qWarning("voice-ui: cannot save snapshot %s", qPrintable(path));
+            } else {
+                qInfo("voice-ui: snapshot saved %s (%dx%d)", qPrintable(path),
+                      image.width(), image.height());
+            }
+            app.quit();
+        });
     }
 
     return app.exec();
