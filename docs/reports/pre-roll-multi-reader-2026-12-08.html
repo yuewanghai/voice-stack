@@ -210,6 +210,15 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li>重叠：<code>一个报表</code>，4 个字符；占旧 tail 50%，占新句 16.7%。</li>
 </ul>
 <p>这正好是“旧尾字保留”与“新句重复”的冲突：旧 cursor 保住了 tail，但新 cursor 的 pre-roll 又把同一段话带进来。</p>
+<h3 id="311-tail-256-pre-roll-256">3.1.1 按 tail 256 / pre-roll 256 精确复测</h3>
+<p>把窗口改成用户提出的默认组合：<code>tail=256 ms</code>、<code>pre-roll=256 ms</code>、<code>press gap=60 ms</code>。</p>
+<ul>
+<li>旧 tail：<code>数据库的一个报表。</code></li>
+<li>新句开头：<code>报表，那么我们应该把它的权限设计为。读取的时候是。</code></li>
+<li>重叠：<code>报表</code>，2 个字符；占旧 tail 25%，占新句 9.1%。</li>
+</ul>
+<p>把 <code>tail</code> 改成 0 ms 和 128 ms 再跑，旧 tail 的转写文本仍然是 <code>数据库的一个报表。</code>。原因是 ASR 的 final 不以“tail 音频截止点”为句边界，它会把整句回退到句首；<code>tail</code> 只控制喂给 ASR 的音频长度，不控制 ASR 输出的文本起点。因此“第一句按 tail、第二句按 pre”并不能保证两段文本不重叠。</p>
+<p>在时间上，旧 tail 与新 pre-roll 的重叠至少是 <code>pre-roll - press_gap</code>。本例 <code>256 - 60 = 196 ms</code>，足够包含“报表”两个音节；如果旧 tail 还带 256 ms，重叠窗口更大。这个重叠是窗口定义本身带来的，不是润色产生的。</p>
 <h3 id="32-08d2b1d0wav">3.2 <code>08d2b1d0...wav</code></h3>
 <ul>
 <li>旧 tail：<code>对。</code></li>
@@ -244,18 +253,20 @@ PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH
 <li>不建议为了 pre-roll 把 ring 缩到 1024 ms 以下；8192 ms 只占 256 KB，保留余量更稳。</li>
 </ol>
 <h3 id="52-multi-reader">5.2 multi-reader</h3>
-<p><strong>不建议先做“裸双 cursor”。</strong> 双 cursor 的资源成本很低，但文本重复是用户可见的回归。要上 multi-reader，至少要先定其中一种策略：</p>
+<p><strong>“旧 tail + 新 pre-roll”分工本身是对的，但它不产生互斥窗口。</strong> 精确 256/256 复测只重复 2 个字“报表”，严重度低于 512 ms pre-roll 时的 4 个字；如果产品能接受一个词级重复，裸双 cursor 不是绝对不可行。是否直接上，取决于 5–10 条录音上的最大重复长度，而不是单条结果。</p>
+<p><strong>“各自独立 WebSocket、各自润色”不能当作去重机制。</strong> 两个 ASR 任务互相看不到对方的 final；润色只会让措辞更自然，不会删除另一条连接已经提交的相同音节。实测里旧 final <code>数据库的一个报表。</code> 和新 final <code>报表，那么……</code> 都是独立生成的，Controller 仍会先交付旧 final、再交付新 final，重复因此可见。</p>
+<p>可选策略：</p>
 <ul>
-<li><strong>文本层去重</strong>：旧 tail 与新句做最长公共子串/词级重叠检测，重复部分只保留一份；实现简单，但跨句边界容易误删。</li>
-<li><strong>时间层切割</strong>：旧 cursor 只读到 <code>press</code> 为止，新 cursor 从 <code>press - preroll</code> 开始；保留旧 tail 到按键时刻，但不把 press 之后的音频给旧 ASR。这样重复窗口变小，仍可能有边界重叠。</li>
-<li><strong>单 cursor 延迟接管</strong>：旧 cursor 继续读到 <code>press</code>，新会话从 <code>press</code> 开始，不做 pre-roll 回捞；代价是新句开头可能缺字，等于回到当前问题。</li>
-<li><strong>先不做</strong>：保持单 cursor，优先保新句开头；旧 tail 截断作为已知取舍。</li>
+<li><strong>接受小重叠</strong>：把 <code>tail</code> 和 <code>pre-roll</code> 都控制到 256 ms，重复通常是一个词；先跑 5–10 条录音统计最大重复字符数，再定可接受阈值。</li>
+<li><strong>文本层裁剪</strong>：新 final 提交前，与上一条已提交文本做后缀/前缀最长匹配；命中则裁掉新 final 的重复前缀。实现简单，但跨句边界可能误删，需要保守阈值（例如至少 2 个连续汉字）。</li>
+<li><strong>时间层切割</strong>：旧 cursor 只读到 <code>press</code>，新 cursor 从 <code>press - preroll</code> 开始；重叠窗口变成 <code>max(0, preroll - gap)</code>，仍然存在，只是更短。</li>
+<li><strong>单 cursor 延迟接管</strong>：旧 cursor 读到 <code>press</code>，新会话从 <code>press</code> 开始；没有 pre-roll 回捞，代价是新句开头可能缺字，等于回到当前问题。</li>
 </ul>
-<p>从这次数据看，<strong>“时间层切割 + 文本层去重”比“裸双 cursor”更可控</strong>。但这两步都需要逐段文本验收，不能只看启动计数。</p>
+<p>我的判断从“先别做裸双 cursor”调整为：<strong>先按 256/256 跑 5–10 条真实录音；如果最大重复不超过一个词，可以接受裸双 cursor 并上线观察；如果出现整句级重复，再加文本层裁剪。</strong> 不需要为了“润色”额外设计一套跨 WebSocket 的文本合并协议。</p>
 <h3 id="53">5.3 现在不该做的</h3>
 <ul>
-<li>不要因为资源便宜就直接开双 cursor；重复文本比截断更容易被用户感知。</li>
-<li>不要用单条 TTS 的结果定 pre-roll 默认值；TTS 的起始音节和真实录音差异明显。</li>
+<li>不要把“各自润色”当成去重；它不会消除跨会话重复。</li>
+<li>不要用单条 TTS 的结果定 <code>preroll_ms</code> 默认值；TTS 的起始音节和真实录音差异明显。</li>
 <li>不要把 <code>pw-record</code> 的 10.4 MB 当成 <code>qwen_capture</code> 的最终内存；它只是数量级参考。</li>
 <li>不要在 <code>task-started</code> 前提前发音频；这次没有验证协议接受度，仍按现有保守实现。</li>
 </ul>
