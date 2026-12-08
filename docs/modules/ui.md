@@ -323,7 +323,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **commit 已发出后的取消**：`m_deliveryInFlight=true` 时 `onCancel/onFocusOut` 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 `Inserted/OutcomeUnknown`。
 
-**设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
+**设置入口**：1006/2001/2002 映射 `ErrorAction::OpenSettings`。`VoiceSessionController::openSettings()` 优先查找 `VOICE_STACK_SETTINGS_BIN`、`PATH` 中的 `voice-stack-settings`、与 `voice-ui` 同目录的开发构建，最后回退 `/usr/local/bin/voice-stack-settings`；启动成功后按钮再 `dismissError()`。设置程序独立进程，不和胶囊抢焦点。
 
 回归：`voice-ui-tests` 24 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 9 passed（含 `escapeCancelFlow`、`staleCancelDoesNotKillNewSession`）；HUD mask、单实例和取消点击已在本机 X11 上验证。
 
@@ -467,18 +467,20 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 | 主题 | 入口 | 视觉 |
 | --- | --- | --- |
-| `classic` | 默认 | 白底细边、状态点、12 格电平 |
-| `ribbon` | `--capsule-theme ribbon` 或 `VOICE_UI_CAPSULE_THEME=ribbon` | 磨砂白长胶囊、蓝青连续波形 |
-| `aurora` | `--capsule-theme aurora` 或 `VOICE_UI_CAPSULE_THEME=aurora` | 浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱 |
+| `classic` | 默认（`settings.json` 未配置） | 白底细边、状态点、12 格电平 |
+| `ribbon` | 设置 UI、`--capsule-theme ribbon` 或 `VOICE_UI_CAPSULE_THEME=ribbon` | 磨砂白长胶囊、蓝青连续波形 |
+| `aurora` | 设置 UI、`--capsule-theme aurora` 或 `VOICE_UI_CAPSULE_THEME=aurora` | 浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱 |
 
-三套主题只做视图，不复制状态机；非法主题值回退 `classic`。
+三套主题只做视图，不复制状态机；非法主题值回退 `classic`。主题持久化在 `~/.config/voice-stack/settings.json`，优先级为命令行 > 环境变量 > 设置文件 > `classic`。
+
+**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。
 
 细节：
 
 - 宽度/高度用 140 ms `OutCubic` 动画，避免状态切换跳动。
 - 12 格电平按 `level` 0–12 填色；未达到的格子用 `#E5E7EB`。
 - partial 单行 `elide: Text.ElideRight`，不滚动、不换行。
-- 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示“知道了”（设置页未实现，只关闭错误），其他显示关闭/知道了。
+- 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示“设置”并启动 `voice-stack-settings`，其他显示关闭/知道了。
 - `Arming/Recording` 时按 Esc 取消；`Finalizing` 不响应新的取消，避免 final 已产生后误取消。
 - 底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。
 - `Idle/Disabled` 时胶囊整体隐藏，mask 缩成 1×1；窗口仍保留，便于下次按下立即显示。
@@ -609,7 +611,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
 | 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | 用户已决定 5.0 不做 VAD 门控；只保留旁路能量/静音观测，不切音频、不替代服务端降噪。若后续要做，先以只读指标验证收益 |
-| 设置页未实现 | 1006/2001/2002 只能提示“知道了”，用户仍需自己去改环境变量或系统设备 | 做最小设置页：API Key、输入设备、热键；在此之前不把按钮伪装成设置入口 |
+| 设置 UI 仍缺输入设备与热键 | 主题/Key/Endpoint/状态/重启已可用；设备选择和热键修改仍需 CLI 或环境变量 | 在现有 `voice-stack-settings` 上追加设备枚举与热键冲突检测 |
 | 焦点宽限只覆盖单一 X11 目标 | 多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证 | 保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参 |
 | 断网/拔麦恢复只做了 1014 注入 | 1014 已能上报并热键重试；1006/1007 跨任务恢复、物理 DM30 热插拔未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入；ASR 当前重连只恢复链路，不恢复旧 task |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
@@ -619,7 +621,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 ### 9.1 后续加固优先级
 
 1. **P0 断网恢复语义**：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。
-2. **P1 设置页**：API Key、输入设备、热键的最小可操作入口；在此之前错误动作只做“知道了”。
+2. **P1 设置页后续**：主题、API Key、Endpoint、状态与重启已落地；输入设备枚举和热键修改仍需补。
 3. **P1 热键可配置 + 冲突检测**：F8 与 OpenLess 等 addon 冲突时能改键。
 4. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
 5. **P1 打包与守护**：addon 安装/卸载、用户级服务守护；UI 单实例已落地，剩余是分发和自启动。

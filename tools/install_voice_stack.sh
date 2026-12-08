@@ -102,7 +102,7 @@ fi
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
     echo "重新配置并构建 voice-ui..."
     cmake -S "$ROOT/src/ui" -B "$ROOT/build/ui" >/dev/null
-    cmake --build "$ROOT/build/ui" --target voice-ui -j"$(nproc)"
+    cmake --build "$ROOT/build/ui" --target voice-ui voice-stack-settings -j"$(nproc)"
 fi
 
 BINDIR="$PREFIX/bin"
@@ -128,10 +128,14 @@ for script in voice-stack-ui voice-stack-config voice-stack-status voice-stack-a
 done
 
 tmp_config_desktop="$(mktemp)"
+tmp_settings_desktop="$(mktemp)"
 sed "s|@CONFIG_BIN@|$BINDIR/voice-stack-config|g" \
     "$ROOT/packaging/voice-stack-config.desktop" > "$tmp_config_desktop"
+sed "s|@SETTINGS_BIN@|$BINDIR/voice-stack-settings|g" \
+    "$ROOT/packaging/voice-stack-settings.desktop" > "$tmp_settings_desktop"
 "${SUDO[@]}" install -m 0644 "$tmp_config_desktop" "$APPDIR/voice-stack-config.desktop"
-rm -f "$tmp_config_desktop"
+"${SUDO[@]}" install -m 0644 "$tmp_settings_desktop" "$APPDIR/voice-stack-settings.desktop"
+rm -f "$tmp_config_desktop" "$tmp_settings_desktop"
 
 if [[ "$WITH_AUTOSTART" -eq 1 ]]; then
     if [[ "$SYSTEM" -eq 1 ]]; then
@@ -166,7 +170,9 @@ echo "  UI:      $BINDIR/voice-stack-ui"
 echo "  运行库:  $LIBDIR"
 echo "  状态:    $BINDIR/voice-stack-status"
 echo "  配置:    $BINDIR/voice-stack-config"
+echo "  设置:    $BINDIR/voice-stack-settings"
 echo "  配置入口: $APPDIR/voice-stack-config.desktop"
+echo "  设置入口: $APPDIR/voice-stack-settings.desktop"
 if [[ "$WITH_AUTOSTART" -eq 1 ]]; then
     echo "  自启动:  ${AUTOSTART_DIR}/voice-stack-ui.desktop"
     echo "  unit:    ${UNIT_DIR}/voice-stack-ui.service"

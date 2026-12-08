@@ -4,8 +4,12 @@
 #include "broker/target_broker_server.h"
 #include "threaded_text_delivery.h"
 
+#include <QCoreApplication>
 #include <QDebug>
+#include <QFileInfo>
 #include <QMetaObject>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QThread>
 
 namespace voice::ui {
@@ -380,6 +384,29 @@ void VoiceSessionController::dismissError()
             core->dismissError();
         }
     });
+}
+
+bool VoiceSessionController::openSettings()
+{
+    QString binary = qEnvironmentVariable("VOICE_STACK_SETTINGS_BIN");
+    if (binary.isEmpty() || !QFileInfo::exists(binary))
+        binary = QStandardPaths::findExecutable(QStringLiteral("voice-stack-settings"));
+    if (binary.isEmpty()) {
+        const QString besideApp = QCoreApplication::applicationDirPath()
+                                  + QStringLiteral("/voice-stack-settings");
+        if (QFileInfo::exists(besideApp))
+            binary = besideApp;
+    }
+    if (binary.isEmpty()) {
+        const QString installed = QStringLiteral("/usr/local/bin/voice-stack-settings");
+        if (QFileInfo::exists(installed))
+            binary = installed;
+    }
+    if (binary.isEmpty()) {
+        qWarning("voice-ui: voice-stack-settings not found");
+        return false;
+    }
+    return QProcess::startDetached(binary, {});
 }
 
 void VoiceSessionController::setArmingTimeoutMs(int ms)

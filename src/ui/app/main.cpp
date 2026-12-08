@@ -19,6 +19,9 @@
 
 #include <QCommandLineOption>
 #include <QDebug>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QCommandLineParser>
 #include <QDir>
 #include <QGuiApplication>
@@ -39,6 +42,21 @@
 #include <memory>
 
 using namespace voice::ui;
+
+namespace {
+QString settingsTheme()
+{
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    QFile file((root.isEmpty() ? QDir::homePath() + QStringLiteral("/.config") : root)
+               + QStringLiteral("/voice-stack/settings.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    return doc.isObject()
+               ? doc.object().value(QStringLiteral("theme")).toString()
+               : QString();
+}
+} // namespace
 
 int main(int argc, char *argv[])
 {
@@ -157,9 +175,16 @@ int main(int argc, char *argv[])
                   | Qt::WindowDoesNotAcceptFocus);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.rootContext()->setContextProperty(QStringLiteral("voiceController"), &controller);
-    QString capsuleTheme = parser.isSet(capsuleThemeOption)
-                               ? parser.value(capsuleThemeOption)
-                               : qEnvironmentVariable("VOICE_UI_CAPSULE_THEME", "classic");
+    QString capsuleTheme;
+    if (parser.isSet(capsuleThemeOption)) {
+        capsuleTheme = parser.value(capsuleThemeOption);
+    } else {
+        capsuleTheme = qEnvironmentVariable("VOICE_UI_CAPSULE_THEME");
+        if (capsuleTheme.isEmpty())
+            capsuleTheme = settingsTheme();
+        if (capsuleTheme.isEmpty())
+            capsuleTheme = QStringLiteral("classic");
+    }
     if (capsuleTheme != QStringLiteral("classic")
         && capsuleTheme != QStringLiteral("ribbon")
         && capsuleTheme != QStringLiteral("aurora")) {

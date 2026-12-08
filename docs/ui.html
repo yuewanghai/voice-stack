@@ -112,7 +112,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <tr>
 <td>契约测试</td>
 <td>QtTest 49 passed（UI 35 + broker 7 + snapshot 7）</td>
-<td><code>src/ui/tests/ui_contract_test.cpp</code>、<code>broker_test.cpp</code></td>
+<td><code>src/ui/tests/</code></td>
 </tr>
 </tbody>
 </table>
@@ -370,6 +370,12 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <td>焦点离开/敏感切换/断开</td>
 </tr>
 <tr>
+<td>addon → UI</td>
+<td><code>cancel</code></td>
+<td><code>ticket_id</code></td>
+<td>录音中按 Esc；Core 校验 ticket 后取消</td>
+</tr>
+<tr>
 <td>UI → addon</td>
 <td><code>commit</code></td>
 <td><code>request_id/ticket_id/focus_epoch/text</code></td>
@@ -490,7 +496,7 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <li><code>capture-stats</code>：<code>fed_bytes=185948</code>、<code>rejected_bytes=0</code>、<code>dropped_bytes=0</code>、<code>xruns=0</code>、<code>neg_rate=48000</code>。</li>
 <li>测试期间用 50 ms 焦点守护把焦点固定在目标窗口，焦点变化 0 次。</li>
 </ul>
-<p><code>preroll_ms=0</code> 时文本精确；<code>preroll_ms=256</code> 会把按下前的 256 ms 历史带入首句，若历史里已有同一句话会出现前缀重复。这是 pre-roll 的语义，不是重复上传；默认值保留 <code>256 ms</code>，对“按下前已经开口”的场景有价值。</p>
+<p><code>preroll_ms=0</code> 时文本精确；<code>preroll_ms=256</code> 以前会把整段 256 ms 历史带入首句，若历史里已有同一句话会出现前缀重复。2026-12-08 起 capture 改为自适应 pre：按 64 ms 网格只发“结束点距按键不超过 64 ms”的连续语音后缀，全静音发 0，孤立的上一句远距离尾音也发 0；因此同样默认 <code>256 ms</code>，实际 pre 可能是 0/64/128/192/256。</p>
 <h3 id="57">5.7 测试中修复的短按泄漏</h3>
 <p>真实 ASR 在 <code>start</code> 被接受后会先推一帧 <code>state=idle</code> 的快照。旧 Controller 把这个快照解释为“会话已结束”，把 <code>Arming</code> 压回 <code>Idle</code>；短按如果在这帧之后、<code>streaming</code> 之前松键，<code>onHotkeyReleased</code> 会因状态是 <code>Idle</code> 直接返回，session 一直挂到租约软/硬到期。</p>
 <p>修复：</p>
@@ -530,11 +536,11 @@ DISPLAY=:0 zenity --entry --title=&quot;voice-test&quot;
 <p><strong>单实例</strong>：<code>main.cpp</code> 在 <code>QStandardPaths::RuntimeLocation</code> 下拿 <code>voice-stack-ui-&lt;uid&gt;.lock</code>（<code>QLockFile</code>）。第二个进程拿不到锁就打印 <code>already running; second instance exits</code> 并返回 0，不再执行 <code>TargetBrokerServer::removeServer()</code> 抢走第一个进程的 socket。验证：第一个 <code>--demo</code> 运行中启动第二个，第二个退出码 0、进程数仍为 1。</p>
 <p><strong>错误统一收口</strong>：Controller 新增 <code>failSession(code, text, detail, action)</code>。所有会话中途失败——<code>onBackendError</code>、快照 <code>failed</code>、Arming 8 s 超时、6 s 收尾超时、300 s 硬上限——都先停 <code>m_uiTimer/m_leaseTimer/m_finalizeTimer/m_armingTimer</code>、把 <code>m_sessionActive=false</code>、进入 <code>Error</code>，再 <code>backend-&gt;cancel()</code>。先置 Error 是为了让 <code>cancel()</code> 同步回推的失败快照直接返回，不递归。这样不会留下“UI 已报错、ASR 还在跑”的半开状态。<code>dismissError()</code> 之后旧任务的 <code>failed</code> 快照如果晚到，<code>Idle + 无活跃会话</code> 会被忽略，不会把已复位错误再弹回来。</p>
 <p><strong>交付防重入</strong>：<code>retryDelivery()</code> 和 <code>deliverFinal()</code> 共用 <code>m_deliveryInFlight</code>。结果未返回前再次点“重试”不会发第二次 commit；<code>handleDelivery()</code> 和 <code>dismissError()</code> 清位。测试用 <code>MockTextDelivery::setDefer(true)</code> 挂起回调，验证双击重试只产生 1 次交付。</p>
-<p><strong>取消入口</strong>：胶囊右侧在 <code>Arming/Recording</code> 显示“取消”，点击走 <code>controller.onCancel()</code>；<code>timer</code> 右移 60 px 给它让位。X11 实测点击后 shape 从 <code>460x68+150+68</code> 变为 toast 的 <code>68x34+346+10</code>。Esc 取消和 addon 侧 Esc 仍未实现。</p>
+<p><strong>取消入口</strong>：<code>Arming/Recording</code> 时按 Esc 取消。addon 在 <code>onKeyEvent()</code> 拦截 Esc，发送 <code>cancel</code>（带当前 <code>ticket_id</code>），并吃掉 press/release 整段序列；空闲 Esc 不拦截，原样交给应用。Core 的 <code>onCancelForTicket()</code> 只接受当前会话或当前 target 的 ticket，避免旧取消误杀新会话。经典胶囊不再显示鼠标“取消”文字，<code>timer</code> 右边距从 60 px 收回 18 px。</p>
 <p><strong>取消竞态收口</strong>：真实后端 <code>cancel()</code> 之后 ASR 不一定立刻推 <code>idle</code>；如果用户马上再按 F8，旧实现会直接 <code>begin</code>，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 <code>Cancelling</code> 瞬态：<code>onCancel/onFocusOut/dismissError/failSession</code> 先把状态置 <code>Cancelling</code>、停四个会话定时器，再发 <code>cancel()</code>；只有收到 ASR <code>idle</code> 才 <code>finishCancel()</code>。<code>onHotkeyPressed</code> 在 <code>Cancelling</code> 期间不 <code>begin</code>，而是记 <code>m_restartPending</code>；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 <code>Idle</code>，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 <code>begin</code> 仍可能撞上未收尾的真实任务。</p>
 <p><strong>commit 已发出后的取消</strong>：<code>m_deliveryInFlight=true</code> 时 <code>onCancel/onFocusOut</code> 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 <code>Inserted/OutcomeUnknown</code>。</p>
-<p><strong>设置入口</strong>：1006/2001/2002 仍映射 <code>ErrorAction::OpenSettings</code>，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 <code>dismissError()</code>，不再伪装成能打开设置。</p>
-<p>回归：<code>voice-ui-tests</code> 24 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
+<p><strong>设置入口</strong>：1006/2001/2002 映射 <code>ErrorAction::OpenSettings</code>。<code>VoiceSessionController::openSettings()</code> 优先查找 <code>VOICE_STACK_SETTINGS_BIN</code>、<code>PATH</code> 中的 <code>voice-stack-settings</code>、与 <code>voice-ui</code> 同目录的开发构建，最后回退 <code>/usr/local/bin/voice-stack-settings</code>；启动成功后按钮再 <code>dismissError()</code>。设置程序独立进程，不和胶囊抢焦点。</p>
+<p>回归：<code>voice-ui-tests</code> 24 passed（含 <code>pressDuringCancellingRestartsAfterIdle</code>、<code>releaseDuringCancellingDoesNotStart</code>、<code>cancelDuringDeliveryIsIgnored</code>），<code>voice-ui-broker-tests</code> 9 passed（含 <code>escapeCancelFlow</code>、<code>staleCancelDoesNotKillNewSession</code>）；HUD mask、单实例和取消点击已在本机 X11 上验证。</p>
 <h3 id="511-finalizing">5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离</h3>
 <blockquote>
 <p>本节是 5.0 早期基线记录；“Finalizing 中松开就清 pending”已被 5.13 的 20 ms pending 规则覆盖。当前行为以 5.13 为准。</p>
@@ -746,6 +752,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <li>一个实际踩到的 bug：接管后 <code>ending</code> 已变 0，轮询若只在 <code>ending=1</code> 时处理，旧槽永远不 final。修复为 <code>ending=0</code> 时仍检查 <code>m_endStopPending</code>。</li>
 </ul>
 <p><strong>代价与边界</strong>：新会话接管时旧 ASR 立即 stop，release→press 之间的旧 tail 可能被截；这是“保第二段开头”的取舍。pending 段是 <code>start→stop</code> 短会话，复用 pre-roll ring，启动计数不丢，但逐段文本仍需验证。</p>
+<p><strong>自适应 tail 与接管判定</strong>：采集 tail 可能在 <code>tail_ms</code> 之前结束，Controller 的 <code>dt &lt; tailMs()</code> 只是“允许接管”的上限，不能代表旧段还在收尾。<code>beginSplit</code> 先查 <code>VoiceBackend::isEnding()</code>：只有“收尾已发起且实际已结束”时才跳过 <code>endAndStopNow()</code>；<code>!m_endStarted</code>（G 窗口内按键、旧段还没开始收尾）仍必须补一次 <code>end_now</code>。</p>
 <p><strong>真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风）</strong>：</p>
 <table>
 <thead>
@@ -798,7 +805,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 <tbody>
 <tr>
 <td><code>Arming</code></td>
-<td>380×68</td>
+<td>460×68</td>
 <td>蓝色脉冲点、“正在连接…”、提示“说完松开按键”</td>
 </tr>
 <tr>
@@ -818,17 +825,47 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 </tr>
 </tbody>
 </table>
+<p>正常态固定 460×68，状态切换只换内容，不再改窗口尺寸/输入 mask；Error 才扩到 540×92。</p>
+<p>三套皮肤由 <code>Capsule.qml</code> 统一分发，<code>Loader</code> 注入同一个 <code>voiceController</code>：</p>
+<table>
+<thead>
+<tr>
+<th>主题</th>
+<th>入口</th>
+<th>视觉</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>classic</code></td>
+<td>默认（<code>settings.json</code> 未配置）</td>
+<td>白底细边、状态点、12 格电平</td>
+</tr>
+<tr>
+<td><code>ribbon</code></td>
+<td>设置 UI、<code>--capsule-theme ribbon</code> 或 <code>VOICE_UI_CAPSULE_THEME=ribbon</code></td>
+<td>磨砂白长胶囊、蓝青连续波形</td>
+</tr>
+<tr>
+<td><code>aurora</code></td>
+<td>设置 UI、<code>--capsule-theme aurora</code> 或 <code>VOICE_UI_CAPSULE_THEME=aurora</code></td>
+<td>浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱</td>
+</tr>
+</tbody>
+</table>
+<p>三套主题只做视图，不复制状态机；非法主题值回退 <code>classic</code>。主题持久化在 <code>~/.config/voice-stack/settings.json</code>，优先级为命令行 &gt; 环境变量 &gt; 设置文件 &gt; <code>classic</code>。</p>
+<p><strong>图形化设置</strong>：<code>voice-stack-settings</code> 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、<code>voice-stack-status</code> 状态自检与 <code>systemctl --user restart voice-stack-ui.service</code>。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 <code>QSaveFile</code> 原子替换，最后 <code>chmod 0600</code>。</p>
 <p>细节：</p>
 <ul>
 <li>宽度/高度用 140 ms <code>OutCubic</code> 动画，避免状态切换跳动。</li>
 <li>12 格电平按 <code>level</code> 0–12 填色；未达到的格子用 <code>#E5E7EB</code>。</li>
 <li>partial 单行 <code>elide: Text.ElideRight</code>，不滚动、不换行。</li>
-<li>错误动作由 <code>errorAction</code> 决定：<code>Retry</code>/<code>Copy</code> 显示重试/复制，<code>OpenSettings</code> 显示“知道了”（设置页未实现，只关闭错误），其他显示关闭/知道了。</li>
-<li><code>Arming/Recording</code> 时胶囊右侧显示“取消”，点击立即 <code>onCancel()</code>；<code>Finalizing</code> 不显示取消，避免 final 已产生后误取消。</li>
+<li>错误动作由 <code>errorAction</code> 决定：<code>Retry</code>/<code>Copy</code> 显示重试/复制，<code>OpenSettings</code> 显示“设置”并启动 <code>voice-stack-settings</code>，其他显示关闭/知道了。</li>
+<li><code>Arming/Recording</code> 时按 Esc 取消；<code>Finalizing</code> 不响应新的取消，避免 final 已产生后误取消。</li>
 <li>底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。</li>
 <li><code>Idle/Disabled</code> 时胶囊整体隐藏，mask 缩成 1×1；窗口仍保留，便于下次按下立即显示。</li>
 </ul>
-<p>视觉 token 与旧设计一致：<code>#FFFFFF</code> 卡片、<code>#E5E7EB</code> 边框、<code>#1F2329</code> 主文字、<code>#646A73</code> 次要文字、<code>#4D6BFE</code> 强调、<code>#F54A45</code> 录音红、<code>#FF8800</code> 错误橙；12 px 圆角、13–14 px 主字号。浅色、紧凑，不使用深色底和大面积渐变。</p>
+<p><code>classic</code> 视觉 token 与旧设计一致：<code>#FFFFFF</code> 卡片、<code>#E5E7EB</code> 边框、<code>#1F2329</code> 主文字、<code>#646A73</code> 次要文字、<code>#4D6BFE</code> 强调、<code>#F54A45</code> 录音红、<code>#FF8800</code> 错误橙；12 px 圆角、13–14 px 主字号。<code>ribbon</code> 用蓝青波形，<code>aurora</code> 用蓝紫渐变边；都不使用实时高斯模糊。</p>
 <h2 id="7-controller">7. Controller 接口</h2>
 <p><code>VoiceSessionController</code> 是 QML 的唯一入口：</p>
 <pre><code class="language-cpp">Q_PROPERTY(QString state READ state NOTIFY stateChanged)
@@ -907,6 +944,7 @@ signals:
 <li>Cancelling 期间松手，idle 后不凭空开会话。</li>
 <li>commit 在途时取消被忽略。</li>
 <li>真实后端的对象快照通道 <code>snapshotObject</code> 能完成一次正常会话交付（<code>objectSnapshotPathDeliversOnce</code>）。</li>
+</ol>
 <p><strong>Snapshot 解码测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>seq/state/level/composing/committed_tail/ended_seq/last_error</code> 字段解码。</li>
@@ -914,7 +952,6 @@ signals:
 <li><code>committed_tail</code> 按 <code>sid</code> 去重，新增句追加换行。</li>
 <li>空 <code>composing.text</code> 保留上一帧 partial。</li>
 <li><code>endedSeq</code> 记录。</li>
-</ol>
 </ol>
 <p><strong>Broker 集成测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
@@ -980,9 +1017,9 @@ signals:
 <td>用户已决定 5.0 不做 VAD 门控；只保留旁路能量/静音观测，不切音频、不替代服务端降噪。若后续要做，先以只读指标验证收益</td>
 </tr>
 <tr>
-<td>设置页未实现</td>
-<td>1006/2001/2002 只能提示“知道了”，用户仍需自己去改环境变量或系统设备</td>
-<td>做最小设置页：API Key、输入设备、热键；在此之前不把按钮伪装成设置入口</td>
+<td>设置 UI 仍缺输入设备与热键</td>
+<td>主题/Key/Endpoint/状态/重启已可用；设备选择和热键修改仍需 CLI 或环境变量</td>
+<td>在现有 <code>voice-stack-settings</code> 上追加设备枚举与热键冲突检测</td>
 </tr>
 <tr>
 <td>焦点宽限只覆盖单一 X11 目标</td>
@@ -1005,7 +1042,7 @@ signals:
 <h3 id="91">9.1 后续加固优先级</h3>
 <ol>
 <li><strong>P0 断网恢复语义</strong>：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。</li>
-<li><strong>P1 设置页</strong>：API Key、输入设备、热键的最小可操作入口；在此之前错误动作只做“知道了”。</li>
+<li><strong>P1 设置页后续</strong>：主题、API Key、Endpoint、状态与重启已落地；输入设备枚举和热键修改仍需补。</li>
 <li><strong>P1 热键可配置 + 冲突检测</strong>：F8 与 OpenLess 等 addon 冲突时能改键。</li>
 <li><strong>P1 指标闭环</strong>：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。</li>
 <li><strong>P1 打包与守护</strong>：addon 安装/卸载、用户级服务守护；UI 单实例已落地，剩余是分发和自启动。</li>

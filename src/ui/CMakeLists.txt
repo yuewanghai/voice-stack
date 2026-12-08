@@ -86,6 +86,39 @@ qt_add_resources(voice-ui "voice_ui_qml"
         qml/CapsuleAurora.qml
 )
 
+add_executable(voice-stack-settings
+    app/settings_main.cpp
+    settings/settings_controller.cpp
+)
+target_include_directories(voice-stack-settings PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/settings
+)
+target_link_libraries(voice-stack-settings PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+)
+set_target_properties(voice-stack-settings PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../lib"
+)
+install(TARGETS voice-stack-settings RUNTIME DESTINATION bin COMPONENT ui)
+
+qt_add_resources(voice-stack-settings "settings_qml"
+    PREFIX "/"
+    FILES
+        qml/Settings.qml
+        qml/SettingsCard.qml
+        qml/SettingsThemeCard.qml
+        qml/SettingsField.qml
+        qml/SettingsButton.qml
+)
+
+add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp)
+target_include_directories(voice-stack-settings-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/settings)
+target_link_libraries(voice-stack-settings-tests PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME voice-stack-settings-tests COMMAND voice-stack-settings-tests)
+
 add_executable(voice-ui-tests tests/ui_contract_test.cpp)
 target_link_libraries(voice-ui-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-tests COMMAND voice-ui-tests)

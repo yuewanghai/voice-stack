@@ -95,6 +95,7 @@ public slots:
     Q_INVOKABLE void retryDelivery();
     Q_INVOKABLE void copyCurrentText();
     Q_INVOKABLE void dismissError();
+    Q_INVOKABLE bool openSettings();
     Q_INVOKABLE void onHotkeyPressedForTest() { onHotkeyPressed(); }
     void setArmingTimeoutMs(int ms);
     void setPrearmEnabled(bool enabled);

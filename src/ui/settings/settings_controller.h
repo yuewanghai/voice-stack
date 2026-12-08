@@ -1,0 +1,79 @@
+#pragma once
+
+#include <QObject>
+#include <QProcess>
+#include <QString>
+
+// 图形化设置后端：只做“读写用户配置 + 调系统服务”，不持有会话状态，
+// 也不把 API Key 暴露给 QML（QML 只拿到掩码）。
+class SettingsController : public QObject
+{
+    Q_OBJECT
+
+    Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
+    Q_PROPERTY(QString endpoint READ endpoint WRITE setEndpoint NOTIFY endpointChanged)
+    Q_PROPERTY(QString apiKeyMasked READ apiKeyMasked NOTIFY keyChanged)
+    Q_PROPERTY(bool hasKey READ hasKey NOTIFY keyChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
+    Q_PROPERTY(QString message READ message NOTIFY messageChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString configPath READ configPath CONSTANT)
+    Q_PROPERTY(QString settingsPath READ settingsPath CONSTANT)
+
+public:
+    explicit SettingsController(QObject *parent = nullptr);
+
+    QString theme() const { return m_theme; }
+    void setTheme(const QString &theme);
+
+    QString endpoint() const { return m_endpoint; }
+    void setEndpoint(const QString &endpoint);
+
+    QString apiKeyMasked() const { return m_apiKeyMasked; }
+    bool hasKey() const { return m_hasKey; }
+
+    QString statusText() const { return m_statusText; }
+    QString message() const { return m_message; }
+    bool busy() const { return m_busy; }
+
+    QString configPath() const;
+    QString settingsPath() const;
+
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE bool save(const QString &theme,
+                          const QString &apiKey,
+                          const QString &endpoint);
+    Q_INVOKABLE void checkStatus();
+    Q_INVOKABLE void restartService();
+
+signals:
+    void themeChanged();
+    void endpointChanged();
+    void keyChanged();
+    void statusTextChanged();
+    void messageChanged();
+    void busyChanged();
+
+private:
+    void setMessage(const QString &message);
+    void setStatusText(const QString &text);
+    void setBusy(bool busy);
+    void readSettings();
+    bool writeSettings(const QString &theme);
+    void readEnv();
+    bool writeEnv(const QString &apiKey, const QString &endpoint);
+    void updateMask();
+    QString statusBinary() const;
+    void finishStatusProcess(int exitCode, QProcess::ExitStatus status);
+
+    QString m_theme = QStringLiteral("classic");
+    QString m_endpoint;
+    QString m_key;
+    QString m_apiKeyMasked;
+    bool m_hasKey = false;
+    QString m_statusText;
+    QString m_message;
+    bool m_busy = false;
+
+    QProcess m_statusProcess;
+};

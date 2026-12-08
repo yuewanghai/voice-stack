@@ -92,7 +92,7 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 脚本会做五件事：
 
 1. 通过 `sudo` 把 `voice-ui` 安装到 `/usr/local/bin`，运行库安装到 `/usr/local/lib/voice-stack`，安装后的 RUNPATH 为 `$ORIGIN/../lib/voice-stack`，不再依赖源码目录。
-2. 安装 `voice-stack-ui` 包装器、`voice-stack-config`、`voice-stack-status`、`voice-stack-autostart`。
+2. 安装 `voice-stack-ui` 包装器、`voice-stack-config`、`voice-stack-settings`、`voice-stack-status`、`voice-stack-autostart`。
 3. 安装 systemd user unit `/usr/lib/systemd/user/voice-stack-ui.service`，`Restart=on-failure`；配置缺失时退出码 78，不进入重启循环。
 4. 安装 XDG autostart `/etc/xdg/autostart/voice-stack-ui.desktop`，登录后自动拉起，不需要手工跑 UI。
 5. 复用 `tools/install_fcitx_addon.sh --system` 安装系统级 addon。
@@ -100,11 +100,14 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 每个用户首次使用执行：
 
 ```bash
-voice-stack-config
+voice-stack-config          # 终端配置，适合首次/无桌面环境
 voice-stack-status
+voice-stack-settings        # 图形化设置：主题、Key、Endpoint、状态与重启
 ```
 
 `voice-stack-config` 把 `DASHSCOPE_API_KEY` 和默认 `QWEN_ASR_ENDPOINT`（`wss://dashscope.aliyuncs.com/api-ws/v1/inference`）写到 `~/.config/voice-stack/voice-ui.env`，权限 600；不把 Key 写进系统目录。只配 Key 也能启动，UI 侧对空 endpoint 有同一个默认值。配置完成后会自动 `systemctl --user restart voice-stack-ui.service`（如果 systemd 可用）。
+
+图形化设置 `voice-stack-settings` 只做三件事：写 `~/.config/voice-stack/settings.json`（主题）、写同一个 `voice-ui.env`（Key/Endpoint）、调用 `voice-stack-status` 与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只看到掩码；留空表示保留已有 Key。设置窗口不会常驻，也不会和胶囊抢焦点。
 
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
 
@@ -151,7 +154,7 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - `classic`（默认）：白底细边、状态点、12 格电平。
 - `ribbon`：磨砂白长胶囊、蓝青连续波形。
 - `aurora`：浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱。
-- 切换：`voice-ui --capsule-theme ribbon`，或 `VOICE_UI_CAPSULE_THEME=aurora`；非法值回退 `classic`。
+- 切换：默认读取 `~/.config/voice-stack/settings.json`；也可用 `voice-ui --capsule-theme ribbon` 或 `VOICE_UI_CAPSULE_THEME=aurora` 临时覆盖。优先级为命令行 > 环境变量 > 设置文件 > `classic`；非法值回退 `classic`。
 - 三套主题都走 `Capsule.qml` 的同一个 `Loader`，共享 `voiceController` 和尺寸契约（正常 460×68，Error 540×92），不复制会话状态机。
 
 ## 当前边界
@@ -168,10 +171,10 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - 会话中途失败统一走 `failSession()`：停表、`sessionActive=false`、进 Error、再 `cancel()`。
 - 取消/焦点切换/错误复位先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`；期间按 F8 记为 `m_restartPending`，松手则不重开。
 - `m_deliveryInFlight` 时不接受取消：commit 已发出，不能撤回目标框里已写入的文字。
-- `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 因设置页未实现，暂显示“知道了”。
+- `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 现在会启动 `voice-stack-settings`，启动成功后关闭错误提示。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
 - X11 下 `pid/window_id` 已接通；AT-SPI 在真实桌面上已完成注入验收，但仍默认关闭，需显式 `VOICE_DELIVERY_ENABLE_ATSPI=1`。
 - Compositor 仅在 `VOICE_DELIVERY_ENABLE_COMPOSITOR=1`、X11、`xdotool`、纯 ASCII 时启用；真实 Qt 目标已验收。
 - 已知缺口：Fcitx5 GTK4 前端（如 `zenity --password`）不会上报 `PasswordOrSensitive`，addon 看到 `sensitive=0`，目前无法保证这类 GTK4 密码框被阻断；Qt5/Qt6 密码框会上报 `sensitive=1`。这属于前端能力缺口，不是交付路由的 `SensitiveBlocked` 逻辑问题。
 
-未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、设置页、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底与 Qt 密码框已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md`。
+未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、系统托盘、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底与 Qt 密码框已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md`。

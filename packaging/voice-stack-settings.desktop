@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Voice Stack 设置
+Comment=配置语音输入的胶囊外观、API Key 与运行状态
+Exec=@SETTINGS_BIN@
+Icon=input-keyboard
+Terminal=false
+Categories=Settings;Utility;
+StartupNotify=true

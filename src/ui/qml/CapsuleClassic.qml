@@ -171,9 +171,8 @@ Item {
                 radius: 7
                 color: "#F2F5FA"
                 visible: root.errorAction === "OpenSettings"
-                // 设置页还没有落地；先给一个诚实的“知道了”，避免假入口。
-                Text { anchors.centerIn: parent; text: "知道了"; color: "#4D6BFE"; font.pixelSize: 12 }
-                MouseArea { anchors.fill: parent; onClicked: controller.dismissError() }
+                Text { anchors.centerIn: parent; text: "设置"; color: "#4D6BFE"; font.pixelSize: 12 }
+                MouseArea { anchors.fill: parent; onClicked: { if (controller.openSettings()) controller.dismissError() } }
             }
 
             Rectangle {

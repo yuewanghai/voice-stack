@@ -239,8 +239,8 @@ Item {
                 radius: 14
                 color: "#F1F4FF"
                 visible: root.errorAction === "OpenSettings"
-                Text { anchors.centerIn: parent; text: "知道了"; color: "#5D6BFF"; font.pixelSize: 12 }
-                MouseArea { anchors.fill: parent; onClicked: controller.dismissError() }
+                Text { anchors.centerIn: parent; text: "设置"; color: "#5D6BFF"; font.pixelSize: 12 }
+                MouseArea { anchors.fill: parent; onClicked: { if (controller.openSettings()) controller.dismissError() } }
             }
 
             Rectangle {
