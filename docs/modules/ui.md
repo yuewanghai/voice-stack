@@ -436,6 +436,8 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 **代价与边界**：新会话接管时旧 ASR 立即 stop，release→press 之间的旧 tail 可能被截；这是“保第二段开头”的取舍。pending 段是 `start→stop` 短会话，复用 pre-roll ring，启动计数不丢，但逐段文本仍需验证。
 
+**自适应 tail 与接管判定**：采集 tail 可能在 `tail_ms` 之前结束，Controller 的 `dt < tailMs()` 只是“允许接管”的上限，不能代表旧段还在收尾。`beginSplit` 先查 `VoiceBackend::isEnding()`：只有“收尾已发起且实际已结束”时才跳过 `endAndStopNow()`；`!m_endStarted`（G 窗口内按键、旧段还没开始收尾）仍必须补一次 `end_now`。
+
 **真实 5 连按矩阵（2026-12-08，真实 ASR + 虚拟麦克风）**：
 
 | 间隔 / 按住 | 两槽启动 | 两槽丢段 | 第二批三槽启动 | 第二批丢段 | 第三批启动 | 第三批丢段 | 第三批 Error |

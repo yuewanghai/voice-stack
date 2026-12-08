@@ -390,6 +390,51 @@ async fn prestart_audio_can_be_disabled() {
 }
 
 #[tokio::test]
+async fn task_started_event_is_emitted_before_startup_flush() {
+    // TaskStarted 表示云端任务已建立，不应被启动缓冲的发送耗时拖后。
+    // 让每帧二进制发送延迟 300 ms；事件必须在 250 ms 内到达，音频随后才上行。
+    let cfg = AsrConfig {
+        auto_reconnect: false,
+        send_audio_before_task_started: false,
+        task_started_timeout_ms: 5_000,
+        ..Default::default()
+    };
+    let state = Arc::new(Mutex::new(RecState::default()));
+    state.lock().unwrap().binary_delay_ms = 300;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let shared = spawn(test_handler(events.clone()), 8, Some(rec_factory(state.clone(), true)));
+    shared.store_config(cfg);
+
+    shared.cmd_tx.try_send(Command::StartTask).unwrap();
+    for i in 1u8..=2 {
+        shared.cmd_tx.try_send(Command::FeedPcm(vec![i])).unwrap();
+    }
+    let started = Instant::now();
+    poll_until(
+        || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AsrEvent::TaskStarted))
+        },
+        "TaskStarted",
+    )
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "TaskStarted 被启动缓冲 flush 拖后：{:?}",
+        started.elapsed()
+    );
+    poll_until(
+        || state.lock().unwrap().frames.len() >= 2,
+        "启动缓冲随后上行",
+    )
+    .await;
+    let _ = shared.cmd_tx.try_send(Command::Shutdown);
+}
+
+#[tokio::test]
 async fn startup_send_failure_resumes_once_with_new_task() {
     // 以为链路可用、发包失败：重连后新 task_id 重放未上行帧，且只续一次（§21.5）。
     let cfg = AsrConfig {

@@ -72,6 +72,7 @@ int MockBackend::beginSession()
     }
     m_active = true;
     m_cancelPending = false;
+    m_ending = false;
     ++m_taskSerial;
     m_task = QStringLiteral("mock-%1").arg(m_taskSerial);
     m_seq = 0;
@@ -119,6 +120,7 @@ int MockBackend::endAndStopWithTail(int tailMs)
     m_streamTimer.stop();
     m_partialTimer.stop();
     m_active = false;
+    m_ending = true;
 
     publish(QStringLiteral("finishing"), QString(), QString(), 0, 0);
     m_finishTimer.start(140);
@@ -132,6 +134,7 @@ int MockBackend::endAndStopNow()
     m_streamTimer.stop();
     m_partialTimer.stop();
     m_active = false;
+    m_ending = true;
     publish(QStringLiteral("finishing"), QString(), QString(), 0, 0);
     m_finishTimer.start(140);
     return 0;
@@ -283,6 +286,7 @@ void MockBackend::tickPartial()
 void MockBackend::finishToIdle()
 {
     m_partialTimer.stop();
+    m_ending = false;
     publish(QStringLiteral("idle"), QString(), QString::fromUtf8(kFinalText), 1, 1);
 }
 

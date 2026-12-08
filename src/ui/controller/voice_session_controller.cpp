@@ -716,13 +716,21 @@ void VoiceSessionController::beginSplit(qint64 eventMonoMs)
     m_restartReleased = false;
     m_finalizeTimer.stop();
     qInfo().noquote() << "voice-ui: evt split_start" << eventMonoMs;
-    const int rc = m_backend->endAndStopNow();
-    if (rc != 0) {
-        m_splitPending = false;
-        m_sessionActive = false;
-        setError(rc, errorUserText(rc), QStringLiteral("endAndStopNow rc=%1").arg(rc),
-                 actionForErrorCode(rc));
-        return;
+    // 自适应 tail 可能在 tail_ms 之前就结束。此时旧段已经没有可叫醒的收尾线程，
+    // 不再补一次 end_now，直接按“已结束”走新段；否则会多一条无意义的收尾路径。
+    // `isEnding()==false` 既可能是“收尾已完成”，也可能是“旧段还没开始收尾”；
+    // 只有后者才必须补 end_now。
+    if (m_backend->isEnding() || !m_endStarted) {
+        const int rc = m_backend->endAndStopNow();
+        if (rc != 0) {
+            m_splitPending = false;
+            m_sessionActive = false;
+            setError(rc, errorUserText(rc), QStringLiteral("endAndStopNow rc=%1").arg(rc),
+                     actionForErrorCode(rc));
+            return;
+        }
+    } else {
+        qInfo().noquote() << "voice-ui: evt split_old_already_ended" << eventMonoMs;
     }
     // 旧段已在 press_w 收尾；旧 final 走 deferredFinal。新段 rapid 立刻接管。
     if (m_backend->canStartOverlap()) {

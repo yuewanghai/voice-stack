@@ -30,7 +30,7 @@ code{background:#f2f3f5;border-radius:4px;padding:1px 5px;font-size:13px}
 <ul>
 <li><span class="tag ok">已提交</span>tail 借鉴 pre-roll 的 64 ms 决策网格 / 16 ms 子窗，松键后在 <code>tail_min_ms</code>（默认 128 ms）之后允许提前收尾。</li>
 <li><strong>4 ms 子窗没有实现，也不建议。</strong>16 kHz 下 4 ms 只有 64 个样本，RMS 抖动大；当前是 <code>64 ms = 4 × 16 ms</code>、<code>256 ms = 16 × 16 ms</code>。</li>
-<li>启动时序审计发现 4 个候选点，均尚未逐项实测：S1 事件顺序、S2 prestart 预算、S3 UI 接管窗口、S4 deadline 起点。</li>
+<li>S1 / S3 / S4 已落地；S2 prestart 预算做了 55 条真实语料 A/B，结论是不改。</li>
 </ul>
 </div>
 
@@ -54,20 +54,21 @@ code{background:#f2f3f5;border-radius:4px;padding:1px 5px;font-size:13px}
 <table>
 <tr><th style="width:56px">编号</th><th style="width:74px">优先级</th><th>问题</th><th>建议</th><th style="width:170px">预期</th></tr>
 <tr><td>S1</td><td><span class="tag p1">P1</span></td><td><code>TaskStarted</code> 事件在 flush 之后才发给 UI；积压时 UI Arming 延迟。</td><td>set Streaming 后先发事件，再 flush；flush 失败仍走 <code>on_lost</code>。补事件顺序测试。</td><td>正常 0–几 ms；积压几十到数百 ms。</td></tr>
-<tr><td>S2</td><td><span class="tag p1">P1</span></td><td>prestart 无首包预算，续跑时可能把整个启动缓冲一次推给服务端。</td><td>prestart 限 4 帧（128 ms 档约 512 ms），其余等 ack 后发；或只 prestart first_direct 首帧。</td><td>降低续跑首包突发；需验证首字不退化。</td></tr>
+<tr><td>S2</td><td><span class="tag p1">P1</span></td><td>prestart 无首包预算，续跑时可能把整个启动缓冲一次推给服务端。</td><td>A/B 已做：预算 4 帧没有改善 task-started，首字 P90 +33.4 ms、文本 54/55。保留现行为，不加预算。</td><td>不改。</td></tr>
 <tr><td>S3</td><td><span class="tag p1">P1</span></td><td>UI 仍按配置 <code>tail_ms</code> 判断接管窗口，实际 tail 可能 128 ms 已结束。</td><td><code>beginSplit</code> 前查 <code>isEnding()</code>；已结束直接开新会话，不再 <code>endAndStopNow</code>。</td><td>消除无意义收尾路径；正常路径无感。</td></tr>
 <tr><td>S4</td><td><span class="tag p2">P2</span></td><td><code>starting_deadline</code> 在 <code>send_text(run-task)</code> 之后设置，计时起点偏晚。</td><td>deadline 设在 send_text 前，发送与等 ack 共享预算。</td><td>通常几 ms；影响有界。</td></tr>
 </table>
+<p class="note">S2 A/B：55 条真人录音、真实端点、128 ms 帧、ack 前积压 16 帧。不限预算 vs 预算 4 帧：task-started P50 52.7→52.6 ms，首字 P50 149.7→147.0 ms，首字 P90 203.3→235.0 ms，文本一致 54/55，ack 前帧数 16→4。结论是不加预算。</p>
 <p class="note">S5：UI 不读 <code>tail_min_ms</code>，无法单独调提前收尾窗口。不是 bug，是配置面缺口。</p>
 </div>
 
 <div class="card">
 <h2>建议顺序</h2>
 <ol>
-<li><strong>S3</strong>：先让 UI 用 <code>isEnding</code> 判断，消掉新 tail 带来的状态歧义；改动最小。</li>
-<li><strong>S1</strong>：事件前移，补顺序测试；对 UI Arming 最直接。</li>
-<li><strong>S2</strong>：prestart 首包预算，用 55 条真实语料 A/B 确认首字不退化。</li>
-<li><strong>S4</strong>：deadline 前移，低风险收尾。</li>
+<li><strong>S3</strong> 已改：收尾已发起且实际结束时不再补 <code>end_now</code>；旧段还没开始收尾时仍补。</li>
+<li><strong>S1</strong> 已改：<code>TaskStarted</code> 事件前移，<code>task_announced</code> 留到 flush 成功后，保住唯一续跑机会。</li>
+<li><strong>S4</strong> 已改：<code>starting_deadline</code> 前移到 <code>send_text</code> 之前。</li>
+<li><strong>S2</strong> 不改：55 条积压场景 A/B，预算 4 帧首字 P90 反而差 33.4 ms。</li>
 </ol>
 </div>
 

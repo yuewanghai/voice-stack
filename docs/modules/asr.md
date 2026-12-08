@@ -192,6 +192,11 @@ stateDiagram-v2
 | `tail_frames` | 0 | 0–8；开启后收尾最多再补 N 帧 |
 | `flush_batch_frames` | 16 | 4–64；启动期每批上限 |
 | `flush_backlog_frames` | 0 | 0 = 不限速；>0 才按倍率节流 |
+
+启动期的两条时序约定：
+
+- `starting_deadline` 在发送 `run-task` 之前设置，发送耗时与等待 `task-started` 共享 `task_started_timeout_ms`；发送失败时清掉 deadline。
+- `TaskStarted` 事件在启动缓冲 flush 之前发给宿主，表示“云端任务已建立”；`task_announced` 仍要等 flush 成功后才置位，因为它是启动期唯一续跑资格的判据。
 | `snapshot_commit_tail` | 4 | 1–4；快照保留最近句数 |
 | `snapshot_push_min_ms` | 20 | 5–200；快照合并窗口 |
 | `snapshot_heartbeat_ms` | 500 | 100–5000 |

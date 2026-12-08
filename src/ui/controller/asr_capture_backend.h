@@ -39,6 +39,7 @@ public:
     int discardActive() override;
     int cancel() override;
     int tailMs() const override { return m_tailMs; }
+    bool isEnding() const override { return m_captureEnding; }
     int lease() override;
     QString statsJson() const override;
 

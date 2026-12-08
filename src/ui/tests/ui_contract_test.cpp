@@ -21,6 +21,8 @@ public:
     bool initialize(QString *error) override { if (error) error->clear(); return true; }
     void shutdown() override { m_oldTimer.stop(); m_finalTimer.stop(); active = false; }
     bool canStartOverlap() const override { return m_oldPending && !active; }
+    bool isEnding() const override { return m_ending; }
+    void setEndInstant(bool instant) { m_endInstant = instant; }
     int activeSlot() const override { return 0; }
 
     int beginSession() override
@@ -46,6 +48,7 @@ public:
     {
         calls << QStringLiteral("stop");
         active = false;
+        m_ending = !m_endInstant;
         if (!m_oldPending && m_task == QStringLiteral("old")) {
             m_oldPending = true;
             publish(QStringLiteral("finishing"), QString(), QString(), 0);
@@ -60,6 +63,7 @@ public:
     {
         calls << QStringLiteral("end_now");
         active = false;
+        m_ending = true;
         if (m_task == QStringLiteral("old")) {
             m_oldPending = true;
         }
@@ -70,6 +74,7 @@ public:
     {
         calls << QStringLiteral("discard_active");
         active = false;
+        m_ending = false;
         m_oldPending = false;
         m_oldTimer.stop();
         publish(QStringLiteral("idle"), QString(), QString(), 0);
@@ -80,10 +85,14 @@ public:
     QString statsJson() const override { return QStringLiteral("{}"); }
 
 private:
+    bool m_ending = false;
+    bool m_endInstant = false;
+
     void startTask(const QString &name)
     {
         m_task = name;
         active = true;
+        m_ending = false;
         publish(QStringLiteral("starting"), QString(), QString(), 0);
         QTimer::singleShot(60, this, [this]() {
             if (active) publish(QStringLiteral("streaming"), QStringLiteral("识别中"), QString(), 0);
@@ -173,6 +182,7 @@ private slots:
     void dualHandleOverlapsBeforeOldFinal();
     void resumeWithinGraceKeepsSameSession();
     void pressAtGraceBoundarySplits();
+    void splitSkipsEndNowWhenOldCaptureAlreadyEnded();
     void rapidShortPressIsDiscarded();
     void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
@@ -607,6 +617,29 @@ void UiContractTest::pressAtGraceBoundarySplits()
     controller.onHotkeyPressedAt(1060);
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
     QVERIFY(backend.calls.contains(QStringLiteral("end_now")));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+}
+
+void UiContractTest::splitSkipsEndNowWhenOldCaptureAlreadyEnded()
+{
+    OverlapBackend backend;
+    backend.setEndInstant(true);  // 模拟自适应 tail 在 tail_ms 之前结束
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleasedAt(1000);
+    QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+    // 让 G 定时器真正跑完并发出收尾；m_endInstant 让旧段立即结束。
+    QTest::qWait(80);
+
+    // G 已过、旧段已实际结束：旧段不再补 end_now，但仍应开新 rapid 会话。
+    controller.onHotkeyPressedAt(1080);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(!backend.calls.contains(QStringLiteral("end_now")));
     QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
 }
 

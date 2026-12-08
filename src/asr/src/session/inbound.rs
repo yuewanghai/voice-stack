@@ -134,13 +134,17 @@ impl SessionTask {
                     // 启动阶段提前上行到此为止；切 Streaming 后由稳态队列接管。
                     self.prestart_uplink = false;
                     self.shared.set_task(TaskState::Streaming);
+                    // 事件先发、积压后冲：TaskStarted 表示云端任务已建立，不应被
+                    // 启动缓冲的发送耗时拖后。flush 失败仍走断连，UI 会收到 TaskFailed。
+                    self.shared.handler.on_event(&AsrEvent::TaskStarted);
                     if let Err(e) = self.flush_startup_buffer().await {
                         self.on_lost(e).await;
                         return;
                     }
+                    // `task_announced` 仍要在 flush 成功后置位：它同时是续跑资格判据，
+                    // 提前置位会让启动缓冲发送失败时失去唯一的续跑机会。
                     self.task_announced = true;
                     self.resume_pending = false;
-                    self.shared.handler.on_event(&AsrEvent::TaskStarted);
                     self.idle_strikes = 0;
                     self.arm_idle();
                     if self.pending_finish {

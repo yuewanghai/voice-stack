@@ -53,6 +53,11 @@ public:
     virtual int discardActive() { return cancel(); }
     /** 普通 tail 长度（ms），Controller 用它计算 tail-G。 */
     virtual int tailMs() const { return 256; }
+    /**
+     * 采集收尾线程是否还在跑。自适应 tail 可能早于 tailMs 结束，
+     * Controller 不能只按配置上限判断“旧段是否还能接管”。
+     */
+    virtual bool isEnding() const { return false; }
     virtual int cancel() = 0;
     virtual int lease() = 0;
 

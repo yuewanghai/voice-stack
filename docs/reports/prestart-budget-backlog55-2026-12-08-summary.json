@@ -1,0 +1,25 @@
+{
+  "pairs": 55,
+  "errors": 0,
+  "unlimited": {
+    "task_started_p50": 52.7,
+    "task_started_p90": 55.7,
+    "first_text_p50": 149.7,
+    "first_text_p90": 203.3,
+    "frames_before_started_median": 16
+  },
+  "budget": {
+    "task_started_p50": 52.6,
+    "task_started_p90": 55.0,
+    "first_text_p50": 147.0,
+    "first_text_p90": 235.0,
+    "frames_before_started_median": 4
+  },
+  "delta": {
+    "task_started_p50": -0.9,
+    "task_started_p90": 3.1,
+    "first_text_p50": -0.3,
+    "first_text_p90": 33.4,
+    "first_text_same": 54
+  }
+}

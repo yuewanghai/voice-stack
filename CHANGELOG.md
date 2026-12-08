@@ -19,8 +19,14 @@
 ### ASR 启动期音频提前上行
 - 新增 `send_audio_before_task_started`（默认 `true`）：`run-task` 发出后不再等 `task-started`，启动缓冲由发送泵直接上行。协议实测服务端会缓冲这段音频，`task-started` 仍正常返回。
 - 端到端协议验证：20 ms 帧、5 组对照，首字中位 356.4 → 298.7 ms，提前约 55 ms；无 `task-failed`，完整文本一致。
-- 注意：产品默认 `audio_frame_ms=128`，首帧通常晚于 `task-started`，该开关在 128 ms 档无实际首字增量；要兑现收益需先把首包降到 32/64 ms。
-- 回归：ASR 96 passed / 0 failed / 3 ignored；新增 `prestart_audio_is_sent_before_task_started` 与 `prestart_audio_can_be_disabled`。
+- 注意：capture 自适应 pre 首帧可能是 64/128/192 ms，产品 128 ms 档也能吃到收益；`Agg::first_direct` 会把选出的 pre 作为首帧直发，不需要全局改 `audio_frame_ms`。
+- 回归：ASR 97 passed / 0 failed / 3 ignored；新增 `prestart_audio_is_sent_before_task_started`、`prestart_audio_can_be_disabled` 与 `task_started_event_is_emitted_before_startup_flush`。
+
+### 启动时序修正
+- `TaskStarted` 事件前移到启动缓冲 flush 之前：云端任务已建立时先通知 UI，积压发送不再拖后 Arming/Recording；`task_announced` 仍留到 flush 成功后置位，保留启动期唯一续跑机会。
+- `starting_deadline` 前移到 `send_text(run-task)` 之前：发送耗时也算进 `task_started_timeout_ms`，发送失败时清掉 deadline。
+- UI `beginSplit` 先查 `VoiceBackend::isEnding()`：自适应 tail 可能在 `tail_ms` 前结束，已结束的旧段不再补一次 `end_now`；旧段尚未发起收尾时仍必须补。
+- prestart 首包预算做了 55 条真人录音 A/B（ack 前积压 16 帧）：预算 4 帧没有改善 `task-started`，首字 P90 反而 +33.4 ms、首字文本 54/55 一致。结论是不加预算，保留“prestart 发完启动缓冲”。
 
 ## [5.0.0-alpha.1] 2026-12-07
 

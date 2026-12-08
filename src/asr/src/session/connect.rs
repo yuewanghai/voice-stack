@@ -173,7 +173,14 @@ impl SessionTask {
         // 先置 Starting 再发包：send_text 是 await 点，期间 feed 必须仍进启动缓冲，
         // 不能因任务态还是 Idle 被拒（§21.5）。
         self.shared.set_task(TaskState::Starting);
-        self.send_text(frame).await?;
+        // 启动预算从“准备发 run-task”开始算，发送本身也在这段预算内；否则
+        // send_text 阻塞时，实际等待会变成“发送耗时 + task_started_timeout”。
+        self.starting_deadline =
+            Some(Instant::now() + Duration::from_millis(cfg.task_started_timeout_ms.max(1)));
+        if let Err(e) = self.send_text(frame).await {
+            self.starting_deadline = None;
+            return Err(e);
+        }
         // 协议实测：服务端会缓冲 `run-task` 后、`task-started` 前的二进制音频，
         // 因此可把启动缓冲直接推上去，把 `run-task` 往返藏进首包。capture 的
         // 自适应 pre 首帧可能是 64/128/192 ms，128 ms 产品档也能吃到收益（§21.10）。
@@ -181,8 +188,6 @@ impl SessionTask {
             self.prestart_uplink = true;
             self.notify.notify_one();
         }
-        self.starting_deadline =
-            Some(Instant::now() + Duration::from_millis(cfg.task_started_timeout_ms.max(1)));
         Ok(())
     }
 

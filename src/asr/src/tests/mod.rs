@@ -352,6 +352,8 @@ struct RecState {
     conn_count: usize,
     /// 1 基连接序号：命中的连接上所有 `send_binary` 直接失败。
     fail_conns: Vec<usize>,
+    /// 每个二进制帧发出前的固定延迟，用于验证事件与 flush 的先后。
+    binary_delay_ms: u64,
 }
 
 struct RecMock {
@@ -391,6 +393,10 @@ impl Transport for RecMock {
     async fn send_binary(&mut self, data: Vec<u8>) -> Result<(), CoreError> {
         if self.state.lock().unwrap().fail_conns.contains(&self.idx) {
             return Err(CoreError::Network("模拟上行尝试即失败".to_string()));
+        }
+        let delay = self.state.lock().unwrap().binary_delay_ms;
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
         }
         let mut st = self.state.lock().unwrap();
         st.frames.push(data);

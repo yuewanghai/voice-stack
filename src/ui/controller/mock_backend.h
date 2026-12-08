@@ -32,6 +32,7 @@ public:
     int discardActive() override;
     int cancel() override;
     int tailMs() const override { return 256; }
+    bool isEnding() const override { return m_ending; }
     int lease() override;
 
     QString statsJson() const override;
@@ -42,6 +43,7 @@ public:
     void setNeverStreaming(bool enabled) { m_neverStreaming = enabled; }
     // 模拟真实异步 cancel：先不推 idle，由测试调 completeCancel() 放行。
     void setDeferCancel(bool enabled) { m_deferCancel = enabled; }
+    void setEnding(bool ending) { m_ending = ending; }
     void completeCancel();
     int cancelPending() const { return m_cancelPending; }
     // 回放一次 ASR failed 快照；用于验证 1014 等错误后的重试路径。
@@ -76,6 +78,7 @@ private:
     bool m_startWithIdleSnapshot = false;
     bool m_neverStreaming = false;
     bool m_deferCancel = false;
+    bool m_ending = false;
     bool m_cancelPending = false;
 };
 

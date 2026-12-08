@@ -55,15 +55,20 @@
 
 预期收益：正常路径 0–几 ms；积压路径可能几十到数百 ms。风险低，但会改变“事件到达”和“音频已发完”的先后语义，必须在文档里写清楚。
 
-### S2（P1）prestart 没有首包预算，断链续跑时可能把整个启动缓冲一次推给服务端
+### S2（P1）prestart 没有首包预算：A/B 后决定不改
 
 证据：`src/asr/src/session/audio.rs::flush_startup_buffer` 在 `prestart` 路径会一直发到 `startup_buffer` 空；只有积压超过 `flush_backlog_frames` 才按 `flush_catchup_x` 节流。正常首启只有 1–2 帧；续跑窗口里启动缓冲可能接近队列上限。
 
-影响：服务端在 `task-started` 前收到一大段音频，会增加首包处理时间，也可能让 `task-started` 回包相对变慢；这部分音频本来在 ack 之后发也不会丢。
+A/B 方法：55 条真人录音、真实 DashScope 端点、128 ms 帧，故意在 `run-task` 前积压 16 帧模拟续跑；对比“不限预算”和“只 prestart 4 帧”。结果：
 
-建议：给 prestart 设首包预算，例如最多 4 帧（128 ms 档约 512 ms），其余留给 `TaskStarted` 后的 flush；或者只 prestart `first_direct` 的首帧。需要 A/B 验证首字和 `task-started` 延迟。
+| 指标 | 不限预算 | 预算 4 帧 | 差值 |
+| --- | --- | --- | --- |
+| `task-started` P50 / P90 | 52.7 / 55.7 ms | 52.6 / 55.0 ms | 中位 −0.9 ms，P90 +3.1 ms |
+| 首字 P50 / P90 | 149.7 / 203.3 ms | 147.0 / 235.0 ms | 中位 −0.3 ms，P90 +33.4 ms |
+| 首字文本一致 | — | — | 54/55 |
+| ack 前帧数 | 16 | 4 | — |
 
-预期收益：降低续跑首包突发；正常路径无变化。风险：如果服务端确实需要更多前置音频才能提前出首字，预算太小会吃掉收益，所以预算要按 128/192 ms 首帧实测调。
+结论：预算 4 帧没有改善 `task-started`，首字中位持平，但 P90 变差约 33 ms，首字文本还出现 1 条差异。正常首启只积压 1–2 帧，预算根本不会触发。**不给自己加这个限制**，保留“prestart 发完启动缓冲”的现行为；如果后续真遇到大队列续跑，再按实测重开这个候选。
 
 ### S3（P1）UI 仍按配置 `tail_ms` 判断接管窗口，实际 tail 可能已提前结束
 
@@ -91,10 +96,10 @@
 
 ## 4. 建议顺序
 
-1. S3：先让 UI 用 `isEnding` 判断，避免自适应 tail 引入无意义切分；改动小，能立刻消掉新特性带来的状态歧义。
-2. S1：`TaskStarted` 事件前移，补事件顺序测试；对 UI Arming 延迟最直接。
-3. S2：prestart 首包预算，做 55 条真实语料 A/B，确认首字不退化。
-4. S4：deadline 前移，低风险收尾。
+1. S3：已改。`beginSplit` 在“收尾已发起且实际已结束”时不再补 `end_now`；旧段还没开始收尾时仍必须补。
+2. S1：已改。`TaskStarted` 事件前移到启动缓冲 flush 之前，`task_announced` 仍留到 flush 成功后置位，避免丢掉唯一续跑机会。
+3. S4：已改。`starting_deadline` 前移到 `send_text(run-task)` 之前，发送失败时清掉 deadline。
+4. S2：A/B 后不改。prestart 预算没有收益，P90 首字反而变差。
 
 S5 可随 UI 配置改造一起做，不急。
 
