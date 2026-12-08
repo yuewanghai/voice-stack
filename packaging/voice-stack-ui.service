@@ -1,0 +1,15 @@
+[Unit]
+Description=Voice Stack UI (Fcitx5 voice input broker, capture, ASR and capsule)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/voice-stack/voice-ui.env
+ExecStart=@BINDIR@/voice-stack-ui
+Restart=on-failure
+RestartSec=2
+SuccessExitStatus=78
+
+[Install]
+WantedBy=default.target

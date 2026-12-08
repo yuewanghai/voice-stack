@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Voice Stack 配置
+Comment=配置语音输入的 API Key
+Exec=@CONFIG_BIN@
+Terminal=true
+Icon=audio-input-microphone
+Categories=Settings;

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+QUIET=0
+if [[ "${1:-}" == "--quiet" ]]; then
+    QUIET=1
+fi
+
+say() {
+    [[ "$QUIET" -eq 1 ]] || printf '%s\n' "$*"
+}
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack/voice-ui.env"
+UID_NUM="$(id -u)"
+SOCKET="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}/voice-stack-ui-$UID_NUM.sock"
+
+fail=0
+status_line() {
+    local name="$1" state="$2" detail="${3:-}"
+    say "$(printf '%-14s %-5s %s' "$name" "$state" "$detail")"
+    [[ "$state" == "OK" ]] || fail=1
+}
+
+# 1. Fcitx5
+FCITX_PID="$(pgrep -x fcitx5 | head -1 || true)"
+if [[ -n "$FCITX_PID" ]]; then
+    status_line "fcitx5" "OK" "pid=$FCITX_PID"
+else
+    status_line "fcitx5" "FAIL" "未运行"
+fi
+
+# 2. addon 是否真的映射进 Fcitx5
+if [[ -n "$FCITX_PID" ]] && grep -q 'libvoicebroker.so' "/proc/$FCITX_PID/maps" 2>/dev/null; then
+    status_line "addon" "OK" "libvoicebroker.so 已加载"
+else
+    status_line "addon" "FAIL" "libvoicebroker.so 未加载"
+fi
+
+# 3. UI 进程
+if pgrep -x voice-ui >/dev/null 2>&1; then
+    status_line "ui" "OK" "pid=$(pgrep -x voice-ui | head -1)"
+else
+    status_line "ui" "FAIL" "voice-ui 未运行"
+fi
+
+# 4. broker socket 与连接状态
+if [[ -S "$SOCKET" ]]; then
+    status_line "socket" "OK" "$SOCKET"
+else
+    status_line "socket" "FAIL" "$SOCKET 不存在"
+fi
+if command -v ss >/dev/null 2>&1 \
+    && ss -x 2>/dev/null | awk -v s="$SOCKET" '$0 ~ s && $0 ~ "ESTAB" {found=1} END {exit found?0:1}'; then
+    status_line "connection" "OK" "addon ↔ ui ESTAB"
+else
+    status_line "connection" "FAIL" "socket 没有已建立连接"
+fi
+
+# 5. 配置：只检查是否存在，不输出 Key
+key_value=""
+if [[ -r "$CONFIG" ]]; then
+    key_value="$(sed -n 's/^DASHSCOPE_API_KEY=//p' "$CONFIG" | tail -1)"
+fi
+if [[ -n "$key_value" ]]; then
+    status_line "config" "OK" "$CONFIG"
+else
+    status_line "config" "FAIL" "运行 voice-stack-config"
+fi
+
+if command -v systemctl >/dev/null 2>&1 \
+    && systemctl --user show-environment >/dev/null 2>&1; then
+    state="$(systemctl --user is-active voice-stack-ui.service 2>/dev/null || true)"
+    [[ -n "$state" ]] && say "systemd        $state"
+fi
+
+if [[ "$QUIET" -eq 0 ]]; then
+    echo
+    if [[ "$fail" -eq 0 ]]; then
+        echo "voice-stack-status: OK"
+    else
+        echo "voice-stack-status: 有未通过项；先看上面的 FAIL 行。"
+    fi
+fi
+exit "$fail"

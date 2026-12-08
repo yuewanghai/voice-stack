@@ -61,6 +61,12 @@ target_link_libraries(voice-ui PRIVATE
     Qt6::Qml
     Qt6::Quick
 )
+# 安装后运行库放在 <prefix>/lib/voice-stack，二进制在 <prefix>/bin；
+# RUNPATH 用 $ORIGIN 相对定位，不能把构建树的绝对路径带进系统安装。
+set_target_properties(voice-ui PROPERTIES
+    INSTALL_RPATH "$ORIGIN/../lib/voice-stack"
+)
+install(TARGETS voice-ui RUNTIME DESTINATION bin COMPONENT ui)
 if(TARGET voice_delivery_atspi)
     target_link_libraries(voice-ui PRIVATE voice_delivery_atspi)
     target_compile_definitions(voice-ui PRIVATE VOICE_UI_HAVE_ATSPI=1)
@@ -134,8 +140,8 @@ if(VOICE_UI_WITH_FCITX5_ADDON)
         target_compile_definitions(voicebroker PRIVATE VOICE_HAVE_X11=1)
     endif()
     target_compile_features(voicebroker PRIVATE cxx_std_20)
-    install(TARGETS voicebroker LIBRARY DESTINATION lib/fcitx5)
-    install(FILES fcitx5/voicebroker.conf DESTINATION share/fcitx5/addon)
+    install(TARGETS voicebroker LIBRARY DESTINATION lib/fcitx5 COMPONENT addon)
+    install(FILES fcitx5/voicebroker.conf DESTINATION share/fcitx5/addon COMPONENT addon)
 endif()
 
 option(VOICE_UI_WITH_REAL_BACKEND "Link the real ASR/capture C ABI into voice-ui" ON)

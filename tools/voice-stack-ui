@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 系统级安装后的 UI 入口：读取当前用户的配置，再启动真实 ASR + broker。
+# 配置缺失时返回 78，systemd unit 把它当作“不重试”的配置错误。
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack/voice-ui.env"
+if [[ -r "$CONFIG" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$CONFIG"
+    set +a
+fi
+
+if [[ -z "${DASHSCOPE_API_KEY:-}" && -n "${QWEN_ASR_API_KEY:-}" ]]; then
+    export DASHSCOPE_API_KEY="$QWEN_ASR_API_KEY"
+fi
+
+if [[ -z "${DASHSCOPE_API_KEY:-}" ]]; then
+    echo "voice-stack-ui: 未配置 DASHSCOPE_API_KEY" >&2
+    echo "先运行: voice-stack-config" >&2
+    exit 78
+fi
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$SELF_DIR/voice-ui" --real --broker "$@"

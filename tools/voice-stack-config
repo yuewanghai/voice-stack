@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack"
+CONFIG="$CONFIG_DIR/voice-ui.env"
+
+usage() {
+    cat <<'EOF'
+用法:
+  voice-stack-config             交互填写 API Key，写入 ~/.config/voice-stack/voice-ui.env
+  voice-stack-config --check     检查配置是否存在且 Key 非空
+  voice-stack-config --key-stdin 从标准输入读取 Key，适合脚本/安装向导
+  voice-stack-config --show-path 只打印配置文件路径
+
+配置文件权限为 600。不要把它提交到仓库。
+EOF
+}
+
+key_valid() {
+    [[ -r "$CONFIG" ]] || return 1
+    local value
+    value="$(sed -n 's/^DASHSCOPE_API_KEY=//p' "$CONFIG" | tail -1)"
+    [[ -n "$value" ]]
+}
+
+write_key() {
+    local key="$1"
+    if [[ -z "$key" ]]; then
+        echo "API Key 不能为空" >&2
+        exit 2
+    fi
+    mkdir -p "$CONFIG_DIR"
+    chmod 700 "$CONFIG_DIR"
+    umask 077
+    printf 'DASHSCOPE_API_KEY=%s\n' "$key" > "$CONFIG"
+    chmod 600 "$CONFIG"
+    echo "已写入: $CONFIG"
+}
+
+restart_ui_if_available() {
+    if command -v systemctl >/dev/null 2>&1 \
+        && systemctl --user show-environment >/dev/null 2>&1; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user restart voice-stack-ui.service >/dev/null 2>&1 || true
+    fi
+}
+
+case "${1:-}" in
+    --help|-h)
+        usage
+        ;;
+    --show-path)
+        echo "$CONFIG"
+        ;;
+    --check)
+        if key_valid; then
+            echo "voice-stack-config: OK ($CONFIG)"
+            exit 0
+        fi
+        echo "voice-stack-config: 未配置或 Key 为空 ($CONFIG)" >&2
+        exit 1
+        ;;
+    --key-stdin)
+        if [[ -t 0 ]]; then
+            IFS= read -r -s key || true
+            echo
+        else
+            IFS= read -r key || true
+        fi
+        write_key "${key//$'\r'/}"
+        restart_ui_if_available
+        ;;
+    "")
+        if [[ ! -t 0 ]]; then
+            echo "没有交互终端；请用 --key-stdin" >&2
+            exit 2
+        fi
+        if key_valid; then
+            echo "已检测到配置: $CONFIG"
+            read -r -p "覆盖现有 Key？[y/N] " answer
+            [[ "$answer" == "y" || "$answer" == "Y" ]] || exit 0
+        fi
+        read -r -s -p "DASHSCOPE_API_KEY: " key
+        echo
+        write_key "$key"
+        restart_ui_if_available
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

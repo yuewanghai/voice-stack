@@ -135,8 +135,18 @@ private:
         addr.sun_family = AF_UNIX;
         std::memcpy(addr.sun_path, nativePath.constData(), nativePath.size());
         if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
-            FCITX_WARN() << "voicebroker: connect failed" << path.toStdString()
-                         << std::strerror(errno);
+            const int error = errno;
+            // UI 未启动/未配置时 1 s 重连一次；只告警一次，后续降到 debug，
+            // 避免终端和 journal 被同一条 "拒绝连接" 刷满。
+            if (!m_connectFailureLogged) {
+                FCITX_WARN() << "voicebroker: connect failed" << path.toStdString()
+                             << std::strerror(error)
+                             << "(UI 未启动或未配置；稍后自动重连)";
+                m_connectFailureLogged = true;
+            } else {
+                FCITX_DEBUG() << "voicebroker: connect retry" << path.toStdString()
+                              << std::strerror(error);
+            }
             ::close(fd);
             scheduleReconnect();
             return;
@@ -150,6 +160,7 @@ private:
         m_buffer.clear();
         m_helloAck = false;
         m_connected = false;
+        m_connectFailureLogged = false;
         m_io = m_instance->eventLoop().addIOEvent(
             fd, IOEventFlags{IOEventFlag::In, IOEventFlag::Err, IOEventFlag::Hup},
             [this](EventSourceIO *, int, IOEventFlags flags) {
@@ -705,6 +716,7 @@ private:
     int m_fd = -1;
     bool m_connected = false;
     bool m_helloAck = false;
+    bool m_connectFailureLogged = false;
     bool m_pressed = false;
     bool m_keyHeld = false;
     // 当前 Esc 按键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。

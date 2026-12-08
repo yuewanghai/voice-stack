@@ -81,9 +81,42 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 - `--real` 只替换 ASR/capture；文本交付由 `--broker` 决定。两者都开才是“真实 ASR + 真实 commit”。
 - 若只要 mock 构建：`cmake -S src/ui -B build/ui-mock -DVOICE_UI_WITH_REAL_BACKEND=OFF`。
 
-### 安装 addon
+### 安装完整产品
 
-系统级安装（推荐，所有用户可用，不需要环境变量）：
+系统级安装（所有用户可用，不需要 `FCITX_ADDON_DIRS`）：
+
+```bash
+./tools/install_voice_stack.sh --system
+```
+
+脚本会做五件事：
+
+1. 通过 `sudo` 把 `voice-ui` 安装到 `/usr/local/bin`，运行库安装到 `/usr/local/lib/voice-stack`，安装后的 RUNPATH 为 `$ORIGIN/../lib/voice-stack`，不再依赖源码目录。
+2. 安装 `voice-stack-ui` 包装器、`voice-stack-config`、`voice-stack-status`、`voice-stack-autostart`。
+3. 安装 systemd user unit `/usr/lib/systemd/user/voice-stack-ui.service`，`Restart=on-failure`；配置缺失时退出码 78，不进入重启循环。
+4. 安装 XDG autostart `/etc/xdg/autostart/voice-stack-ui.desktop`，登录后自动拉起，不需要手工跑 UI。
+5. 复用 `tools/install_fcitx_addon.sh --system` 安装系统级 addon。
+
+每个用户首次使用执行：
+
+```bash
+voice-stack-config
+voice-stack-status
+```
+
+`voice-stack-config` 把 `DASHSCOPE_API_KEY` 写到 `~/.config/voice-stack/voice-ui.env`，权限 600；不把 Key 写进系统目录。配置完成后会自动 `systemctl --user restart voice-stack-ui.service`（如果 systemd 可用）。
+
+`voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
+
+如果只想安装当前用户：
+
+```bash
+./tools/install_voice_stack.sh --user
+```
+
+用户级安装默认不装 addon；Fcitx5 不会自动搜索 `$HOME/.local/lib/fcitx5`，需要按下面的 `FCITX_ADDON_DIRS` 方式启动。系统级安装不需要这一步。
+
+### 只安装 addon（旧路径）
 
 ```bash
 ./tools/install_fcitx_addon.sh --system
@@ -92,15 +125,15 @@ sleep 2
 fcitx5 -r -d
 ```
 
-脚本会通过 `sudo` 写入 `/usr/lib/x86_64-linux-gnu/fcitx5` 和 `/usr/share/fcitx5/addon`，并备份旧 `.so`。
+脚本会通过 `sudo` 写入 `/usr/lib/x86_64-linux-gnu/fcitx5` 和 `/usr/share/fcitx5/addon`，并备份旧 `.so`。这只会装 addon，不会装 UI、运行库和自启动；正常产品安装应优先用 `install_voice_stack.sh --system`。
 
-用户级安装（只对当前用户可见）：
+用户级安装：
 
 ```bash
 ./tools/install_fcitx_addon.sh
 ```
 
-Fcitx5 不会自动搜索 `$HOME/.local/lib/fcitx5`。脚本会提示需要的 `FCITX_ADDON_DIRS`；手工启动等价于：
+Fcitx5 不会自动搜索 `$HOME/.local/lib/fcitx5`。手工启动等价于：
 
 ```bash
 export FCITX_ADDON_DIRS="/usr/lib/x86_64-linux-gnu/fcitx5:$HOME/.local/lib/fcitx5"

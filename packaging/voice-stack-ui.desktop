@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Voice Stack
+Comment=Linux 原生语音输入
+Exec=@AUTOSTART_BIN@
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
