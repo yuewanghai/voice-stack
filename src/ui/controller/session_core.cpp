@@ -5,6 +5,7 @@
 
 #include <QDateTime>
 #include <QDebug>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
 #include <QTimer>
@@ -44,6 +45,25 @@ qint64 eventElapsedMs(quint64 eventMonoMs, qint64 fallback)
         return fallback;
     }
     return dt;
+}
+
+bool probeEnabled()
+{
+    static const bool enabled = []() {
+        const QByteArray raw = qgetenv("VOICE_STACK_PROBE");
+        return raw.isEmpty() || (raw != "0" && raw.toLower() != "false");
+    }();
+    return enabled;
+}
+
+// 固定前缀 + 单行 JSON，便于 journalctl/grep 做机器可读排查。
+void probeEvent(const QJsonObject &event)
+{
+    if (!probeEnabled())
+        return;
+    qInfo().noquote() << (QStringLiteral("voice-probe: ")
+                          + QString::fromUtf8(
+                                QJsonDocument(event).toJson(QJsonDocument::Compact)));
 }
 } // namespace
 
@@ -207,6 +227,23 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     }
     m_keyDown = true;
     m_currentPressMonoMs = static_cast<qint64>(eventMonoMs);
+    ++m_probePressCount;
+    {
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("press"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionSeq));
+        ev.insert(QStringLiteral("press_n"), static_cast<double>(m_probePressCount));
+        ev.insert(QStringLiteral("gap_since_press_ms"),
+                 m_probeLastPressMonoMs > 0 ? static_cast<double>(eventMonoMs - m_probeLastPressMonoMs) : -1.0);
+        ev.insert(QStringLiteral("gap_since_release_ms"),
+                 m_probeLastReleaseMonoMs > 0 ? static_cast<double>(eventMonoMs - m_probeLastReleaseMonoMs) : -1.0);
+        ev.insert(QStringLiteral("state"), stateName(m_state));
+        ev.insert(QStringLiteral("active"), m_sessionActive);
+        ev.insert(QStringLiteral("ending"), m_backend ? m_backend->isEnding() : false);
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        probeEvent(ev);
+    }
+    m_probeLastPressMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
     // 密码/敏感输入框：按下时就拒绝，不能先开麦再等 commit 阶段拦截。
@@ -330,11 +367,22 @@ void SessionCore::startSession(bool overlap)
     m_restartPending = false;
     m_restartReleased = false;
     m_sessionActive = true;
+    m_probeSessionId = ++m_probeSessionSeq;
     const bool rapidStart = overlapAllowed || m_rapidPendingStart;
     m_rapidPendingStart = false;
     m_rapidSession = rapidStart;
     m_sessionPressMonoMs = m_currentPressMonoMs != 0
         ? m_currentPressMonoMs : m_restartPressedMonoMs;
+    {
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("session_start"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("overlap"), overlapAllowed);
+        ev.insert(QStringLiteral("rapid"), rapidStart);
+        ev.insert(QStringLiteral("press_mono"), static_cast<double>(m_sessionPressMonoMs));
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        probeEvent(ev);
+    }
     m_tailGraceActive = false;
     m_endStarted = false;
     m_splitPending = false;
@@ -373,6 +421,25 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
         eventMonoMs = monotonicMs();
     }
     m_keyDown = false;
+    ++m_probeReleaseCount;
+    {
+        const qint64 hold = m_sessionActive
+            ? static_cast<qint64>(eventMonoMs) - m_sessionPressMonoMs : -1;
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("release"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("release_n"), static_cast<double>(m_probeReleaseCount));
+        ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
+        ev.insert(QStringLiteral("gap_since_press_ms"),
+                 m_probeLastPressMonoMs > 0 ? static_cast<double>(eventMonoMs - m_probeLastPressMonoMs) : -1.0);
+        ev.insert(QStringLiteral("state"), stateName(m_state));
+        ev.insert(QStringLiteral("active"), m_sessionActive);
+        ev.insert(QStringLiteral("ending"), m_backend ? m_backend->isEnding() : false);
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        ev.insert(QStringLiteral("split_pending"), m_splitPending);
+        probeEvent(ev);
+    }
+    m_probeLastReleaseMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt release" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
     // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
@@ -809,6 +876,16 @@ void SessionCore::discardRapidSession()
     if (!m_sessionActive || m_shortDiscard) {
         return;
     }
+    ++m_probeDiscardCount;
+    {
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("rapid_discard"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("hold_ms"),
+                 static_cast<double>(monotonicMs() - static_cast<quint64>(m_sessionPressMonoMs)));
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        probeEvent(ev);
+    }
     m_shortDiscard = true;
     m_sessionActive = false;
     m_uiTimer.stop();
@@ -901,6 +978,21 @@ void SessionCore::setError(int code,
     m_error.userText = userText;
     m_error.detail = detail;
     m_error.action = action;
+    if (code == 1003)
+        ++m_probeError1003Count;
+    {
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("error"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("code"), code);
+        ev.insert(QStringLiteral("detail"), detail);
+        ev.insert(QStringLiteral("state"), stateName(m_state));
+        ev.insert(QStringLiteral("active"), m_sessionActive);
+        ev.insert(QStringLiteral("end_started"), m_endStarted);
+        ev.insert(QStringLiteral("split_pending"), m_splitPending);
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        probeEvent(ev);
+    }
     qWarning().noquote() << "voice-ui: error" << code << detail;
     publishUiState();
     setState(SessionState::Error);
@@ -1036,6 +1128,24 @@ void SessionCore::finishSession()
         return;
     }
     m_finished = true;
+    {
+        const qint64 hold = m_sessionPressMonoMs > 0
+            ? static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs : -1;
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("session_end"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
+        ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
+        ev.insert(QStringLiteral("partial_chars"), m_partialText.size());
+        ev.insert(QStringLiteral("rapid"), m_rapidSession);
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        ev.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
+        ev.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
+        ev.insert(QStringLiteral("discard_total"), static_cast<double>(m_probeDiscardCount));
+        ev.insert(QStringLiteral("err1003_total"), static_cast<double>(m_probeError1003Count));
+        ev.insert(QStringLiteral("deferred_drop_total"), static_cast<double>(m_probeDeferredDropCount));
+        probeEvent(ev);
+    }
     m_sessionActive = false;
     m_rapidSession = false;
     // 单句柄切分的第二段要等旧 final 完成才 start；这里必须把 rapid 意图
@@ -1141,6 +1251,19 @@ void SessionCore::onDeferredFinal(int slot, const QString &text)
                           << QDateTime::currentMSecsSinceEpoch();
         break;
     case DeferredDeliveryQueue::SubmitResult::MissingTarget:
+        ++m_probeDeferredDropCount;
+        {
+            QJsonObject ev;
+            ev.insert(QStringLiteral("evt"), QStringLiteral("deferred_drop"));
+            ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+            ev.insert(QStringLiteral("slot"), slot);
+            ev.insert(QStringLiteral("text_chars"), text.trimmed().size());
+            ev.insert(QStringLiteral("target_valid"), m_sessionTarget.isValid());
+            ev.insert(QStringLiteral("state"), stateName(m_state));
+            ev.insert(QStringLiteral("deferred_drop_total"),
+                     static_cast<double>(m_probeDeferredDropCount));
+            probeEvent(ev);
+        }
         qWarning("voice-ui: unexpected deferred final dropped slot=%d", slot);
         break;
     case DeferredDeliveryQueue::SubmitResult::EmptyText:

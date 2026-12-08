@@ -60,12 +60,12 @@ CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
 
 cd ../capture
 cargo build --release
-ln -sf libqwen_capture.so target/release/libqwen_capture.so.2
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.4
 </code></pre>
 <p>产物：</p>
 <ul>
 <li><code>src/asr/target/abi4/release/libqwen_asr.so.4</code></li>
-<li><code>src/capture/target/release/libqwen_capture.so.2</code>（cargo 只产出无版本名的 <code>.so</code>，需按 SONAME 建软链；否则 UI 测试会报 <code>cannot open shared object file</code>）</li>
+<li><code>src/capture/target/release/libqwen_capture.so.4</code>（cargo 只产出无版本名的 <code>.so</code>，需按 SONAME 建软链；否则 UI 测试会报 <code>cannot open shared object file</code>）</li>
 </ul>
 <h2 id="3">3. 测试</h2>
 <pre><code class="language-bash">cd src/asr
@@ -147,6 +147,55 @@ bash tools/dev_probe/run_real.sh 10 cloud
 <li>capture <code>qwen_capture_stats</code>：<code>ring_fill_ms</code>、<code>dropped_bytes</code>、<code>xruns</code>、<code>stream_state</code>。</li>
 <li>两套 stats 不可混算：采集按字节/毫秒，ASR 按帧/毫秒。</li>
 </ul>
+<h3 id="61">6.1 结构化探针</h3>
+<p>UI 默认输出单行 JSON 探针，前缀固定为 <code>voice-probe:</code>。设置 <code>VOICE_STACK_PROBE=0</code> 可关闭。</p>
+<pre><code class="language-bash">journalctl --user -u voice-stack-ui.service -o cat \
+  | grep 'voice-probe:' | grep -o '{.*}' | jq -c .
+</code></pre>
+<p>关键事件：</p>
+<table>
+<thead>
+<tr>
+<th><code>evt</code></th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>press</code> / <code>release</code></td>
+<td>按键边沿、按住时长、与前一次按/松的间隔、当前状态与槽位</td>
+</tr>
+<tr>
+<td><code>session_start</code> / <code>session_end</code></td>
+<td>会话序号、overlap/rapid、保持时长、final/partial 字符数、累计计数</td>
+</tr>
+<tr>
+<td><code>error</code></td>
+<td>错误码、状态、<code>end_started</code>、<code>split_pending</code>、槽位</td>
+</tr>
+<tr>
+<td><code>rapid_discard</code></td>
+<td>rapid 短按被丢弃</td>
+</tr>
+<tr>
+<td><code>deferred_drop</code></td>
+<td>旧 final 因目标失效被丢弃，带文本字符数</td>
+</tr>
+<tr>
+<td><code>end_tail</code> / <code>end_now</code></td>
+<td>收尾请求、<code>ending</code>、<code>end_pending</code>、是否仍在收尾</td>
+</tr>
+<tr>
+<td><code>task_dispatch</code></td>
+<td><code>start</code> / <code>stop</code> / <code>cancel</code> / <code>prewarm</code> 的槽位、返回码与任务态</td>
+</tr>
+<tr>
+<td><code>tail_stop</code></td>
+<td>tail 结束后补发的旧 <code>stop</code></td>
+</tr>
+</tbody>
+</table>
+<p>排查快速重按时，重点看 <code>err1003_total</code>、<code>deferred_drop_total</code>、<code>task_dispatch</code> 的 <code>start/stop</code> 对，以及 <code>end_now</code> 是否在 <code>ending=true</code> 时仍返回 0。探针只记录状态与计数，不记录音频或文本正文。</p>
 <h2 id="7">7. 安全</h2>
 <ul>
 <li>真实密钥只放 <code>config/local.env</code>，已被 <code>.gitignore</code> 排除。</li>

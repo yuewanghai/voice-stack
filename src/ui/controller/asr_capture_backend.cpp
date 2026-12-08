@@ -76,6 +76,32 @@ bool readRealtimeCaptureSetting()
     return doc.object().value(QStringLiteral("realtime_capture")).toBool(true);
 }
 
+bool probeEnabled()
+{
+    static const bool enabled = []() {
+        const QByteArray raw = qgetenv("VOICE_STACK_PROBE");
+        return raw.isEmpty() || (raw != "0" && raw.toLower() != "false");
+    }();
+    return enabled;
+}
+
+void probeEvent(const QJsonObject &event)
+{
+    if (!probeEnabled())
+        return;
+    qInfo().noquote() << (QStringLiteral("voice-probe: ")
+                          + QString::fromUtf8(
+                                QJsonDocument(event).toJson(QJsonDocument::Compact)));
+}
+
+QString commandName(const QByteArray &cmd)
+{
+    const QJsonDocument doc = QJsonDocument::fromJson(cmd);
+    if (!doc.isObject())
+        return QStringLiteral("?");
+    return doc.object().value(QStringLiteral("cmd")).toString(QStringLiteral("?"));
+}
+
 } // namespace
 
 AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
@@ -447,6 +473,14 @@ int AsrCaptureBackend::endAndStop()
 int AsrCaptureBackend::endAndStopWithTail(int tailMs)
 {
     if (!m_capture || !m_active || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("end_tail_reject")},
+            {QStringLiteral("reason"), QStringLiteral("not_active")},
+            {QStringLiteral("active_slot"), m_activeSlot},
+            {QStringLiteral("active"), m_active},
+            {QStringLiteral("ending"), m_captureEnding},
+            {QStringLiteral("tail_ms"), tailMs},
+        });
         return QWEN_ASR_ERR_INVALID_STATE;
     }
 
@@ -454,6 +488,12 @@ int AsrCaptureBackend::endAndStopWithTail(int tailMs)
     const int rc = tailMs < 0 ? qwen_capture_end_async(m_capture)
                               : qwen_capture_end_async_ex(m_capture, tailMs);
     if (rc != 0) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("end_tail_error")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("tail_ms"), tailMs},
+        });
         return rc;
     }
     m_captureRecording = false;
@@ -469,20 +509,56 @@ int AsrCaptureBackend::endAndStopWithTail(int tailMs)
         qInfo().noquote() << "voice-ui: capture-stats" << QByteArray(cbuf, static_cast<int>(clen));
     }
     qInfo("voice-ui: capture end async queued (slot=%d)", slot);
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("end_tail")},
+        {QStringLiteral("slot"), slot},
+        {QStringLiteral("tail_ms"), tailMs},
+        {QStringLiteral("ending"), m_captureEnding},
+        {QStringLiteral("end_pending"), m_endStopPending},
+    });
     return 0;
 }
 
 int AsrCaptureBackend::endAndStopNow()
 {
-    if (!m_capture || !m_active || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
+    if (!m_capture || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("end_now_reject")},
+            {QStringLiteral("reason"), QStringLiteral("missing_capture_or_slot")},
+            {QStringLiteral("active_slot"), m_activeSlot},
+            {QStringLiteral("active"), m_active},
+            {QStringLiteral("ending"), m_captureEnding},
+        });
         return QWEN_ASR_ERR_INVALID_STATE;
     }
     const int slot = m_activeSlot;
+    // release 已经发出 end_async、m_active 已置 false 时，capture 仍可能在
+    // tail/ending 中。此时快速重按需要 end_now 把它叫醒，不能因为 m_active
+    // 为 false 就返回 1003；否则每次快速重按都会把 UI 打进 Error，并丢掉
+    // 旧的 deferred final。
+    if (!m_active && !m_captureEnding) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("end_now_reject")},
+            {QStringLiteral("reason"), QStringLiteral("not_active_not_ending")},
+            {QStringLiteral("active_slot"), slot},
+            {QStringLiteral("active"), m_active},
+            {QStringLiteral("ending"), m_captureEnding},
+            {QStringLiteral("end_pending"), m_endStopPending},
+        });
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
     // tail 还没开始时，先发一个 0 tail 的 end 启动 flush；
     // tail 已经在跑时，用 end_now 把它叫醒。两者都必须等 flush 完成再开新段。
     int rc = m_captureEnding ? qwen_capture_end_now(m_capture)
                              : qwen_capture_end_async_ex(m_capture, 0);
     if (rc != 0) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("end_now_error")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("active"), m_active},
+            {QStringLiteral("ending"), m_captureEnding},
+        });
         return rc;
     }
     m_captureEnding = true;
@@ -502,6 +578,12 @@ int AsrCaptureBackend::endAndStopNow()
     } else {
         m_captureEndTimer.start();
     }
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("end_now")},
+        {QStringLiteral("slot"), slot},
+        {QStringLiteral("still_ending"), m_captureEnding},
+        {QStringLiteral("end_pending"), m_endStopPending},
+    });
     return 0;
 }
 
@@ -581,6 +663,12 @@ void AsrCaptureBackend::onCaptureEndPoll()
     if (m_endStopPending && m_endSlot >= 0) {
         const int rc = dispatchSlot(m_endSlot, simpleCommand("stop"));
         qInfo("voice-ui: asr stop dispatch rc=%d (slot=%d, after tail)", rc, m_endSlot);
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("tail_stop")},
+            {QStringLiteral("slot"), m_endSlot},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("reason"), QStringLiteral("tail_poll")},
+        });
         m_endStopPending = false;
         m_endSlot = -1;
     }
@@ -771,7 +859,23 @@ int AsrCaptureBackend::dispatchSlot(int slot, const QByteArray &cmd)
     if (slot < 0 || slot >= kSlotCount || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
-    return qwen_asr_dispatch(m_asr[slot], cmd.constData(), static_cast<size_t>(cmd.size()));
+    const int rc = qwen_asr_dispatch(m_asr[slot], cmd.constData(), static_cast<size_t>(cmd.size()));
+    {
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("task_dispatch"));
+        ev.insert(QStringLiteral("slot"), slot);
+        ev.insert(QStringLiteral("cmd"), commandName(cmd));
+        ev.insert(QStringLiteral("rc"), rc);
+        ev.insert(QStringLiteral("active_slot"), m_activeSlot);
+        ev.insert(QStringLiteral("active"), m_active);
+        ev.insert(QStringLiteral("recording"), m_captureRecording);
+        ev.insert(QStringLiteral("ending"), m_captureEnding);
+        ev.insert(QStringLiteral("end_pending"), m_endStopPending);
+        ev.insert(QStringLiteral("task_active"), m_taskActive[slot]);
+        ev.insert(QStringLiteral("prearmed"), m_prearmed);
+        probeEvent(ev);
+    }
+    return rc;
 }
 
 int AsrCaptureBackend::routeTo(int slot)

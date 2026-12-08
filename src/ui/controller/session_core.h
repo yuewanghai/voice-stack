@@ -179,6 +179,17 @@ private:
     qint64 m_currentPressMonoMs = 0;
     int m_resumeWindowMs = 0;
 
+    // 结构化探针：只记录状态迁移与计数，不记录音频/文本正文。
+    quint64 m_probeSessionSeq = 0;
+    quint64 m_probeSessionId = 0;
+    quint64 m_probePressCount = 0;
+    quint64 m_probeReleaseCount = 0;
+    quint64 m_probeDiscardCount = 0;
+    quint64 m_probeDeferredDropCount = 0;
+    quint64 m_probeError1003Count = 0;
+    qint64 m_probeLastPressMonoMs = 0;
+    qint64 m_probeLastReleaseMonoMs = 0;
+
     std::unique_ptr<DeferredDeliveryQueue> m_deferred;
     bool m_shutdown = false;
 };

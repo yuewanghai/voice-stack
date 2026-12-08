@@ -90,6 +90,30 @@ bash tools/dev_probe/run_real.sh 10 cloud
 - capture `qwen_capture_stats`：`ring_fill_ms`、`dropped_bytes`、`xruns`、`stream_state`。
 - 两套 stats 不可混算：采集按字节/毫秒，ASR 按帧/毫秒。
 
+### 6.1 结构化探针
+
+UI 默认输出单行 JSON 探针，前缀固定为 `voice-probe:`。设置 `VOICE_STACK_PROBE=0` 可关闭。
+
+```bash
+journalctl --user -u voice-stack-ui.service -o cat \
+  | grep 'voice-probe:' | grep -o '{.*}' | jq -c .
+```
+
+关键事件：
+
+| `evt` | 含义 |
+| --- | --- |
+| `press` / `release` | 按键边沿、按住时长、与前一次按/松的间隔、当前状态与槽位 |
+| `session_start` / `session_end` | 会话序号、overlap/rapid、保持时长、final/partial 字符数、累计计数 |
+| `error` | 错误码、状态、`end_started`、`split_pending`、槽位 |
+| `rapid_discard` | rapid 短按被丢弃 |
+| `deferred_drop` | 旧 final 因目标失效被丢弃，带文本字符数 |
+| `end_tail` / `end_now` | 收尾请求、`ending`、`end_pending`、是否仍在收尾 |
+| `task_dispatch` | `start` / `stop` / `cancel` / `prewarm` 的槽位、返回码与任务态 |
+| `tail_stop` | tail 结束后补发的旧 `stop` |
+
+排查快速重按时，重点看 `err1003_total`、`deferred_drop_total`、`task_dispatch` 的 `start/stop` 对，以及 `end_now` 是否在 `ending=true` 时仍返回 0。探针只记录状态与计数，不记录音频或文本正文。
+
 ## 7. 安全
 
 - 真实密钥只放 `config/local.env`，已被 `.gitignore` 排除。
