@@ -90,6 +90,17 @@ target_link_libraries(voice-ui PRIVATE
     Qt6::Quick
     Qt6::Widgets
 )
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(XCB QUIET xcb)
+        if(XCB_FOUND)
+            target_link_libraries(voice-ui PRIVATE ${XCB_LIBRARIES})
+            target_include_directories(voice-ui PRIVATE ${XCB_INCLUDE_DIRS})
+            target_compile_definitions(voice-ui PRIVATE VOICE_UI_HAVE_XCB=1)
+        endif()
+    endif()
+endif()
 # 安装后运行库放在 <prefix>/lib/voice-stack，二进制在 <prefix>/bin；
 # RUNPATH 用 $ORIGIN 相对定位，不能把构建树的绝对路径带进系统安装。
 set_target_properties(voice-ui PROPERTIES

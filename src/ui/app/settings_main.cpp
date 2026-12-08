@@ -10,6 +10,7 @@
 #include <QQmlContext>
 #include <QQmlError>
 #include <QQuickView>
+#include <QQuickWindow>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
@@ -120,6 +121,10 @@ int main(int argc, char *argv[])
             QLocalServer::removeServer(socketPath);
         });
     }
+    // QQuickView 关闭后 QGuiApplication 在部分桌面环境下不会自动退出，
+    // 会留下一个没有窗口、也不再响应用户的常驻进程。显式在关闭时退出。
+    QObject::connect(&view, &QQuickWindow::closing, &app,
+                     [&app](QQuickCloseEvent *) { app.quit(); });
     view.show();
 
     if (snapshotMode) {

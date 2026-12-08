@@ -42,11 +42,64 @@
 #include <QtMath>
 #include <unistd.h>
 
+#if QT_CONFIG(xcb)
+#include <qguiapplication_platform.h>
+#include <xcb/xcb.h>
+#endif
+
 #include <memory>
 
 using namespace voice::ui;
 
 namespace {
+
+// 主胶囊是一个无边框、不接受焦点的 HUD。Qt::Tool 在部分桌面环境
+// （Deepin DDE）仍会把窗口登记进 _NET_CLIENT_LIST，任务栏里就会出现
+// 一个没有标题、点不开的空白条目，看起来像“无响应进程”。这里在
+// 映射前补上 skip-taskbar/skip-pager，并从窗口类型里去掉 NORMAL。
+void configureHudWindow(QQuickView &view)
+{
+#if QT_CONFIG(xcb)
+    auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>();
+    if (!x11 || !x11->connection())
+        return;
+    xcb_connection_t *conn = x11->connection();
+    xcb_window_t win = static_cast<xcb_window_t>(view.winId());
+
+    auto intern = [conn](const char *name) -> xcb_atom_t {
+        xcb_intern_atom_cookie_t cookie =
+            xcb_intern_atom(conn, 0, static_cast<uint16_t>(strlen(name)), name);
+        xcb_intern_atom_reply_t *reply = xcb_intern_atom_reply(conn, cookie, nullptr);
+        if (!reply)
+            return static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+        const xcb_atom_t atom = reply->atom;
+        free(reply);
+        return atom;
+    };
+
+    const xcb_atom_t wmType = intern("_NET_WM_WINDOW_TYPE");
+    const xcb_atom_t utility = intern("_NET_WM_WINDOW_TYPE_UTILITY");
+    const xcb_atom_t wmState = intern("_NET_WM_STATE");
+    const xcb_atom_t above = intern("_NET_WM_STATE_ABOVE");
+    const xcb_atom_t staysOnTop = intern("_NET_WM_STATE_STAYS_ON_TOP");
+    const xcb_atom_t skipTaskbar = intern("_NET_WM_STATE_SKIP_TASKBAR");
+    const xcb_atom_t skipPager = intern("_NET_WM_STATE_SKIP_PAGER");
+
+    if (wmType != XCB_ATOM_NONE && utility != XCB_ATOM_NONE) {
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, wmType,
+                            XCB_ATOM_ATOM, 32, 1, &utility);
+    }
+    if (wmState != XCB_ATOM_NONE) {
+        const xcb_atom_t states[] = {above, staysOnTop, skipTaskbar, skipPager};
+        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, win, wmState,
+                            XCB_ATOM_ATOM, 32, 4, states);
+    }
+    xcb_flush(conn);
+#else
+    Q_UNUSED(view);
+#endif
+}
+
 QString settingsTheme()
 {
     const QString root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
@@ -187,7 +240,8 @@ int main(int argc, char *argv[])
     view.setFlags(Qt::Tool
                   | Qt::FramelessWindowHint
                   | Qt::WindowStaysOnTopHint
-                  | Qt::WindowDoesNotAcceptFocus);
+                  | Qt::WindowDoesNotAcceptFocus
+                  | Qt::BypassWindowManagerHint);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.rootContext()->setContextProperty(QStringLiteral("voiceController"), &controller);
     QString capsuleTheme;
@@ -220,6 +274,7 @@ int main(int argc, char *argv[])
         view.setPosition(available.center().x() - view.width() / 2,
                          available.bottom() - view.height() + 1);
     }
+    configureHudWindow(view);
     view.show();
 
     // 透明窗口默认仍然接收整块 760×150 的鼠标事件；按 QML 里实际可见的
