@@ -31,6 +31,7 @@ scope: <模块/范围>
 | `reports/rapid-tail-window-2026-12-08.md` | current | tail 观察窗实现与回归：G 内续接、G 边界切分、rapid 短按丢弃、串行 flush 剩余风险 |
 | `reports/ui-race-audit-2026-12-08.md` | current | UI 交互与时序竞态：G 延迟补偿、取消/失焦竞态、迟到 finishing、旧 ticket focus_out 与切分回退 rapid 语义 |
 | `reports/real-corpus-metrics-2026-12-08.md` | current | 200 条本机真人录音实测：55 条有效样本首字/收尾、p256 配置对比、OpenLess 历史对照与 polish 保真度，含 CSV 与 SVG |
+| `reports/qwen-asr-only-2026-12-08.md` | current | Qwen ASR-only 重算：排除 OpenLess history/GLM/DeepSeek polish，55 条首字/收尾/质量，含 CSV、JSON 与 SVG；附三槽池 ready 修复 |
 | `atlas/README.md` | current | Atlas V1 数据模型、层级视图、交互、构建校验与验收 |
 | `atlas/index.html` | current | 可交互 Architecture Atlas 单页 |
 | `atlas/atlas.yaml` | current | Atlas 唯一手写数据源 |

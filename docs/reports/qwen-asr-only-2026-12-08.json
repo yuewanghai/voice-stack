@@ -1,0 +1,98 @@
+{
+  "n": 55,
+  "ok": 55,
+  "errors": 0,
+  "audio_s_mean": 4.498,
+  "audio_s_total": 247.4,
+  "first_text_p50_ms": 242.8,
+  "first_text_p90_ms": 317.6,
+  "first_text_p95_ms": 747.0,
+  "first_text_p99_ms": 1758.5,
+  "first_text_min_ms": 130.8,
+  "first_text_max_ms": 1827.1,
+  "first_text_le_500_rate": 0.9273,
+  "first_text_gt_500_count": 4,
+  "task_started_p50_ms": 53.3,
+  "task_started_p90_ms": 58.0,
+  "task_to_first_p50_ms": 187.4,
+  "task_to_first_p90_ms": 233.7,
+  "finalize_p50_ms": 203.1,
+  "finalize_p90_ms": 301.6,
+  "finalize_p95_ms": 331.8,
+  "finalize_p99_ms": 411.7,
+  "release_to_final_p50_ms": 459.1,
+  "release_to_final_p90_ms": 557.6,
+  "rtf_finalize_p50": 0.058,
+  "rtf_finalize_p90": 0.124,
+  "rtf_finalize_max": 0.195,
+  "cer_mean": 0.0232,
+  "cer_median": 0.0,
+  "char_acc_mean": 0.9768,
+  "exact_rate": 0.8545,
+  "exact_count": 47,
+  "prefix2_rate": 0.9636,
+  "prefix4_rate": 0.9273,
+  "buckets": [
+    {
+      "range": "0-1.5 s",
+      "n": 7,
+      "first_p50_ms": 236.6,
+      "first_p90_ms": 280.2,
+      "finalize_p50_ms": 172.5,
+      "finalize_p90_ms": 211.4,
+      "cer_mean": 0.0
+    },
+    {
+      "range": "1.5-2.5 s",
+      "n": 9,
+      "first_p50_ms": 247.2,
+      "first_p90_ms": 399.9,
+      "finalize_p50_ms": 203.1,
+      "finalize_p90_ms": 310.3,
+      "cer_mean": 0.082
+    },
+    {
+      "range": "2.5-4 s",
+      "n": 12,
+      "first_p50_ms": 241.4,
+      "first_p90_ms": 260.4,
+      "finalize_p50_ms": 223.8,
+      "finalize_p90_ms": 305.9,
+      "cer_mean": 0.0
+    },
+    {
+      "range": "4-6 s",
+      "n": 15,
+      "first_p50_ms": 243.3,
+      "first_p90_ms": 358.8,
+      "finalize_p50_ms": 218.3,
+      "finalize_p90_ms": 301.6,
+      "cer_mean": 0.0127
+    },
+    {
+      "range": "6-10 s",
+      "n": 9,
+      "first_p50_ms": 246.9,
+      "first_p90_ms": 264.8,
+      "finalize_p50_ms": 185.1,
+      "finalize_p90_ms": 277.7,
+      "cer_mean": 0.031
+    },
+    {
+      "range": "10-99 s",
+      "n": 3,
+      "first_p50_ms": 136.2,
+      "first_p90_ms": 1488.9,
+      "finalize_p50_ms": 82.3,
+      "finalize_p90_ms": 349.9,
+      "cer_mean": 0.023
+    }
+  ],
+  "provenance": {
+    "audio": "本机真人录音，仅作为声学输入；不使用 OpenLess history.json、insertStatus、GLM ASR、DeepSeek polish、polishMs。",
+    "reference": "本轮 fresh full，Qwen qwen-audio-3.1-asr-flash-message，同模型同接口。",
+    "metric_scope": "vs300 Qwen ASR streaming vs full，是管线相对损失，不是人工标注绝对准确率。",
+    "connection": "每条样本新建 WebSocket；计时从 connect() 返回后开始，不含 WS/TLS 握手。",
+    "tail_conversion": "release→final = finalize + 产品 256 ms tail，是换算值，不是 UI 墙钟实测。"
+  }
+}
