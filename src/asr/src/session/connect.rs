@@ -175,8 +175,8 @@ impl SessionTask {
         self.shared.set_task(TaskState::Starting);
         self.send_text(frame).await?;
         // 协议实测：服务端会缓冲 `run-task` 后、`task-started` 前的二进制音频，
-        // 因此可把启动缓冲直接推上去，把 `run-task` 往返藏进首包。128 ms 档首帧
-        // 通常晚于 task-started，此开关无增量；真正的收益在 32/64 ms 档（§21.10）。
+        // 因此可把启动缓冲直接推上去，把 `run-task` 往返藏进首包。capture 的
+        // 自适应 pre 首帧可能是 64/128/192 ms，128 ms 产品档也能吃到收益（§21.10）。
         if cfg.send_audio_before_task_started {
             self.prestart_uplink = true;
             self.notify.notify_one();

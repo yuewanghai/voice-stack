@@ -179,11 +179,13 @@ fn cfg_tail_grid_and_bounds() {
     let d = qwen_capture::Cfg::default();
     assert_eq!(d.preroll_ms, 256);
     assert_eq!(d.tail_ms, 256);
+    assert_eq!(d.tail_min_ms, 128);
 
     // 非 64 ms 整数倍向下取整，不报错（真实值进 stats）。
     let c = qwen_capture::Cfg::parse(Some(r#"{"preroll_ms":200,"tail_ms":200}"#)).unwrap();
     assert_eq!(c.preroll_ms, 192);
     assert_eq!(c.tail_ms, 192);
+    assert_eq!(c.tail_min_ms, 128, "默认 tail_min 不超过 tail_ms");
     let c = qwen_capture::Cfg::parse(Some(r#"{"preroll_ms":100}"#)).unwrap();
     assert_eq!(c.preroll_ms, 64, "pre-roll 按 64 ms 网格取整");
 
@@ -192,4 +194,7 @@ fn cfg_tail_grid_and_bounds() {
     // tail=0 合法：只投喂残留，不加墙钟。
     let z = qwen_capture::Cfg::parse(Some(r#"{"tail_ms":0}"#)).unwrap();
     assert_eq!(z.tail_ms, 0);
+    assert_eq!(z.tail_min_ms, 0, "tail=0 时 tail_min 也必须为 0");
+    let m = qwen_capture::Cfg::parse(Some(r#"{"tail_ms":64,"tail_min_ms":200}"#)).unwrap();
+    assert_eq!(m.tail_min_ms, 64, "tail_min 不得超过 tail_ms");
 }

@@ -57,6 +57,9 @@ pub struct Cfg {
     pub preroll_ms: u32,
     /// 松键后额外采集并投喂的时长。0 表示只投喂 ring 里已有的残留。
     pub tail_ms: u32,
+    /// 自适应 tail 的最短墙钟窗口；窗口内已无语音时提前收尾。
+    /// 0 表示不启用提前收尾，始终等满 `tail_ms`。
+    pub tail_min_ms: u32,
     pub resampler: ResamplerKind,
 }
 
@@ -66,6 +69,7 @@ impl Default for Cfg {
             ring_ms: 1024,
             preroll_ms: 256,
             tail_ms: 256,
+            tail_min_ms: 128,
             resampler: ResamplerKind::Sw,
         }
     }
@@ -91,8 +95,8 @@ impl Cfg {
         for k in obj.keys() {
             if !matches!(
                 k.as_str(),
-                "ring_ms" | "preroll_ms" | "tail_ms" | "resampler" | "target_rate" | "target_channels"
-                    | "target_format"
+                "ring_ms" | "preroll_ms" | "tail_ms" | "tail_min_ms" | "resampler" | "target_rate"
+                    | "target_channels" | "target_format"
             ) {
                 return Err(format!("未知配置项 {k}"));
             }
@@ -126,6 +130,17 @@ impl Cfg {
             }
             cfg.tail_ms = (ms / 32) * 32;
         }
+
+        // tail 自适应提前收尾的最短窗口，按 64 ms 网格，且不得超过 tail_ms。
+        // 0 保留“始终等满 tail_ms”的旧行为。
+        if let Some(x) = obj.get("tail_min_ms") {
+            let ms = x.as_u64().ok_or("tail_min_ms 必须是整数")? as u32;
+            if ms > 640 {
+                return Err(format!("tail_min_ms={ms} 超出 0–640"));
+            }
+            cfg.tail_min_ms = ((ms / 64) * 64).min(cfg.tail_ms);
+        }
+        cfg.tail_min_ms = cfg.tail_min_ms.min(cfg.tail_ms);
 
         if let Some(x) = obj.get("resampler") {
             let s = x.as_str().ok_or("resampler 必须是字符串")?;
@@ -213,6 +228,9 @@ struct Counters {
     preroll_threshold_rms: Arc<AtomicU64>,
     preroll_voice_gap_ms: Arc<AtomicU64>,
     preroll_voiced_blocks: Arc<AtomicU64>,
+    /// 本次收尾实际等待的 tail 墙钟（ms），以及是否触发提前收尾。
+    tail_actual_ms: Arc<AtomicU64>,
+    tail_early_cuts: Arc<AtomicU64>,
     /// PipeWire 掉队 / 重采样失败次数。
     xruns: Arc<AtomicU64>,
     /// 诊断：soxr 返回错误 / 输出为 0 / 截断样本数。与 xruns 分开，便于定位。
@@ -321,16 +339,36 @@ impl Capture {
             .name("qwen-capture-end".into())
             .spawn(move || {
                 let tail_ms = me.session_tail_ms.load(Ordering::Acquire);
+                let tail_min_ms = me.cfg.tail_min_ms.min(tail_ms as u32);
+                let started_at = Instant::now();
+                let mut early_cut = false;
                 if tail_ms > 0 {
                     // 切成 5 ms 粒度，允许切分路径用 end_now 提前结束 tail。
-                    let deadline = Instant::now() + Duration::from_millis(tail_ms);
+                    let deadline = started_at + Duration::from_millis(tail_ms);
                     while Instant::now() < deadline {
                         if me.tail_cut.load(Ordering::Acquire) {
                             break;
                         }
+                        // 自适应 tail：至少等 tail_min_ms，之后如果最后一段已经
+                        // 没有语音（末次语音结束点距当前 >64 ms），说明尾音已经
+                        // 收完，提前 flush。全静音也会在 tail_min_ms 截止。
+                        let elapsed_ms = started_at.elapsed().as_millis() as u32;
+                        if tail_min_ms > 0 && elapsed_ms >= tail_min_ms {
+                            let sel = me.ring.select_preroll((elapsed_ms as u64) * 16);
+                            if sel.samples == 0 {
+                                early_cut = true;
+                                break;
+                            }
+                        }
                         let remain = deadline.saturating_duration_since(Instant::now());
                         std::thread::sleep(remain.min(Duration::from_millis(5)));
                     }
+                }
+                me.counters
+                    .tail_actual_ms
+                    .store(started_at.elapsed().as_millis() as u64, Ordering::Relaxed);
+                if early_cut {
+                    me.counters.tail_early_cuts.fetch_add(1, Ordering::Relaxed);
                 }
                 // 与 begin 的「取消收尾并接管」互斥；谁先拿到 gate 谁决定
                 // 这次是真正关麦，还是让新会话复用同一条 PipeWire 流。
@@ -502,7 +540,8 @@ impl Capture {
         format!(
             "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"preroll_floor_rms\":{},\
              \"preroll_threshold_rms\":{},\"preroll_voice_gap_ms\":{},\
-             \"preroll_voiced_blocks\":{},\"fed_bytes\":{},\"rejected_bytes\":{},\
+             \"preroll_voiced_blocks\":{},\"tail_actual_ms\":{},\"tail_early_cuts\":{},\
+             \"fed_bytes\":{},\"rejected_bytes\":{},\
              \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"feed_active\":{},\"write_active\":{},\
              \"stream_state\":\"{}\",\
              \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
@@ -513,6 +552,8 @@ impl Capture {
             self.counters.preroll_threshold_rms.load(Ordering::Relaxed),
             self.counters.preroll_voice_gap_ms.load(Ordering::Relaxed),
             self.counters.preroll_voiced_blocks.load(Ordering::Relaxed),
+            self.counters.tail_actual_ms.load(Ordering::Relaxed),
+            self.counters.tail_early_cuts.load(Ordering::Relaxed),
             self.counters.fed_bytes.load(Ordering::Relaxed),
             self.counters.rejected_bytes.load(Ordering::Relaxed),
             self.counters.dropped_bytes.load(Ordering::Relaxed),

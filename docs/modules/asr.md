@@ -183,7 +183,7 @@ stateDiagram-v2
 | `api_key` / `endpoint` | 空 | create 可成功；start 缺 key 返回 1006 |
 | `intermediate_result_enabled` | `true` | 语音输入需要 partial；关闭后只能等 final |
 | `audio_frame_ms` | `128` | 100/128/160/192；非法回落 128 |
-| `send_audio_before_task_started` | `true` | `run-task` 后、`task-started` 前的音频直接上行；服务端会缓冲。128 ms 档首帧通常晚于 ack，实际收益主要体现在 32/64 ms 档 |
+| `send_audio_before_task_started` | `true` | `run-task` 后、`task-started` 前的音频直接上行；服务端会缓冲。capture 自适应 pre 首帧可能是 64/128/192 ms，因此该开关在 128 ms 产品档也有实际收益（协议实测首字中位约省 55 ms） |
 | `queue_capacity` | 128 ms 下约 156 帧 | 约 20 s 音频；`DropOldest` |
 | `ping_interval_ms` | 30000 | 0 关闭；服务端约 61–66 s 空闲回收 |
 | `pong_timeout_ms` | 15000 | 必须 ≤ ping 间隔 |

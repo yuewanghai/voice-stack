@@ -58,6 +58,8 @@ typedef struct qwen_capture qwen_capture;
  *   {
  *     "ring_ms":        1024,     // 环容量；必须是 2 的幂样本数（1024ms=16384 样本）
  *     "preroll_ms":     256,      // begin 回捞长度（0–640，64 ms 网格）；按语音后缀自适应裁切
+ *     "tail_ms":        256,      // 松键后最多再采的尾音（0–640，32 ms 网格）
+ *     "tail_min_ms":    128,      // 自适应 tail 最短窗口（0–640，64 ms 网格）；0 表示不提前收尾
  *     "resampler":      "sw",     // 5.0 只实现 "sw"；"pw" 返回 1002，不静默降级
  *     "target_rate":    16000,    // 只接受 16000，其他值返回 1002
  *     "target_channels":1,
@@ -264,6 +266,8 @@ int qwen_capture_mark_preroll_floor(qwen_capture *cap);
  *   preroll_threshold_rms 本次 pre 门控的高门限（S16 RMS）
  *   preroll_voice_gap_ms  末次语音结束点距按键的毫秒数；无语音时为 0
  *   preroll_voiced_blocks 被判为有语音的 64 ms 块数
+ *   tail_actual_ms    本次收尾实际等待的 tail 墙钟（ms）
+ *   tail_early_cuts   累计触发自适应 tail 提前收尾的次数
  *   fed_bytes         feed_pcm 返回 0 承认的字节数
  *   rejected_bytes    被拒（1002/1003/1004）的字节数
  *   dropped_bytes     ring 溢出 + end 清空丢掉的字节数

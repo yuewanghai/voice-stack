@@ -11,6 +11,11 @@
 - `stats` 新增 `preroll_floor_rms`、`preroll_threshold_rms`、`preroll_voice_gap_ms`、`preroll_voiced_blocks`。
 - 回归：capture unit 19 passed / integration 8 passed；ASR 96 passed / 3 ignored；UI CTest 2/2 passed。
 
+### 采集 tail 自适应提前收尾
+- 新增 `tail_min_ms`（默认 128）：松键后至少等该窗口，之后按 64 ms/16 ms 声学网格检查尾音；末次语音距当前超过 64 ms 即提前 flush。`tail_min_ms=0` 保持等满 `tail_ms`。
+- `stats` 新增 `tail_actual_ms`、`tail_early_cuts`。
+- 回归：capture unit 19 passed / integration 8 passed。
+
 ### ASR 启动期音频提前上行
 - 新增 `send_audio_before_task_started`（默认 `true`）：`run-task` 发出后不再等 `task-started`，启动缓冲由发送泵直接上行。协议实测服务端会缓冲这段音频，`task-started` 仍正常返回。
 - 端到端协议验证：20 ms 帧、5 组对照，首字中位 356.4 → 298.7 ms，提前约 55 ms；无 `task-failed`，完整文本一致。
