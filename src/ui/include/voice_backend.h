@@ -1,6 +1,7 @@
 #ifndef VOICE_UI_VOICE_BACKEND_H
 #define VOICE_UI_VOICE_BACKEND_H
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
@@ -10,7 +11,8 @@ namespace voice::ui {
  * Controller 看到的音频/ASR 后端。
  *
  * 真实实现负责 qwen_capture + qwen_asr；MockBackend 只产生与真实快照同形的 JSON。
- * 所有方法都在 UI 线程调用；快照通过 snapshotJson 信号异步投递，Controller 只解析 JSON。
+ * 所有方法都在 UI 线程调用；快照通过 snapshotObject/snapshotJson 信号异步投递。
+ * 真实后端已在快照回调里解析过一次，因此直接投递 QJsonObject，避免 UI 线程重复解析。
  */
 class VoiceBackend : public QObject {
     Q_OBJECT
@@ -72,6 +74,9 @@ public:
     virtual int activeSlot() const { return -1; }
 
 signals:
+    /** 真实后端路径：快照已在后端解析，Controller 不再重复解析。 */
+    void snapshotObject(const QJsonObject &root);
+    /** Mock/兼容路径：仍以 JSON 投递。 */
     void snapshotJson(const QString &json);
     void backendError(int code, const QString &detail);
     /** 旧句柄的 final 在新会话开始后才到达；Controller 用旧 target 单独交付。 */

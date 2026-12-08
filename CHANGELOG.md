@@ -2,6 +2,11 @@
 
 ## [Unreleased] 2026-12-08
 
+### UI 快照通道去掉重复 JSON 解析
+- 真实 ASR 后端的快照已在 `onHandleSnapshot` 解析并更新槽位文本，改为通过 `snapshotObject(QJsonObject)` 直接投递；Controller 不再对同一份 JSON 二次 `QJsonDocument::fromJson`。
+- `snapshotJson` 保留给 Mock/兼容后端；两路信号共用 `applySnapshot`，按 `seq` 去重。
+- 回归：UI CTest 2/2 passed（`voice-ui-tests`、`voice-ui-broker-tests`）。
+
 ### 采集 pre-roll 自适应裁切
 - `preroll_ms` 改为 64 ms 网格；不再“全静音发 0、有语音整段 256 ms”，改为按 16 ms 子窗选“结束点距按键 ≤64 ms”的连续语音后缀。
 - 噪声底取按键前约 1 s 的 20 分位，门限为底噪 +9.5 dB / +5 dB，并保留绝对下限；峰值路径用于接住短促辅音。

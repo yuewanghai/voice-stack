@@ -514,7 +514,7 @@ signals:
 - `beginSession()`：记录 `capture_begin` → `dispatch_start`；120 ms 后发 `streaming`。
 - `endAndStop()`：记录 `capture_end` → `dispatch_stop`；140 ms 后发 `idle`，带 `committed_tail`。
 - `cancel()`：记录 `capture_end` → `dispatch_cancel`，立即 `idle`。
-- `lease()`、`snapshotJson`、`backendError` 都走同一套接口。
+- `lease()`、`snapshotObject` / `snapshotJson`、`backendError` 都走同一套接口。
 
 ### 8.2 MockTextDelivery
 
@@ -528,7 +528,7 @@ signals:
 - 配置来自 `QWEN_ASR_CFG` / `QWEN_CAPTURE_CFG`；ASR 缺省回落到 `DASHSCOPE_API_KEY`。
 - 三槽：`initialize` 创建三个 ASR 句柄，非 active 槽全部 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径选 `prewarm_ready` 槽后 `dispatch(start)`。
 - `endAndStop` 改走 `qwen_capture_end_async`：立即返回，旧 `stop` 进入 `m_endStopPending`，由 10 ms `onCaptureEndPoll` 在 tail 完成后补发；下一次 `begin` 在 tail 窗口内接管同一条流时，`beginCaptureOn` 先补旧 `stop`，再 dispatch 新 `start`。
-- 快照回调带 slot 号：当前槽的 JSON 直接 `emit snapshotJson`；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。
+- 快照回调带 slot 号：当前槽已解析的快照对象直接 `emit snapshotObject`（Mock 仍用 `snapshotJson`）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。
 - `qwen_capture_route` 在录音中切换 `bound`；drain 每轮重读 `bound`。调用方保证旧句柄不早于 `capture_end` 销毁。
 
 `--broker` 与 `--real` 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 `BrokerTextDelivery`。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。

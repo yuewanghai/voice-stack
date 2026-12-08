@@ -714,7 +714,9 @@ void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
     noteSnapshotText(slot, root);
 
     if (slot == m_activeSlot) {
-        emit snapshotJson(json);
+        // 这里已经解析并更新过 slot 文本/状态，直接把对象交给 Controller，
+        // 避免同一份快照在 UI 线程被 QJsonDocument 再解析一次。
+        emit snapshotObject(root);
     }
 
     if (state == QStringLiteral("idle") || state == QStringLiteral("failed")) {

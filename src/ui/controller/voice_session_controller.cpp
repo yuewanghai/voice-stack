@@ -75,6 +75,8 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     connect(&m_cancelTimer, &QTimer::timeout, this, &VoiceSessionController::onCancelTimeout);
 
     if (m_backend) {
+        connect(m_backend, &VoiceBackend::snapshotObject,
+                this, [this](const QJsonObject &root) { applySnapshot(root); });
         connect(m_backend, &VoiceBackend::snapshotJson,
                 this, &VoiceSessionController::onSnapshotJson);
         connect(m_backend, &VoiceBackend::backendError,
