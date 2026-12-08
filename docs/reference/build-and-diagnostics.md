@@ -24,13 +24,13 @@ CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
 
 cd ../capture
 cargo build --release
-ln -sf libqwen_capture.so target/release/libqwen_capture.so.2
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.4
 ```
 
 产物：
 
 - `src/asr/target/abi4/release/libqwen_asr.so.4`
-- `src/capture/target/release/libqwen_capture.so.2`（cargo 只产出无版本名的 `.so`，需按 SONAME 建软链；否则 UI 测试会报 `cannot open shared object file`）
+- `src/capture/target/release/libqwen_capture.so.4`（cargo 只产出无版本名的 `.so`，需按 SONAME 建软链；否则 UI 测试会报 `cannot open shared object file`）
 
 ## 3. 测试
 

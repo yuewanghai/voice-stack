@@ -109,7 +109,7 @@ BINDIR="$PREFIX/bin"
 LIBDIR="$PREFIX/lib/voice-stack"
 APPDIR="$PREFIX/share/applications"
 ASR_LIB="$ROOT/src/asr/target/abi4/release/libqwen_asr.so.4"
-CAPTURE_LIB="$ROOT/src/capture/target/release/libqwen_capture.so.2"
+CAPTURE_LIB="$ROOT/src/capture/target/release/libqwen_capture.so.4"
 
 if [[ ! -f "$ASR_LIB" || ! -f "$CAPTURE_LIB" ]]; then
     echo "缺少运行库：" >&2
@@ -121,7 +121,7 @@ fi
 "${SUDO[@]}" install -d "$BINDIR" "$LIBDIR" "$APPDIR"
 "${SUDO[@]}" cmake --install "$ROOT/build/ui" --prefix "$PREFIX" --component ui
 "${SUDO[@]}" install -m 0755 "$ASR_LIB" "$LIBDIR/libqwen_asr.so.4"
-"${SUDO[@]}" install -m 0755 "$CAPTURE_LIB" "$LIBDIR/libqwen_capture.so.2"
+"${SUDO[@]}" install -m 0755 "$CAPTURE_LIB" "$LIBDIR/libqwen_capture.so.4"
 
 for script in voice-stack-ui voice-stack-config voice-stack-status voice-stack-autostart; do
     "${SUDO[@]}" install -m 0755 "$ROOT/tools/$script" "$BINDIR/$script"

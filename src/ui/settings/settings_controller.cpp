@@ -264,6 +264,10 @@ void SettingsController::readSettings()
         object.value(QStringLiteral("settings_hotkey")).toString(), &error);
     if (!settings.isEmpty())
         m_settingsHotkey = settings;
+
+    // 默认实时采集：只把音频留在本地 ring，按键后才上传/识别。
+    m_realtimeCapture = object.value(QStringLiteral("realtime_capture")).toBool(true);
+    emit realtimeCaptureChanged();
 }
 
 void SettingsController::readEnv()
@@ -340,7 +344,14 @@ bool SettingsController::writeSettings(const QString &theme,
                                        const QString &recordingHotkey,
                                        const QString &settingsHotkey)
 {
+    // 从现有对象出发，保留 realtime_capture 等不在本页表单里的字段。
     QJsonObject object;
+    QFile existing(settingsPath());
+    if (existing.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+        if (doc.isObject())
+            object = doc.object();
+    }
     object.insert(QStringLiteral("theme"), theme);
     object.insert(QStringLiteral("recording_hotkey"), recordingHotkey);
     object.insert(QStringLiteral("settings_hotkey"), settingsHotkey);
@@ -574,6 +585,41 @@ void SettingsController::refreshSystemToggles()
             m_watchdogEnabled = false;
     }
     emit systemTogglesChanged();
+}
+
+void SettingsController::setRealtimeCapture(bool enabled)
+{
+    if (m_realtimeCapture == enabled)
+        return;
+
+    QJsonObject object;
+    QFile existing(settingsPath());
+    if (existing.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+        if (doc.isObject())
+            object = doc.object();
+    }
+    object.insert(QStringLiteral("realtime_capture"), enabled);
+    if (object.value(QStringLiteral("theme")).toString().isEmpty())
+        object.insert(QStringLiteral("theme"), m_theme);
+    if (object.value(QStringLiteral("recording_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("recording_hotkey"), m_recordingHotkey);
+    if (object.value(QStringLiteral("settings_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("settings_hotkey"), m_settingsHotkey);
+    QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
+    if (!writePrivateFile(settingsPath(),
+                          QJsonDocument(object).toJson(QJsonDocument::Indented))) {
+        setMessage(QStringLiteral("保存失败：无法写入 ") + settingsPath());
+        return;
+    }
+
+    m_realtimeCapture = enabled;
+    emit realtimeCaptureChanged();
+    if (enabled) {
+        setMessage(QStringLiteral("已开启实时采集：空闲只保留最近 1 秒，按键后才上传；重启服务后生效"));
+    } else {
+        setMessage(QStringLiteral("已关闭实时采集：空闲会真正停止麦克风；重启服务后生效"));
+    }
 }
 
 void SettingsController::setAutostartEnabled(bool enabled)

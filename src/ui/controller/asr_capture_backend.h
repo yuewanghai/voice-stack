@@ -7,6 +7,8 @@
 #include "qwen_capture.h"
 
 #include <QJsonObject>
+#include <QVariantMap>
+#include <QStringList>
 #include <QSet>
 #include <QString>
 #include <QTimer>
@@ -47,6 +49,13 @@ public:
     bool canStartOverlap() const override;
     int activeSlot() const override { return m_activeSlot; }
 
+private slots:
+    // systemd-logind 的 LockedHint 变化；锁屏强制停采，解锁只解除挂起不立即开麦。
+    void onSessionPropertiesChanged(const QString &interface,
+                                    const QVariantMap &changed,
+                                    const QStringList &invalidated);
+    void onScreenSaverActiveChanged(bool active);
+
 private:
     struct HandleCtx {
         AsrCaptureBackend *self;
@@ -60,6 +69,9 @@ private:
     void drainSnapshot(int slot);
     void deliverSnapshot(int slot, const QJsonObject &root);
     void onCaptureEndPoll();
+    void applyIdleCapturePolicy();
+    void installLockWatcher();
+    void setPrivacyLocked(bool locked);
     void noteSnapshotText(int slot, const QJsonObject &root);
     void resetSlotText(int slot);
     int dispatchSlot(int slot, const QByteArray &cmd);
@@ -87,8 +99,14 @@ private:
     bool m_endStopPending = false;
     int m_endSlot = -1;
     QTimer m_captureEndTimer;
+    // 空闲期每 250ms 把 ring 裁到最近 1 秒；常开流仍保留热态。
+    QTimer m_idlePolicyTimer;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
     bool m_prearmed = false;
+    // 设置页的“实时采集”；关闭后每次会话结束都真正挂起 PipeWire 流。
+    bool m_realtimeCapture = true;
+    bool m_captureSuspended = false;
+    bool m_privacyLocked = false;
     // 槽位是否可切由 ASR stats 的 prewarm_ready 提供，不再用固定时间猜状态。
     bool m_awaitingStart[kSlotCount] = {false, false, false};
 

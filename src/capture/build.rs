@@ -1,7 +1,7 @@
 //! 构建期收口：
 //! 1. 编译 vendored soxr（与 `src/asr/build.rs` 同一套参数，同一份源码）；
 //! 2. 编译 PipeWire 垫片 `pw/pw_shim.c`，通过 pkg-config 取 include/link 参数；
-//! 3. 设置 soname `libqwen_capture.so.2`。
+//! 3. 设置 soname `libqwen_capture.so.4`。
 //!
 //! 不走 bindgen：目标机没有 libclang，且我们只需要极少数 C 结构体（`pw_stream_events`、
 //! `spa_buffer`），让 C 垫片承担这些布局，Rust 侧只保留 8 个简单函数，比生成绑定稳定。
@@ -93,6 +93,6 @@ fn main() {
 
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.contains("linux") {
-        println!("cargo:rustc-link-arg=-Wl,-soname,libqwen_capture.so.2");
+        println!("cargo:rustc-link-arg=-Wl,-soname,libqwen_capture.so.4");
     }
 }

@@ -120,6 +120,35 @@ Rectangle {
             }
 
             SettingsCard {
+                heading: "采集策略"
+                hint: "默认开启实时采集：麦克风保持热态，音频只留在本地环形缓冲，按键后才上传或识别；空闲只保留最近 1 秒。关闭后会真正停止麦克风，首字延迟回到冷启动水平。"
+
+                Column {
+                    width: parent.width
+                    spacing: 10
+
+                    Row {
+                        spacing: 10
+
+                        SettingsButton {
+                            label: settingsController.realtimeCapture ? "实时采集：开" : "实时采集：关"
+                            primary: settingsController.realtimeCapture
+                            onActivated: settingsController.setRealtimeCapture(
+                                             !settingsController.realtimeCapture)
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "开启时：空闲麦克风流仍打开，但只有按住录音键后音频才会进入 ASR 和云端；空闲缓冲 1 秒。关闭时：每次松键后关闭麦克风流并清空缓冲，下次按键重新开麦。"
+                        color: root.muted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            SettingsCard {
                 heading: "语音服务"
                 hint: "内置唯一识别模型，不提供 Endpoint 编辑。API Key 优先保存在系统密钥环；密钥环不可用时回退到权限 0600 的本地文件。"
 

@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define QWEN_CAPTURE_ABI_VERSION 3
+#define QWEN_CAPTURE_ABI_VERSION 4
 
 /**
  * 运行时 ABI 版本查询。
@@ -243,6 +243,40 @@ int qwen_capture_set_active(qwen_capture *cap, int active);
  * @return 0 / 1001
  */
 int qwen_capture_mark_preroll_floor(qwen_capture *cap);
+
+/**
+ * 空闲裁剪：只保留最近 `keep_ms` 毫秒音频，更早的样本在逻辑上丢弃。
+ *
+ * 用于“空闲只留 1 秒”的隐私策略：`end` 后流仍然常开、ring 继续写入，
+ * 但下一次 begin 之前把可回捞窗口收窄到 1 秒，避免 8 秒环境音长期驻留。
+ * 本调用只推进读指针，不清零缓冲区，也不关闭流；若之后没有新音频写入，
+ * ring 中可回捞的窗口就是 `keep_ms`。
+ *
+ * 只允许在空闲态调用：录音中或 tail 收尾中返回 1003。
+ * `keep_ms` 会被夹到 `[0, ring_ms]`；传 0 等价于清空可回捞窗口。
+ *
+ * @return 0 / 1001（cap 为空）/ 1003（正在录音或收尾）
+ */
+int qwen_capture_trim_idle(qwen_capture *cap, int keep_ms);
+
+/**
+ * 挂起采集流：停止 PipeWire、清空 ring 与 pre-roll，并进入“未开麦”状态。
+ *
+ * 用于设置里关闭“实时采集”，或锁屏等需要真正停采的边界。挂起后不会再有
+ * 麦克风数据写入；下一次 `qwen_capture_begin` 会重新开麦，首字延迟回到冷启动水平。
+ *
+ * 只允许在空闲态调用：录音中或 tail 收尾中返回 1003。幂等。
+ *
+ * @return 0 / 1001 / 1003
+ */
+int qwen_capture_suspend(qwen_capture *cap);
+
+/**
+ * 解除挂起。不会立即开麦；只允许后续 `begin` 走冷启动路径。幂等。
+ *
+ * @return 0 / 1001
+ */
+int qwen_capture_resume(qwen_capture *cap);
 
 /* ---------------------------------------------------------------------------
  * 诊断面

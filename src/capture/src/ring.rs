@@ -156,7 +156,11 @@ impl Ring {
             return 0;
         }
         // 一次写入超过整个环：只有最后 cap 个样本能活下来。
-        let kept = if n > self.cap { &src[n - self.cap..] } else { src };
+        let kept = if n > self.cap {
+            &src[n - self.cap..]
+        } else {
+            src
+        };
         let w = self.w.0.load(Ordering::Relaxed); // 只有本线程写 w，Relaxed 足够
         let start = w as usize & self.mask;
 
@@ -182,12 +186,11 @@ impl Ring {
         let r_before = r;
         let target = new_w.saturating_sub(self.cap as u64);
         while r < target {
-            match self.r.0.compare_exchange_weak(
-                r,
-                target,
-                Ordering::Release,
-                Ordering::Acquire,
-            ) {
+            match self
+                .r
+                .0
+                .compare_exchange_weak(r, target, Ordering::Release, Ordering::Acquire)
+            {
                 Ok(_) => {
                     r = target;
                 }
@@ -317,10 +320,7 @@ impl Ring {
         // 噪声底取 pre 窗口之前约 1 s；不用 pre 窗口内的样本，避免本句起始音
         // 把门限自己抬高。冷启动没有足够历史时退化为绝对门限。
         let floor_scan = preroll.max(ms_to_samples(1_000));
-        let floor_start = w
-            .saturating_sub(floor_scan)
-            .max(ring_floor)
-            .max(floor);
+        let floor_start = w.saturating_sub(floor_scan).max(ring_floor).max(floor);
         let floor_n = pre_start.saturating_sub(floor_start) as usize;
         let (floor_rms, floor_peak) = if floor_n >= sub_len {
             let buf = self.copy_abs(floor_start, floor_n);
@@ -371,8 +371,8 @@ impl Ring {
 
         let mut voiced = vec![false; pre_sub_count];
         for i in 0..pre_sub_count {
-            voiced[i] = rms[i] >= threshold_rms
-                || (rms[i] >= low_rms && peaks[i] >= peak_threshold);
+            voiced[i] =
+                rms[i] >= threshold_rms || (rms[i] >= low_rms && peaks[i] >= peak_threshold);
         }
 
         let voiced_blocks = voiced.chunks(4).filter(|b| b.iter().any(|&v| v)).count() as u32;
@@ -486,10 +486,7 @@ impl Ring {
         let r = self.r.0.load(Ordering::Acquire);
         let floor = self.floor.0.load(Ordering::Acquire);
         let ring_floor = w.saturating_sub(self.cap as u64);
-        let target = w
-            .saturating_sub(preroll)
-            .max(ring_floor)
-            .max(floor);
+        let target = w.saturating_sub(preroll).max(ring_floor).max(floor);
         if target != r {
             self.r.0.store(target, Ordering::Release);
             target
@@ -513,6 +510,19 @@ impl Ring {
     pub fn clear(&self) {
         let w = self.w.0.load(Ordering::Acquire);
         self.r.0.store(w, Ordering::Release);
+    }
+
+    /// 空闲裁剪：只保留最近 `keep` 个样本，把更早的可回捞窗口丢弃。
+    ///
+    /// 只前移读指针，不后退；只在空闲态调用（录音/收尾中调用会跳过未消费音频）。
+    /// 不擦缓冲内容，下一次写入会自然覆盖旧样本。
+    pub fn trim_to(&self, keep: u64) {
+        let w = self.w.0.load(Ordering::Acquire);
+        let r = self.r.0.load(Ordering::Acquire);
+        let target = w.saturating_sub(keep).min(w);
+        if target > r {
+            self.r.0.store(target, Ordering::Release);
+        }
     }
 
     /// 本次 `seek_preroll` 实际回捞到的样本数（调用前后 `w - r`）。
@@ -611,7 +621,10 @@ mod tests {
 
     fn speech_then_silence(pre_speech_ms: u64, trailing_silence_ms: u64) -> Vec<i16> {
         let mut v = tone(ms_to_samples(pre_speech_ms) as usize, 800);
-        v.extend(std::iter::repeat_n(0, ms_to_samples(trailing_silence_ms) as usize));
+        v.extend(std::iter::repeat_n(
+            0,
+            ms_to_samples(trailing_silence_ms) as usize,
+        ));
         v
     }
 
@@ -621,7 +634,11 @@ mod tests {
         ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
         ring.write(&speech_then_silence(64, 0));
         let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, ms_to_samples(128), "64 ms 短词 + 32 ms 起点护栏应保留 128 ms");
+        assert_eq!(
+            sel.samples,
+            ms_to_samples(128),
+            "64 ms 短词 + 32 ms 起点护栏应保留 128 ms"
+        );
         assert_eq!(sel.last_voice_gap_ms, 0);
         assert_eq!(sel.voiced_blocks, 1);
     }
@@ -632,7 +649,11 @@ mod tests {
         ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
         ring.write(&speech_then_silence(24, 0));
         let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, ms_to_samples(64), "不足 64 ms 应向上补到 64 ms");
+        assert_eq!(
+            sel.samples,
+            ms_to_samples(64),
+            "不足 64 ms 应向上补到 64 ms"
+        );
         assert_eq!(sel.last_voice_gap_ms, 0);
     }
 
@@ -689,8 +710,16 @@ mod tests {
         ring.write(&v);
         let sel = ring.select_preroll(ms_to_samples(128));
         assert_eq!(sel.samples, ms_to_samples(128));
-        assert!(sel.threshold_rms > 140.0, "门限应随底噪抬高：{}", sel.threshold_rms);
-        assert!(sel.threshold_rms < 900.0, "门限不应高到吞掉语音：{}", sel.threshold_rms);
+        assert!(
+            sel.threshold_rms > 140.0,
+            "门限应随底噪抬高：{}",
+            sel.threshold_rms
+        );
+        assert!(
+            sel.threshold_rms < 900.0,
+            "门限不应高到吞掉语音：{}",
+            sel.threshold_rms
+        );
     }
 
     #[test]
@@ -785,6 +814,31 @@ mod tests {
         assert_eq!(ring.available(), 0);
         let mut out = vec![0i16; 16];
         assert_eq!(ring.peek(&mut out), 0);
+    }
+
+    #[test]
+    fn idle_trim_keeps_latest_window() {
+        let ring = Ring::new(16384);
+        ring.write(&vec![7i16; 24_000]);
+        assert_eq!(ring.available(), 16_384);
+        ring.trim_to(ms_to_samples(1_000));
+        assert_eq!(
+            ring.available(),
+            ms_to_samples(1_000),
+            "空闲裁剪只保留最近 1 秒"
+        );
+        // 下一次 begin 仍能在 1 秒窗口内回捞 256 ms 的 pre-roll。
+        let pos = ring.seek_preroll(ms_to_samples(256));
+        assert_eq!(pos, ring.write_pos() - ms_to_samples(256));
+        // 更短的保留窗口只会继续丢弃，不会把读指针拉回到更早位置。
+        ring.trim_to(ms_to_samples(64));
+        assert_eq!(
+            ring.available(),
+            ms_to_samples(64),
+            "trim_to 只前移读指针，不回退"
+        );
+        ring.trim_to(0);
+        assert_eq!(ring.available(), 0, "keep=0 等价清空");
     }
 
     #[test]

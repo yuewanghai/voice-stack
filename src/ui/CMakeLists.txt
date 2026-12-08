@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Widgets Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network DBus Qml Quick Widgets Test)
 
 option(VOICE_UI_WITH_KEYRING "使用 libsecret / Secret Service 保存 API Key" ON)
 set(VOICE_UI_HAVE_LIBSECRET 0)
@@ -66,7 +66,7 @@ target_include_directories(voice_ui_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/delivery
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
-target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network voice_delivery_core)
+target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::DBus voice_delivery_core)
 
 add_library(voice_secret STATIC
     secret/secret_store.cpp

@@ -163,7 +163,7 @@ sequenceDiagram
 
 - `cd src/asr && cargo test --release`：94 passed / 3 ignored。
 - `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4`：22 passed / 2 ignored。
-- `cd src/capture && cargo test`：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 `target/release/libqwen_capture.so.2` 软链存在。
+- `cd src/capture && cargo test`：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 `target/release/libqwen_capture.so.4` 软链存在。
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。
@@ -224,4 +224,4 @@ sequenceDiagram
 - 取消竞态收口：新增 `Cancelling` 瞬态、2 s 兜底、`m_restartPending` 与热键按住状态；commit 在途拒绝取消。UI 契约测试 17 个通过。
 - `v5.0.0`：真实麦克风 + 真实云端 + 真实目标窗口验收通过，且 AT-SPI/libei/剪贴板降级明确后再打。
 
-发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`；采集本轮新增 `route` 符号，SONAME 升为 `libqwen_capture.so.2`。
+发布产物建议放 `dist/` 或 release 附件，不把 `.so`、`.a`、`target/` 提交进活跃树。ABI 不变时 SONAME 不变：ASR `libqwen_asr.so.4`；采集本轮新增 `route` 符号，SONAME 升为 `libqwen_capture.so.4`。

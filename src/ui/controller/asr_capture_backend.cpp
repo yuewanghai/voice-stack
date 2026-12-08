@@ -2,11 +2,18 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
+#include <QVariant>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QThread>
 #include <QJsonParseError>
+#include <QDir>
+#include <QFile>
+#include <QStandardPaths>
 #include <QMetaObject>
 #include <QString>
 #include <QDebug>
@@ -53,6 +60,22 @@ QByteArray simpleCommand(const char *name)
     return compact(cmd);
 }
 
+// 与设置页共用 ~/.config/voice-stack/settings.json；缺失时默认开启实时采集，
+// 保持既有用户的首字体验，同时在设置页明确告知隐私边界。
+bool readRealtimeCaptureSetting()
+{
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    const QString path = (root.isEmpty() ? QDir::homePath() + QStringLiteral("/.config") : root)
+                         + QStringLiteral("/voice-stack/settings.json");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return true;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return true;
+    return doc.object().value(QStringLiteral("realtime_capture")).toBool(true);
+}
+
 } // namespace
 
 AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
@@ -65,6 +88,11 @@ AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     m_captureEndTimer.setInterval(10);
     m_captureEndTimer.setSingleShot(false);
     connect(&m_captureEndTimer, &QTimer::timeout, this, &AsrCaptureBackend::onCaptureEndPoll);
+    m_idlePolicyTimer.setParent(this);
+    m_idlePolicyTimer.setInterval(250);
+    m_idlePolicyTimer.setSingleShot(false);
+    connect(&m_idlePolicyTimer, &QTimer::timeout, this,
+            &AsrCaptureBackend::applyIdleCapturePolicy);
 }
 
 AsrCaptureBackend::~AsrCaptureBackend()
@@ -159,14 +187,20 @@ bool AsrCaptureBackend::initialize(QString *error)
         return false;
     }
 
+    m_realtimeCapture = readRealtimeCaptureSetting();
+    installLockWatcher();
+
     // 其余槽位先握手，不 run-task；是否可切换由 stats 的 prewarm_ready 决定。
     prewarmIdleSlots();
+    qInfo("voice-ui: realtime capture %s (idle keep 1000ms)",
+          m_realtimeCapture ? "on" : "off");
     return true;
 }
 
 void AsrCaptureBackend::shutdown()
 {
     m_captureEndTimer.stop();
+    m_idlePolicyTimer.stop();
     if (m_capture) {
         qwen_capture_end(m_capture);
         qwen_capture_destroy(m_capture);
@@ -371,6 +405,9 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid)
 
 int AsrCaptureBackend::prearmSession()
 {
+    // 关闭实时采集或锁屏时不预开麦：预热属于“常开流”体验，不能在用户未按键时碰麦克风。
+    if (!m_realtimeCapture || m_privacyLocked)
+        return 0;
     if (!m_asr[0] || !m_capture || m_active) {
         return 0;
     }
@@ -379,6 +416,7 @@ int AsrCaptureBackend::prearmSession()
         return 0;
     }
 
+    m_idlePolicyTimer.stop();
     qInfo().noquote() << "voice-ui: evt capture_prearm_begin" << QDateTime::currentMSecsSinceEpoch();
     const int rc = beginCaptureOn(m_activeSlot);
     qInfo().noquote() << "voice-ui: evt capture_prearm_return" << QDateTime::currentMSecsSinceEpoch();
@@ -548,6 +586,125 @@ void AsrCaptureBackend::onCaptureEndPoll()
         m_endStopPending = false;
         m_endSlot = -1;
     }
+    applyIdleCapturePolicy();
+}
+
+void AsrCaptureBackend::applyIdleCapturePolicy()
+{
+    if (!m_capture || m_active || m_captureRecording || m_captureEnding || m_prearmed)
+        return;
+
+    if (m_realtimeCapture && !m_privacyLocked) {
+        // 空闲只保留最近 1 秒；更早的环境音不再能进入下一次 pre-roll。
+        const int rc = qwen_capture_trim_idle(m_capture, 1000);
+        if (rc != 0)
+            qWarning("voice-ui: capture idle trim rc=%d", rc);
+        if (!m_idlePolicyTimer.isActive())
+            m_idlePolicyTimer.start();
+        return;
+    }
+    m_idlePolicyTimer.stop();
+    if (m_captureSuspended)
+        return;
+    const int rc = qwen_capture_suspend(m_capture);
+    if (rc != 0) {
+        qWarning("voice-ui: capture suspend rc=%d", rc);
+        return;
+    }
+    m_captureSuspended = true;
+    qInfo("voice-ui: capture suspended (%s)",
+          m_privacyLocked ? "screen locked" : "realtime capture off");
+}
+
+void AsrCaptureBackend::installLockWatcher()
+{
+    const QString sessionPath = QStringLiteral("/org/freedesktop/login1/session/auto");
+    const QString service = QStringLiteral("org.freedesktop.login1");
+    const QString iface = QStringLiteral("org.freedesktop.login1.Session");
+
+    QDBusConnection system = QDBusConnection::systemBus();
+    if (system.isConnected()) {
+        const bool connected = system.connect(
+            service, sessionPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("PropertiesChanged"), this,
+            SLOT(onSessionPropertiesChanged(QString,QVariantMap,QStringList)));
+        if (!connected)
+            qWarning("voice-ui: cannot subscribe login1 LockedHint");
+
+        // 初始值：启动时已经锁屏就不要先开麦。
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            service, sessionPath, QStringLiteral("org.freedesktop.DBus.Properties"),
+            QStringLiteral("Get"));
+        msg << iface << QStringLiteral("LockedHint");
+        const QDBusMessage reply = system.call(msg, QDBus::Block, 200);
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            const QVariant v = reply.arguments().first();
+            const bool looked = v.canConvert<QDBusVariant>()
+                                    ? v.value<QDBusVariant>().variant().toBool()
+                                    : v.toBool();
+            if (looked)
+                setPrivacyLocked(true);
+        }
+    } else {
+        qWarning("voice-ui: system bus unavailable; screen lock policy disabled");
+    }
+
+    // 兼容 KDE/GNOME 等仍提供 org.freedesktop.ScreenSaver.ActiveChanged 的桌面。
+    QDBusConnection session = QDBusConnection::sessionBus();
+    if (session.isConnected()) {
+        session.connect(QStringLiteral("org.freedesktop.ScreenSaver"),
+                        QStringLiteral("/org/freedesktop/ScreenSaver"),
+                        QStringLiteral("org.freedesktop.ScreenSaver"),
+                        QStringLiteral("ActiveChanged"), this,
+                        SLOT(onScreenSaverActiveChanged(bool)));
+    }
+}
+
+void AsrCaptureBackend::onSessionPropertiesChanged(const QString &interface,
+                                                    const QVariantMap &changed,
+                                                    const QStringList &invalidated)
+{
+    Q_UNUSED(invalidated);
+    if (interface != QLatin1String("org.freedesktop.login1.Session"))
+        return;
+    if (!changed.contains(QStringLiteral("LockedHint")))
+        return;
+    setPrivacyLocked(changed.value(QStringLiteral("LockedHint")).toBool());
+}
+
+void AsrCaptureBackend::onScreenSaverActiveChanged(bool active)
+{
+    setPrivacyLocked(active);
+}
+
+void AsrCaptureBackend::setPrivacyLocked(bool locked)
+{
+    if (m_privacyLocked == locked)
+        return;
+    m_privacyLocked = locked;
+    if (!m_capture)
+        return;
+
+    if (locked) {
+        // 先钉住隐私边界，再停消费；尾音/录音中不强行清 ring，等松键后统一挂起。
+        qwen_capture_mark_preroll_floor(m_capture);
+        qwen_capture_set_active(m_capture, 0);
+        if (m_prearmed && !m_active)
+            discardPrearm();
+        applyIdleCapturePolicy();
+        qInfo("voice-ui: privacy lock engaged");
+        return;
+    }
+
+    // 解锁不立即开麦：只解除挂起；下一次按键 begin 冷启动。
+    if (m_captureSuspended && m_realtimeCapture) {
+        if (qwen_capture_resume(m_capture) == 0)
+            m_captureSuspended = false;
+    }
+    qwen_capture_set_active(m_capture, 1);
+    if (m_realtimeCapture)
+        applyIdleCapturePolicy();
+    qInfo("voice-ui: privacy lock released");
 }
 
 int AsrCaptureBackend::lease()
@@ -603,6 +760,17 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
     }
     if (m_captureRecording) {
         return routeTo(slot);
+    }
+    m_idlePolicyTimer.stop();
+    if (m_privacyLocked)
+        return QWEN_ASR_ERR_INVALID_STATE;
+    if (m_captureSuspended) {
+        const int rr = qwen_capture_resume(m_capture);
+        if (rr != 0) {
+            qWarning("voice-ui: capture resume failed rc=%d", rr);
+            return rr;
+        }
+        m_captureSuspended = false;
     }
     int rc = qwen_capture_bind(m_capture, m_asr[slot]);
     if (rc != 0) {

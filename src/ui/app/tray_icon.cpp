@@ -2,6 +2,10 @@
 
 #include "voice_session_controller.h"
 
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+
 #include <QAction>
 #include <QDebug>
 #include <QIcon>
@@ -46,9 +50,11 @@ TrayIcon::TrayIcon(voice::ui::VoiceSessionController *controller, QObject *paren
     }
 
     m_tray = new QSystemTrayIcon(trayIcon(), this);
-    m_tray->setToolTip(QStringLiteral("Voice Stack 语音输入"));
+    m_realtimeCapture = realtimeCaptureEnabled();
 
     m_menu = new QMenu();
+    m_micStatusAction = m_menu->addAction(QString());
+    m_micStatusAction->setEnabled(false);
     m_settingsAction = m_menu->addAction(QStringLiteral("打开设置"));
     connect(m_settingsAction, &QAction::triggered, this, &TrayIcon::openSettings);
 
@@ -56,6 +62,12 @@ TrayIcon::TrayIcon(voice::ui::VoiceSessionController *controller, QObject *paren
     connect(m_restartAction, &QAction::triggered, this, &TrayIcon::restartService);
 
     m_tray->setContextMenu(m_menu);
+    if (m_controller) {
+        connect(m_controller, &voice::ui::VoiceSessionController::stateChanged,
+                this, &TrayIcon::updateMicrophoneStatus);
+    }
+    updateMicrophoneStatus();
+
     connect(m_tray, &QSystemTrayIcon::activated, this,
             [this](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger
@@ -71,6 +83,36 @@ TrayIcon::~TrayIcon()
     if (m_tray)
         m_tray->hide();
     delete m_menu;
+}
+
+bool TrayIcon::realtimeCaptureEnabled() const
+{
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/voice-stack/settings.json");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return true;
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonValue value = root.value(QStringLiteral("realtime_capture"));
+    return value.isBool() ? value.toBool() : true;
+}
+
+void TrayIcon::updateMicrophoneStatus()
+{
+    const QString state = m_controller ? m_controller->state() : QString();
+    QString text;
+    if (state == QStringLiteral("recording") || state == QStringLiteral("finalizing")) {
+        text = QStringLiteral("麦克风：正在使用（录音中）");
+    } else if (m_realtimeCapture) {
+        text = QStringLiteral("麦克风：待机（仅保留最近 1 秒）");
+    } else {
+        text = QStringLiteral("麦克风：已关闭（按键时才开麦）");
+    }
+
+    if (m_micStatusAction)
+        m_micStatusAction->setText(text);
+    if (m_tray)
+        m_tray->setToolTip(QStringLiteral("Voice Stack 语音输入 · ") + text);
 }
 
 void TrayIcon::openSettings()

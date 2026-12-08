@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QString>
 
 class QAction;
 class QMenu;
@@ -23,10 +24,14 @@ public:
 private:
     void openSettings();
     void restartService();
+    void updateMicrophoneStatus();
+    bool realtimeCaptureEnabled() const;
 
     voice::ui::VoiceSessionController *m_controller = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_menu = nullptr;
     QAction *m_settingsAction = nullptr;
     QAction *m_restartAction = nullptr;
+    QAction *m_micStatusAction = nullptr;
+    bool m_realtimeCapture = true;
 };

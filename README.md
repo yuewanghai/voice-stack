@@ -15,7 +15,7 @@
 
 - 产品版本：`5.0.0-alpha.1`
 - ASR ABI：`qwen_asr` ABI 4，SONAME `libqwen_asr.so.4`
-- 采集 ABI：`qwen_capture` ABI 1，SONAME `libqwen_capture.so.1`
+- 采集 ABI：`qwen_capture` ABI 4，SONAME `libqwen_capture.so.4`
 
 ## 目录
 

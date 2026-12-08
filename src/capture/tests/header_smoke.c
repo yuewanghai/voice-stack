@@ -42,7 +42,7 @@ int header_smoke(void)
     /* ---- 版本 ---- */
     const char *ver = qwen_asr_version();
     int abi = qwen_asr_abi_version();
-    if (!ver || abi != QWEN_ASR_ABI_VERSION || QWEN_CAPTURE_ABI_VERSION != 2) {
+    if (!ver || abi != QWEN_ASR_ABI_VERSION || QWEN_CAPTURE_ABI_VERSION != 4) {
         return -1;
     }
 
@@ -88,6 +88,15 @@ int header_smoke(void)
         (void)rc;
 
         rc = qwen_capture_end(cap);
+        (void)rc;
+
+        rc = qwen_capture_trim_idle(cap, 1000);
+        (void)rc;
+
+        rc = qwen_capture_suspend(cap);
+        (void)rc;
+
+        rc = qwen_capture_resume(cap);
         (void)rc;
 
         qwen_capture_destroy(cap);

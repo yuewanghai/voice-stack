@@ -102,6 +102,24 @@ int qwen_capture_set_active(qwen_capture *cap, int active)
     return QWEN_ASR_ERR_INTERNAL;
 }
 
+int qwen_capture_trim_idle(qwen_capture *cap, int keep_ms)
+{
+    (void)cap; (void)keep_ms;
+    return QWEN_ASR_ERR_INTERNAL;
+}
+
+int qwen_capture_suspend(qwen_capture *cap)
+{
+    (void)cap;
+    return QWEN_ASR_ERR_INTERNAL;
+}
+
+int qwen_capture_resume(qwen_capture *cap)
+{
+    (void)cap;
+    return QWEN_ASR_ERR_INTERNAL;
+}
+
 int qwen_capture_stats(qwen_capture *cap, char *buf, size_t *len)
 {
     (void)cap; (void)buf; (void)len;

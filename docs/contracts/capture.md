@@ -21,7 +21,7 @@ scope: src/capture
 
 ## 2. 公共 ABI
 
-头文件：`src/capture/include/qwen_capture.h`。ABI 2，SONAME `libqwen_capture.so.2`。导出 11 个符号：
+头文件：`src/capture/include/qwen_capture.h`。ABI 4，SONAME `libqwen_capture.so.4`。导出 18 个符号：
 
 | 符号 | 作用 |
 | --- | --- |
@@ -39,9 +39,12 @@ scope: src/capture
 | `qwen_capture_begin_ex` | 带 per-session pre-roll/tail 的 begin |
 | `qwen_capture_end_async_ex` | 带 per-session tail 的异步 end |
 | `qwen_capture_end_now` | 叫醒正在 sleep 的 tail，按当前写位置立即 flush |
+| `qwen_capture_trim_idle` | 空闲裁剪：只保留最近 `keep_ms`，录音/收尾中拒绝 |
+| `qwen_capture_suspend` | 真正停采：停 PipeWire、清 ring、置 pre-roll 下限 |
+| `qwen_capture_resume` | 解除挂起；不立即开麦，下一次 begin 冷启动 |
 | `qwen_capture_stats` | 读采集统计 JSON |
 
-> 5.3 新增 `qwen_capture_end_now`，ABI 主版本从 2 升到 3。`end_async` / `is_ending` 仍是旧符号；新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。`end_now` 只对已经排队的 tail 生效；tail 还没开始时，宿主应先 `end_async_ex(0)` 启动 flush，再等 `is_ending==0`。
+> 5.4 新增 `trim_idle` / `suspend` / `resume`，ABI 主版本从 3 升到 4；5.3 新增 `qwen_capture_end_now`，ABI 从 2 升到 3。`end_async` / `is_ending` 仍是旧符号；新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。`end_now` 只对已经排队的 tail 生效；tail 还没开始时，宿主应先 `end_async_ex(0)` 启动 flush，再等 `is_ending==0`。
 
 ## 3. 默认配置
 

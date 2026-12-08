@@ -20,6 +20,7 @@ private slots:
     void acceptsSingleModifierHotkey();
     void rejectsModifierOnlyConflict();
     void normalizesHotkeysAndWritesThem();
+    void realtimeCaptureDefaultsOnAndPersists();
 };
 
 static void writeInitialFiles(const QString &root)
@@ -187,6 +188,32 @@ void SettingsControllerTest::normalizesHotkeysAndWritesThem()
              QStringLiteral("Control+Alt+Shift+V"));
     QCOMPARE(object.value(QStringLiteral("settings_hotkey")).toString(),
              QStringLiteral("F9"));
+}
+
+void SettingsControllerTest::realtimeCaptureDefaultsOnAndPersists()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QVERIFY(controller.realtimeCapture());
+    controller.setRealtimeCapture(false);
+    QVERIFY(!controller.realtimeCapture());
+
+    QFile settings(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    const QJsonObject object = QJsonDocument::fromJson(settings.readAll()).object();
+    QCOMPARE(object.value(QStringLiteral("realtime_capture")).toBool(true), false);
+
+    // 保存表单不能把采集策略字段冲掉。
+    QVERIFY(controller.save(QStringLiteral("classic"), QString(),
+                            QStringLiteral("F8"), QStringLiteral("Control+Alt+V")));
+    QFile after(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    const QJsonObject saved = QJsonDocument::fromJson(after.readAll()).object();
+    QCOMPARE(saved.value(QStringLiteral("realtime_capture")).toBool(true), false);
 }
 
 QTEST_GUILESS_MAIN(SettingsControllerTest)

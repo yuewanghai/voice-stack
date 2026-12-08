@@ -20,6 +20,7 @@ class SettingsController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool autostartEnabled READ autostartEnabled NOTIFY systemTogglesChanged)
     Q_PROPERTY(bool watchdogEnabled READ watchdogEnabled NOTIFY systemTogglesChanged)
+    Q_PROPERTY(bool realtimeCapture READ realtimeCapture NOTIFY realtimeCaptureChanged)
     Q_PROPERTY(QString keyStorageLabel READ keyStorageLabel NOTIFY keyChanged)
     Q_PROPERTY(QString modelName READ modelName CONSTANT)
     Q_PROPERTY(QString modelUrl READ modelUrl CONSTANT)
@@ -46,6 +47,7 @@ public:
     bool busy() const { return m_busy; }
     bool autostartEnabled() const { return m_autostartEnabled; }
     bool watchdogEnabled() const { return m_watchdogEnabled; }
+    bool realtimeCapture() const { return m_realtimeCapture; }
 
     QString configPath() const;
     QString settingsPath() const;
@@ -59,6 +61,7 @@ public:
     Q_INVOKABLE void restartService();
     Q_INVOKABLE void setAutostartEnabled(bool enabled);
     Q_INVOKABLE void setWatchdogEnabled(bool enabled);
+    Q_INVOKABLE void setRealtimeCapture(bool enabled);
 
 signals:
     void themeChanged();
@@ -68,6 +71,7 @@ signals:
     void messageChanged();
     void busyChanged();
     void systemTogglesChanged();
+    void realtimeCaptureChanged();
 
 private:
     void setMessage(const QString &message);
@@ -100,6 +104,7 @@ private:
     bool m_busy = false;
     bool m_autostartEnabled = true;
     bool m_watchdogEnabled = true;
+    bool m_realtimeCapture = true;
 
     QProcess m_statusProcess;
 };
