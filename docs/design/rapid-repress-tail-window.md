@@ -1,7 +1,7 @@
 ---
 status: design
 version: 5.0.0-alpha.1
-verified_commit: b297445
+verified_commit: 74376a0
 scope: 快速松开再按下的 tail 观察窗、切分与短按丢弃
 ---
 
