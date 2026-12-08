@@ -456,10 +456,22 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 | 态 | 胶囊尺寸 | 内容 |
 | --- | --- | --- |
-| `Arming` | 380×68 | 蓝色脉冲点、“正在连接…”、提示“说完松开按键” |
+| `Arming` | 460×68 | 蓝色脉冲点、“正在连接…”、提示“说完松开按键” |
 | `Recording` | 460×68 | 红色脉冲点、“正在听”、`mm:ss`、12 格电平、单行 partial |
 | `Finalizing` | 460×68 | 蓝色点、“正在收尾…”、计时、最后 partial |
 | `Error` | 540×92 | 错误标题、详情、主动作 + 关闭 |
+
+正常态固定 460×68，状态切换只换内容，不再改窗口尺寸/输入 mask；Error 才扩到 540×92。
+
+三套皮肤由 `Capsule.qml` 统一分发，`Loader` 注入同一个 `voiceController`：
+
+| 主题 | 入口 | 视觉 |
+| --- | --- | --- |
+| `classic` | 默认 | 白底细边、状态点、12 格电平 |
+| `ribbon` | `--capsule-theme ribbon` 或 `VOICE_UI_CAPSULE_THEME=ribbon` | 磨砂白长胶囊、蓝青连续波形 |
+| `aurora` | `--capsule-theme aurora` 或 `VOICE_UI_CAPSULE_THEME=aurora` | 浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱 |
+
+三套主题只做视图，不复制状态机；非法主题值回退 `classic`。
 
 细节：
 
@@ -471,7 +483,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 - 底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。
 - `Idle/Disabled` 时胶囊整体隐藏，mask 缩成 1×1；窗口仍保留，便于下次按下立即显示。
 
-视觉 token 与旧设计一致：`#FFFFFF` 卡片、`#E5E7EB` 边框、`#1F2329` 主文字、`#646A73` 次要文字、`#4D6BFE` 强调、`#F54A45` 录音红、`#FF8800` 错误橙；12 px 圆角、13–14 px 主字号。浅色、紧凑，不使用深色底和大面积渐变。
+`classic` 视觉 token 与旧设计一致：`#FFFFFF` 卡片、`#E5E7EB` 边框、`#1F2329` 主文字、`#646A73` 次要文字、`#4D6BFE` 强调、`#F54A45` 录音红、`#FF8800` 错误橙；12 px 圆角、13–14 px 主字号。`ribbon` 用蓝青波形，`aurora` 用蓝紫渐变边；都不使用实时高斯模糊。
 
 ## 7. Controller 接口
 

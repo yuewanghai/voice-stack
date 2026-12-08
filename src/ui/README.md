@@ -92,6 +92,14 @@ DISPLAY=:0 fcitx5 -r -D
 
 Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker: connected to voice-stack UI`。F8 是默认热键；UI 不在线时 F8 原样放行，避免变成死键。
 
+## 胶囊主题
+
+- `classic`（默认）：白底细边、状态点、12 格电平。
+- `ribbon`：磨砂白长胶囊、蓝青连续波形。
+- `aurora`：浅色玻璃面、蓝紫渐变细边、状态圆环、微型频谱。
+- 切换：`voice-ui --capsule-theme ribbon`，或 `VOICE_UI_CAPSULE_THEME=aurora`；非法值回退 `classic`。
+- 三套主题都走 `Capsule.qml` 的同一个 `Loader`，共享 `voiceController` 和尺寸契约（正常 460×68，Error 540×92），不复制会话状态机。
+
 ## 当前边界
 
 - `VoiceSessionController` 是唯一持有会话状态的对象；QML 只读属性和调 `Q_INVOKABLE`。

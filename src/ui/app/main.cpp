@@ -65,11 +65,16 @@ int main(int argc, char *argv[])
                                     QStringLiteral("启动 Fcitx5 target broker 服务端；等待 addon 连接"));
     QCommandLineOption noPrearmOption(QStringLiteral("no-prearm"),
                                       QStringLiteral("对比用：关闭 Finalizing 期间预开采集"));
+    QCommandLineOption capsuleThemeOption(
+        QStringLiteral("capsule-theme"),
+        QStringLiteral("胶囊主题：classic（默认）/ ribbon / aurora"),
+        QStringLiteral("name"), QStringLiteral("classic"));
     parser.addOption(demoOption);
     parser.addOption(realOption);
     parser.addOption(snapshotOption);
     parser.addOption(brokerOption);
     parser.addOption(noPrearmOption);
+    parser.addOption(capsuleThemeOption);
     parser.process(app);
 
     std::unique_ptr<VoiceBackend> backend;
@@ -126,6 +131,17 @@ int main(int argc, char *argv[])
                   | Qt::WindowDoesNotAcceptFocus);
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.rootContext()->setContextProperty(QStringLiteral("voiceController"), &controller);
+    QString capsuleTheme = parser.isSet(capsuleThemeOption)
+                               ? parser.value(capsuleThemeOption)
+                               : qEnvironmentVariable("VOICE_UI_CAPSULE_THEME", "classic");
+    if (capsuleTheme != QStringLiteral("classic")
+        && capsuleTheme != QStringLiteral("ribbon")
+        && capsuleTheme != QStringLiteral("aurora")) {
+        qWarning("voice-ui: unknown capsule theme '%s'; fallback to classic",
+                 qPrintable(capsuleTheme));
+        capsuleTheme = QStringLiteral("classic");
+    }
+    view.rootContext()->setContextProperty(QStringLiteral("capsuleTheme"), capsuleTheme);
     view.setSource(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
 
     if (view.status() == QQuickView::Error) {
