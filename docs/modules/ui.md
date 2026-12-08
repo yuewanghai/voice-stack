@@ -475,6 +475,8 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 **图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。
 
+**常驻入口**：`voice-ui` 进程内创建 `TrayIcon` 和 `DesktopBadge`。托盘提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置；右下角 40×40 蓝色齿轮角标不抢焦点，点击打开设置。Deepin 等桌面会把托盘图标折进“展开”区，角标用于保证入口始终可见。两者都只做 `openSettings()` 的启动入口，不持有会话状态，也不是独立进程。
+
 细节：
 
 - 宽度/高度用 140 ms `OutCubic` 动画，避免状态切换跳动。

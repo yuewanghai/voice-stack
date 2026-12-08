@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Voice Stack 设置 UI</title>
+<title>设置 UI 验收</title>
 <style>
 :root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
 *{box-sizing:border-box}
@@ -42,9 +42,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
 </style></head><body>
 <header class="hero">
-  <h1>Voice Stack 设置 UI</h1>
-  <div class="sub">主题 / Key / Endpoint / 状态 / 重启</div>
-  <div class="tags"><span class="tag">设置</span><span class="tag">UI</span><span class="tag">验收</span></div>
+  <h1>设置 UI 验收</h1>
+  <div class="sub">2026-12-08</div>
+  <div class="tags"><span class="tag">设置</span><span class="tag">UI</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="voice-stack-ui">Voice Stack 设置 UI</h1>
@@ -116,7 +116,7 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-stack-settings --snapshot /tmp/vs-set
 ./tools/install_voice_stack.sh --system
 </code></pre>
 <ul>
-<li>设置 UI 还没有输入设备枚举、热键修改、系统托盘；这些不影响当前主题/Key/Endpoint/状态/重启主路径。</li>
+<li>设置 UI 还没有输入设备枚举与热键修改；这些不影响当前主题/Key/Endpoint/状态/重启主路径。托盘与右下角设置角标已另行落地，见 <code>docs/reports/tray-badge-2026-12-08.md</code>。</li>
 <li>GTK4 密码框敏感缺口仍在，属于 Fcitx5 GTK4 前端能力问题。</li>
 </ul>
 </section></main></body></html>

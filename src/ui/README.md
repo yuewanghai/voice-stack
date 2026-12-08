@@ -109,6 +109,8 @@ voice-stack-settings        # 图形化设置：主题、Key、Endpoint、状态
 
 图形化设置 `voice-stack-settings` 只做三件事：写 `~/.config/voice-stack/settings.json`（主题）、写同一个 `voice-ui.env`（Key/Endpoint）、调用 `voice-stack-status` 与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只看到掩码；留空表示保留已有 Key。设置窗口不会常驻，也不会和胶囊抢焦点。
 
+`voice-ui` 常驻后提供两个设置入口：系统托盘图标（菜单“打开设置 / 重启语音服务”，左键单击或双击直接打开设置），以及屏幕右下角常驻的蓝色齿轮角标（不抢焦点，点击打开设置）。Deepin 等桌面会把托盘图标折进“展开”区，右下角角标用于保证入口始终可见。两者都只是 `voice-stack-settings` 的启动入口，不持有会话状态。
+
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
 
 如果只想安装当前用户：
@@ -177,4 +179,4 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - Compositor 仅在 `VOICE_DELIVERY_ENABLE_COMPOSITOR=1`、X11、`xdotool`、纯 ASCII 时启用；真实 Qt 目标已验收。
 - 已知缺口：Fcitx5 GTK4 前端（如 `zenity --password`）不会上报 `PasswordOrSensitive`，addon 看到 `sensitive=0`，目前无法保证这类 GTK4 密码框被阻断；Qt5/Qt6 密码框会上报 `sensitive=1`。这属于前端能力缺口，不是交付路由的 `SensitiveBlocked` 逻辑问题。
 
-未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、系统托盘、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底与 Qt 密码框已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md`。
+未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底、Qt 密码框、设置 UI、托盘与右下角设置角标已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md` 与 `docs/reports/tray-badge-2026-12-08.md`。

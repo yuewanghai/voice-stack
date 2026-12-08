@@ -57,5 +57,5 @@ cd "/home/yuewanghai/Documents/Voice stack/work/vs300"
 ./tools/install_voice_stack.sh --system
 ```
 
-- 设置 UI 还没有输入设备枚举、热键修改、系统托盘；这些不影响当前主题/Key/Endpoint/状态/重启主路径。
+- 设置 UI 还没有输入设备枚举与热键修改；这些不影响当前主题/Key/Endpoint/状态/重启主路径。托盘与右下角设置角标已另行落地，见 `docs/reports/tray-badge-2026-12-08.md`。
 - GTK4 密码框敏感缺口仍在，属于 Fcitx5 GTK4 前端能力问题。

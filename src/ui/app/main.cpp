@@ -6,6 +6,8 @@
 #include "delivery/router_text_delivery.h"
 #include "mock_text_delivery.h"
 #include "voice_session_controller.h"
+#include "desktop_badge.h"
+#include "tray_icon.h"
 
 #ifdef VOICE_UI_HAS_REAL_BACKEND
 #include "asr_capture_backend.h"
@@ -17,6 +19,7 @@
 #include "compositor_sink.h"
 #endif
 
+#include <QApplication>
 #include <QCommandLineOption>
 #include <QDebug>
 #include <QFile>
@@ -60,7 +63,7 @@ QString settingsTheme()
 
 int main(int argc, char *argv[])
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("voice-stack-ui"));
     app.setApplicationDisplayName(QStringLiteral("Voice Stack UI"));
 
@@ -252,6 +255,11 @@ int main(int argc, char *argv[])
     if (parser.isSet(demoOption)) {
         QTimer::singleShot(600, &controller, &VoiceSessionController::onHotkeyPressed);
         QTimer::singleShot(4200, &controller, &VoiceSessionController::onHotkeyReleased);
+    }
+
+    if (!parser.isSet(snapshotOption)) {
+        new TrayIcon(&controller, &app);
+        new DesktopBadge(&controller, &app);
     }
 
     if (parser.isSet(snapshotOption)) {

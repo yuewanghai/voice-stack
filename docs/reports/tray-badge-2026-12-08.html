@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>托盘与右下角设置角标验收</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>托盘与右下角设置角标验收</h1>
+  <div class="sub">2026-12-08</div>
+  <div class="tags"><span class="tag">UI</span><span class="tag">设置</span><span class="tag">托盘</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="2026-12-08">托盘与右下角设置角标验收（2026-12-08）</h1>
+<h2 id="_1">目标</h2>
+<p>在已完成设置 UI 的基础上，给 <code>voice-ui</code> 常驻进程增加可随时打开设置的桌面入口，不新增独立常驻进程，不影响胶囊的焦点契约。</p>
+<h2 id="_2">实现</h2>
+<ul>
+<li>新增 <code>src/ui/app/tray_icon.h/.cpp</code>：<code>QSystemTrayIcon</code> + <code>QMenu</code>，菜单项“打开设置”“重启语音服务”；左键单击/双击直接打开设置。</li>
+<li>新增 <code>src/ui/app/desktop_badge.h/.cpp</code>：40×40 蓝色齿轮角标，<code>Qt::Tool | Frameless | StaysOnTop | WindowDoesNotAcceptFocus</code>，点击调用同一个 <code>VoiceSessionController::openSettings()</code>。</li>
+<li><code>src/ui/app/main.cpp</code> 从 <code>QGuiApplication</code> 改为 <code>QApplication</code>，在非 <code>--snapshot</code> 模式创建 <code>TrayIcon</code> 和 <code>DesktopBadge</code>。</li>
+<li><code>src/ui/CMakeLists.txt</code> 增加 <code>Qt6::Widgets</code>，加入两个新源文件，并显式关闭 <code>CMAKE_AUTOUIC</code>，避免 <code>ui_contract.h</code> 被误判为 <code>.ui</code> 文件。</li>
+<li>两个入口都不持有会话状态，也不创建输入窗口；设置程序仍是独立进程。</li>
+</ul>
+<h2 id="_3">验证结果</h2>
+<ul>
+<li><code>cmake --build build/ui --target voice-ui -j$(nproc)</code>：成功。</li>
+<li><code>ctest --test-dir build/ui</code>：12/12 通过，总耗时 17.81 s。</li>
+<li><code>voice-ui --demo --snapshot</code>：在临时 HOME/临时 <code>XDG_RUNTIME_DIR</code> 下渲染 760×150 PNG 正常，<code>QApplication</code> 改造没有破坏 QML 渲染。</li>
+<li>真实桌面（Deepin 25 / X11 / 2560×1440）：</li>
+<li>自绘蓝色齿轮角标在屏幕右下角、dock 上方可见，位置 40×40，不抢占焦点。</li>
+<li>点击角标后 <code>voice-stack-settings</code> 成功启动，窗口标题“Voice Stack 设置”，680×720。</li>
+<li>托盘项通过 <code>org.kde.StatusNotifierWatcher</code> 注册成功（<code>RegisteredStatusNotifierItems</code> 中出现对应的 <code>StatusNotifierItem</code>）。Deepin dock 会把托盘图标折进“展开”区，因此截图不能直接证明图标在首层可见；这正是补充常驻角标的原因。</li>
+</ul>
+<h2 id="_4">已知限制</h2>
+<ul>
+<li>系统级安装仍受当前沙箱 <code>no_new_privileges</code> 限制，<code>sudo</code> 无法在本环境提权；需要用户在桌面终端执行 <code>./tools/install_voice_stack.sh --system</code>。安装前，系统服务 <code>/usr/local/bin/voice-ui</code> 仍是旧二进制，不会出现角标。</li>
+<li>角标是 <code>WindowStaysOnTopHint</code>，按“常驻”需求设计；全屏视频/游戏场景可能希望隐藏，目前没有单独的开关。</li>
+<li>托盘菜单目前只有“打开设置”“重启语音服务”，没有“退出语音输入”和状态详情，避免误触导致服务停止。</li>
+</ul>
+<h2 id="_5">下一步</h2>
+<ol>
+<li>用户在桌面终端执行系统级安装并 <code>systemctl --user daemon-reload &amp;&amp; systemctl --user restart voice-stack-ui.service</code>。</li>
+<li>安装后确认 <code>/usr/local/bin/voice-ui</code>、<code>/usr/local/bin/voice-stack-settings</code> 与新二进制一致，并复核角标与托盘入口。</li>
+</ol>
+</section></main></body></html>

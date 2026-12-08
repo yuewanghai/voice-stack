@@ -43,8 +43,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>UI 模块</h1>
-  <div class="sub">Controller / HUD / broker / 真实 commit</div>
-  <div class="tags"><span class="tag">模块</span><span class="tag">UI</span></div>
+  <div class="sub">Voice Stack 5.0</div>
+  <div class="tags"><span class="tag">UI</span><span class="tag">模块</span></div>
 </header>
 <main class="wrap"><section class="card">
 <h1 id="ui-srcui">UI 工程与交互（src/ui）</h1>
@@ -855,6 +855,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 </table>
 <p>三套主题只做视图，不复制状态机；非法主题值回退 <code>classic</code>。主题持久化在 <code>~/.config/voice-stack/settings.json</code>，优先级为命令行 &gt; 环境变量 &gt; 设置文件 &gt; <code>classic</code>。</p>
 <p><strong>图形化设置</strong>：<code>voice-stack-settings</code> 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、<code>voice-stack-status</code> 状态自检与 <code>systemctl --user restart voice-stack-ui.service</code>。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 <code>QSaveFile</code> 原子替换，最后 <code>chmod 0600</code>。</p>
+<p><strong>常驻入口</strong>：<code>voice-ui</code> 进程内创建 <code>TrayIcon</code> 和 <code>DesktopBadge</code>。托盘提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置；右下角 40×40 蓝色齿轮角标不抢焦点，点击打开设置。Deepin 等桌面会把托盘图标折进“展开”区，角标用于保证入口始终可见。两者都只做 <code>openSettings()</code> 的启动入口，不持有会话状态，也不是独立进程。</p>
 <p>细节：</p>
 <ul>
 <li>宽度/高度用 140 ms <code>OutCubic</code> 动画，避免状态切换跳动。</li>

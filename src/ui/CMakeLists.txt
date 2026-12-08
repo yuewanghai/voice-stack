@@ -5,9 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Widgets Test)
 
 qt_standard_project_setup()
+# 本项目没有 .ui 文件；但 broker_protocol.h 里的 "ui_contract.h"
+# 会被 AUTOUIC 误判成 contract.ui 的 include。显式关闭 AUTOUIC。
+set(CMAKE_AUTOUIC OFF)
 
 enable_testing()
 
@@ -53,13 +56,15 @@ target_include_directories(voice_ui_core PUBLIC
 )
 target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network voice_delivery_core)
 
-add_executable(voice-ui app/main.cpp)
+add_executable(voice-ui app/main.cpp app/tray_icon.cpp app/desktop_badge.cpp)
+target_include_directories(voice-ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(voice-ui PRIVATE
     voice_ui_core
     voice_delivery_core
     voice_delivery_qt
     Qt6::Qml
     Qt6::Quick
+    Qt6::Widgets
 )
 # 安装后运行库放在 <prefix>/lib/voice-stack，二进制在 <prefix>/bin；
 # RUNPATH 用 $ORIGIN 相对定位，不能把构建树的绝对路径带进系统安装。
