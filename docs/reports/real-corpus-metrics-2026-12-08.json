@@ -1,0 +1,302 @@
+{
+  "generated_at": "2026-12-08",
+  "corpus": {
+    "n": 200,
+    "total_s": 901.73,
+    "dur_min": 0.175,
+    "dur_p50": 2.8,
+    "dur_mean": 4.509,
+    "dur_p90": 10.2,
+    "dur_max": 40.457,
+    "speech_s_total": 612.9,
+    "speech_ratio_p50": 0.7,
+    "speech_ratio_mean": 0.69,
+    "lead_silence_p50": 0.3,
+    "tail_silence_p50": 0.3,
+    "clip_any": 0,
+    "clip_ratio_p90": 0.0,
+    "buckets": {
+      "0-1.5s": 48,
+      "1.5-2.5s": 36,
+      "2.5-4s": 51,
+      "4-6s": 23,
+      "6-10s": 20,
+      "10-15s": 15,
+      "15-999s": 7
+    }
+  },
+  "history": {
+    "n": 200,
+    "inserted": 195,
+    "failed": 5,
+    "failure_code": {
+      "emptyTranscript": 5
+    },
+    "audio_linked": 5,
+    "duration_s_p50": 7.6,
+    "duration_s_p90": 23.5,
+    "duration_s_mean": 11.074,
+    "asr_p50": 497.0,
+    "asr_p90": 817.0,
+    "asr_p95": 1052.5,
+    "polish_p50": 601.0,
+    "polish_p90": 986.6,
+    "polish_p95": 1108.6,
+    "server_total_p50": 1167.0,
+    "server_total_p90": 1688.0,
+    "server_total_p95": 1954.9,
+    "asr_rate_p50": 0.1,
+    "polish_rate_p50": 0.1,
+    "raw_to_final_cer_mean": 0.1031,
+    "raw_to_final_exact": 0.2872,
+    "raw_chars_p50": 28.0,
+    "raw_chars_p90": 76.6,
+    "failed_audio": [
+      "415f2144-a4f3-4333-a8d7-f529b04f8fd0",
+      "82012182-2f68-4098-bad1-78bf0e6fce41",
+      "7e017368-27b1-48d9-a329-67afebcce217",
+      "d1bbbf0f-e4c7-42e3-a7f1-33af9d47e0cb",
+      "082bea74-a741-488e-a629-e9beba1852e7"
+    ]
+  },
+  "benchmark_existing": {
+    "p0": {
+      "n": 55,
+      "first_p50": 355.6,
+      "first_p90": 596.9,
+      "first_le500": 0.7455,
+      "first_none": 0,
+      "finalize_p50": 200.9,
+      "finalize_p90": 298.9,
+      "cer_mean": 0.1061,
+      "exact": 0.5091,
+      "prefix2": 0.5455,
+      "prefix4": 0.5455
+    },
+    "p256": {
+      "n": 55,
+      "first_p50": 242.0,
+      "first_p90": 303.3,
+      "first_le500": 0.9273,
+      "first_none": 0,
+      "finalize_p50": 191.1,
+      "finalize_p90": 317.5,
+      "cer_mean": 0.0253,
+      "exact": 0.8909,
+      "prefix2": 0.9636,
+      "prefix4": 0.9455
+    },
+    "p512": {
+      "n": 55,
+      "first_p50": 498.7,
+      "first_p90": 540.9,
+      "first_le500": 0.5636,
+      "first_none": 0,
+      "finalize_p50": 197.5,
+      "finalize_p90": 292.4,
+      "cer_mean": 0.0332,
+      "exact": 0.8182,
+      "prefix2": 0.9636,
+      "prefix4": 0.9636
+    },
+    "p512g": {
+      "n": 55,
+      "first_p50": 227.2,
+      "first_p90": 259.7,
+      "first_le500": 0.9455,
+      "first_none": 0,
+      "finalize_p50": 199.3,
+      "finalize_p90": 324.8,
+      "cer_mean": 0.0434,
+      "exact": 0.8,
+      "prefix2": 0.9455,
+      "prefix4": 0.9091
+    },
+    "fast": {
+      "n": 9,
+      "first_p50": 230.7,
+      "first_p90": 376.5,
+      "first_le500": 1.0,
+      "first_none": 0,
+      "finalize_p50": 323.6,
+      "finalize_p90": 436.3,
+      "cer_mean": 0.1111,
+      "exact": 0.8889,
+      "prefix2": 0.8889,
+      "prefix4": 0.8889
+    }
+  },
+  "fresh_p256": {
+    "n": 55,
+    "ok": 55,
+    "errors": 0,
+    "audio_s_p50": 4.0,
+    "audio_s_p90": 8.4,
+    "audio_s_mean": 4.498,
+    "first_p50": 245.4,
+    "first_p90": 311.9,
+    "first_p95": 762.9,
+    "first_le500": 0.9273,
+    "feed_p50": 3841.0,
+    "finalize_p50": 197.0,
+    "finalize_p90": 284.8,
+    "finalize_p95": 316.2,
+    "final_p50": 4084.3,
+    "final_p90": 8527.0,
+    "cer_mean": 0.0248,
+    "char_acc_mean": 0.9752,
+    "exact": 0.8909,
+    "prefix2": 0.9636,
+    "prefix4": 0.9455,
+    "rtf_wall_p50": 1.0,
+    "rtf_wall_p90": 1.0
+  },
+  "fresh_p256_bands": [
+    {
+      "band": "1.5-2.5s",
+      "n": 9,
+      "first_p50": 246.4,
+      "first_p90": 399.8,
+      "finalize_p50": 190.9,
+      "finalize_p90": 221.3,
+      "cer_mean": 0.0185
+    },
+    {
+      "band": "2.5-4s",
+      "n": 12,
+      "first_p50": 243.1,
+      "first_p90": 257.7,
+      "finalize_p50": 238.4,
+      "finalize_p90": 267.9,
+      "cer_mean": 0.0
+    },
+    {
+      "band": "4-6s",
+      "n": 15,
+      "first_p50": 243.8,
+      "first_p90": 254.8,
+      "finalize_p50": 199.3,
+      "finalize_p90": 284.8,
+      "cer_mean": 0.0044
+    },
+    {
+      "band": "6-10s",
+      "n": 9,
+      "first_p50": 248.5,
+      "first_p90": 282.9,
+      "finalize_p50": 203.9,
+      "finalize_p90": 286.7,
+      "cer_mean": 0.0065
+    },
+    {
+      "band": "10-15s",
+      "n": 3,
+      "first_p50": 148.7,
+      "first_p90": 1518.4,
+      "finalize_p50": 111.6,
+      "finalize_p90": 243.2,
+      "cer_mean": 0.023
+    }
+  ],
+  "fresh_first_outliers": [
+    {
+      "file": "e39d1fdb-e89b-4c82-8e6a-b538bcec1474.wav",
+      "audio_s": 13.256,
+      "press_to_first_text_ms": 1860.8,
+      "press_to_final_ms": 13380.5,
+      "finalize_ms": 111.6,
+      "cer": 0.069,
+      "text": "那我有另一种思路，就是如果我自己开发一个应用。然后，那个应用来调用。"
+    },
+    {
+      "file": "13a7855d-01c6-4cdc-883e-0b22e812bea5.wav",
+      "audio_s": 3.456,
+      "press_to_first_text_ms": 1712.9,
+      "press_to_final_ms": 3682.5,
+      "finalize_ms": 377.0,
+      "cer": 0.0,
+      "text": "那你开始干活吧。"
+    },
+    {
+      "file": "a5e38152-5c9f-420d-b924-c47409ce09ec.wav",
+      "audio_s": 5.676,
+      "press_to_first_text_ms": 802.1,
+      "press_to_final_ms": 5596.8,
+      "finalize_ms": 49.9,
+      "cer": 0.0,
+      "text": "我有一种解决方案，就是。"
+    },
+    {
+      "file": "0d39fb31-6eb5-461a-af06-90b5943082be.wav",
+      "audio_s": 2.336,
+      "press_to_first_text_ms": 746.1,
+      "press_to_final_ms": 2349.0,
+      "finalize_ms": 182.5,
+      "cer": 0.0,
+      "text": "而且这个功能可以。"
+    },
+    {
+      "file": "d675341e-c4a9-48cd-b5b6-e94773f92334.wav",
+      "audio_s": 0.856,
+      "press_to_first_text_ms": 326.1,
+      "press_to_final_ms": 849.0,
+      "finalize_ms": 184.3,
+      "cer": 1.0,
+      "text": "棚。"
+    },
+    {
+      "file": "353f13bd-ba6e-45d6-957f-1e5cac590019.wav",
+      "audio_s": 2.136,
+      "press_to_first_text_ms": 313.2,
+      "press_to_final_ms": 2152.6,
+      "finalize_ms": 184.9,
+      "cer": 0.0,
+      "text": "还有我觉得可以在。"
+    }
+  ],
+  "fresh_cer_outliers": [
+    {
+      "file": "d675341e-c4a9-48cd-b5b6-e94773f92334.wav",
+      "audio_s": 0.856,
+      "cer": 1.0,
+      "ref_text": "朋。",
+      "text": "棚。"
+    },
+    {
+      "file": "82cc9e3d-4d7f-4646-ab01-00261c190133.wav",
+      "audio_s": 1.936,
+      "cer": 0.1667,
+      "ref_text": "可以的，那你先。",
+      "text": "可以了，那你先。"
+    },
+    {
+      "file": "e39d1fdb-e89b-4c82-8e6a-b538bcec1474.wav",
+      "audio_s": 13.256,
+      "cer": 0.069,
+      "ref_text": "那我有另一种思路，就是如果我自己开发一个应用。嗯，那个应用。来调用。",
+      "text": "那我有另一种思路，就是如果我自己开发一个应用。然后，那个应用来调用。"
+    },
+    {
+      "file": "1c44a265-15fa-44ae-adfd-c22276e623b9.wav",
+      "audio_s": 4.376,
+      "cer": 0.0667,
+      "ref_text": "嗯。可以吧，刚才那个时序你还记得吗？",
+      "text": "可以吧，刚才那个时序你还记得吗？"
+    },
+    {
+      "file": "4e7cebd4-1110-4733-9f87-3132919dc47b.wav",
+      "audio_s": 8.036,
+      "cer": 0.0303,
+      "ref_text": "可以的，你开始测吧。关于把设备这一部分，我觉得你可以通过软件的层面。软件吧。",
+      "text": "可以的，你开始测吧。关于把设备这一部分，我觉得你可以通过软件的层面。软件。"
+    },
+    {
+      "file": "7c9c78d6-61b7-41e3-9811-10b8dbf4b280.wav",
+      "audio_s": 7.296,
+      "cer": 0.0286,
+      "ref_text": "这样吧，我觉得可以优化一下，就是。当你某个流程需要我来参与的时候，你可以直接写。",
+      "text": "这样吧，我觉得可以优化一下，就是。当你某个流程需要我来参与的时候，你可以直接。"
+    }
+  ],
+  "references": "同模型 full 完整转写（qwen-audio-3.1-asr-flash-message），非人工标注"
+}
