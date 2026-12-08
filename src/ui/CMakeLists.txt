@@ -86,6 +86,7 @@ qt_add_resources(voice-ui "voice_ui_qml"
     FILES
         qml/Main.qml
         qml/Capsule.qml
+        qml/TailText.qml
         qml/CapsuleClassic.qml
         qml/CapsuleRibbon.qml
         qml/CapsuleAurora.qml

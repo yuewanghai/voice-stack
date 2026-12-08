@@ -125,7 +125,7 @@ Item {
             }
         }
 
-        Text {
+        TailText {
             id: partial
             anchors.left: wave.right
             anchors.leftMargin: 12
@@ -133,10 +133,11 @@ Item {
             anchors.rightMargin: 80
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
-            text: root.partialText.length > 0 ? root.partialText : "说完松开按键"
+            value: root.partialText.length > 0 ? root.partialText : "说完松开按键"
             color: root.partialText.length > 0 ? "#596273" : "#98A2B1"
-            font.pixelSize: 12
-            elide: Text.ElideRight
+            fadeColor: "#F5FAFF"
+            pixelSize: 15
+            fontWeight: Font.Medium
             visible: root.state === "Recording" || root.state === "Finalizing" || root.state === "Arming"
         }
 

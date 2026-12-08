@@ -181,7 +181,7 @@ Item {
             }
         }
 
-        Text {
+        TailText {
             id: partial
             anchors.left: ring.right
             anchors.leftMargin: 10
@@ -189,10 +189,11 @@ Item {
             anchors.rightMargin: 12
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
-            text: root.partialText.length > 0 ? root.partialText : "说完松开按键"
+            value: root.partialText.length > 0 ? root.partialText : "说完松开按键"
             color: root.partialText.length > 0 ? "#55617A" : "#98A2B4"
-            font.pixelSize: 12
-            elide: Text.ElideRight
+            fadeColor: "#FDFEFF"
+            pixelSize: 15
+            fontWeight: Font.Medium
             visible: root.state === "Recording" || root.state === "Finalizing" || root.state === "Arming"
         }
 

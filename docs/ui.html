@@ -854,13 +854,14 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 </tbody>
 </table>
 <p>三套主题只做视图，不复制状态机；非法主题值回退 <code>classic</code>。主题持久化在 <code>~/.config/voice-stack/settings.json</code>，优先级为命令行 &gt; 环境变量 &gt; 设置文件 &gt; <code>classic</code>。</p>
+<p><code>partial</code> 三套主题共用 <code>TailText.qml</code>：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。</p>
 <p><strong>图形化设置</strong>：<code>voice-stack-settings</code> 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、<code>voice-stack-status</code> 状态自检与 <code>systemctl --user restart voice-stack-ui.service</code>。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 <code>QSaveFile</code> 原子替换，最后 <code>chmod 0600</code>。</p>
 <p><strong>常驻入口</strong>：<code>voice-ui</code> 进程内创建 <code>TrayIcon</code> 和 <code>DesktopBadge</code>。托盘提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置；右下角 40×40 蓝色齿轮角标不抢焦点，点击打开设置。Deepin 等桌面会把托盘图标折进“展开”区，角标用于保证入口始终可见。两者都只做 <code>openSettings()</code> 的启动入口，不持有会话状态，也不是独立进程。</p>
 <p>细节：</p>
 <ul>
 <li>宽度/高度用 140 ms <code>OutCubic</code> 动画，避免状态切换跳动。</li>
 <li>12 格电平按 <code>level</code> 0–12 填色；未达到的格子用 <code>#E5E7EB</code>。</li>
-<li>partial 单行 <code>elide: Text.ElideRight</code>，不滚动、不换行。</li>
+<li>partial 单行 15 px Medium，右端固定、左端裁切；经典主题的右边界锚到 <code>timer.left</code>，避免长文本压到计时。</li>
 <li>错误动作由 <code>errorAction</code> 决定：<code>Retry</code>/<code>Copy</code> 显示重试/复制，<code>OpenSettings</code> 显示“设置”并启动 <code>voice-stack-settings</code>，其他显示关闭/知道了。</li>
 <li><code>Arming/Recording</code> 时按 Esc 取消；<code>Finalizing</code> 不响应新的取消，避免 final 已产生后误取消。</li>
 <li>底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。</li>

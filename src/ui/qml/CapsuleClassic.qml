@@ -113,17 +113,18 @@ Item {
             }
         }
 
-        Text {
+        TailText {
             id: partial
             anchors.left: meter.right
             anchors.leftMargin: 12
-            anchors.right: parent.right
-            anchors.rightMargin: 18
+            anchors.right: timer.left
+            anchors.rightMargin: 8
             anchors.verticalCenter: meter.verticalCenter
-            text: root.partialText.length > 0 ? root.partialText : "说完松开按键"
+            value: root.partialText.length > 0 ? root.partialText : "说完松开按键"
             color: root.partialText.length > 0 ? "#646A73" : "#8F959E"
-            font.pixelSize: 12
-            elide: Text.ElideRight
+            fadeColor: "#FFFFFF"
+            pixelSize: 15
+            fontWeight: Font.Medium
             visible: root.state === "Recording" || root.state === "Finalizing" || root.state === "Arming"
         }
 

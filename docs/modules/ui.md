@@ -473,6 +473,8 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 三套主题只做视图，不复制状态机；非法主题值回退 `classic`。主题持久化在 `~/.config/voice-stack/settings.json`，优先级为命令行 > 环境变量 > 设置文件 > `classic`。
 
+`partial` 三套主题共用 `TailText.qml`：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。
+
 **图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。
 
 **常驻入口**：`voice-ui` 进程内创建 `TrayIcon` 和 `DesktopBadge`。托盘提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置；右下角 40×40 蓝色齿轮角标不抢焦点，点击打开设置。Deepin 等桌面会把托盘图标折进“展开”区，角标用于保证入口始终可见。两者都只做 `openSettings()` 的启动入口，不持有会话状态，也不是独立进程。
@@ -481,7 +483,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 - 宽度/高度用 140 ms `OutCubic` 动画，避免状态切换跳动。
 - 12 格电平按 `level` 0–12 填色；未达到的格子用 `#E5E7EB`。
-- partial 单行 `elide: Text.ElideRight`，不滚动、不换行。
+- partial 单行 15 px Medium，右端固定、左端裁切；经典主题的右边界锚到 `timer.left`，避免长文本压到计时。
 - 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示“设置”并启动 `voice-stack-settings`，其他显示关闭/知道了。
 - `Arming/Recording` 时按 Esc 取消；`Finalizing` 不响应新的取消，避免 final 已产生后误取消。
 - 底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。
