@@ -50,8 +50,18 @@ if [[ -S "$SOCKET" ]]; then
 else
     status_line "socket" "FAIL" "$SOCKET 不存在"
 fi
-if command -v ss >/dev/null 2>&1 \
-    && ss -x 2>/dev/null | awk -v s="$SOCKET" '$0 ~ s && $0 ~ "ESTAB" {found=1} END {exit found?0:1}'; then
+# systemd 重启后 addon 需要约 1 s 重连；自检短暂等待，避免刚重启就误报。
+connection_ok=0
+if [[ -S "$SOCKET" ]] && command -v ss >/dev/null 2>&1; then
+    for _ in 1 2 3 4 5; do
+        if ss -x 2>/dev/null | awk -v s="$SOCKET" '$0 ~ s && $0 ~ "ESTAB" {found=1} END {exit found?0:1}'; then
+            connection_ok=1
+            break
+        fi
+        sleep 0.4
+    done
+fi
+if [[ "$connection_ok" -eq 1 ]]; then
     status_line "connection" "OK" "addon ↔ ui ESTAB"
 else
     status_line "connection" "FAIL" "socket 没有已建立连接"
