@@ -106,7 +106,7 @@ Item {
                 Rectangle {
                     property real lit: Math.max(0, Math.min(1, root.level * 1.2 - index))
                     width: 3
-                    height: 4 + index * 1.8
+                    height: 4 + index * 1.8 + lit * 7
                     radius: 1.5
                     color: lit > 0
                            ? Qt.rgba(77 / 255, 107 / 255, 254 / 255, 0.25 + 0.75 * lit)

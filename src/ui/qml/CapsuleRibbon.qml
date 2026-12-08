@@ -118,7 +118,7 @@ Item {
                     property color baseColor: root.waveColor(index, 22)
                     width: 2
                     radius: 1
-                    height: 3 + Math.abs(Math.sin(index * 0.62)) * 14 + lit * 2
+                    height: 3 + Math.abs(Math.sin(index * 0.62)) * 14 + lit * 7
                     color: lit > 0
                            ? Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.30 + 0.70 * lit)
                            : "#DDE7F5"

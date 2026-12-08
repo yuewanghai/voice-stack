@@ -271,7 +271,7 @@ impl Sink {
             return 0;
         }
         let db = 20.0 * (level_permille as f64 / 1000.0).log10();
-        (((db + 60.0) / 4.0).round() as i32).clamp(0, 10) as u32
+        (((db + 60.0) / 3.4).round() as i32).clamp(0, 10) as u32
     }
 
     /// 组装并推送一帧。`with_level` 为 true 时带 `level`（状态帧 / 文本帧 / 心跳帧）。
@@ -1618,7 +1618,7 @@ mod watchdog_tests {
             speech.extend_from_slice(&1000i16.to_le_bytes());
         }
         assert_eq!(pcm_rms_permille(&speech), 31);
-        assert_eq!(Sink::level_bars(pcm_rms_permille(&speech)), 7);
+        assert_eq!(Sink::level_bars(pcm_rms_permille(&speech)), 9);
     }
 
     #[test]
@@ -1627,9 +1627,9 @@ mod watchdog_tests {
         assert_eq!(Sink::level_bars(0), 0);
         assert_eq!(Sink::level_bars(1), 0);
         // 安静语音约 3‰，正常说话 10–30‰，大声 100–300‰。
-        assert_eq!(Sink::level_bars(3), 2);
-        assert_eq!(Sink::level_bars(10), 5);
-        assert_eq!(Sink::level_bars(30), 7);
+        assert_eq!(Sink::level_bars(3), 3);
+        assert_eq!(Sink::level_bars(10), 6);
+        assert_eq!(Sink::level_bars(30), 9);
         assert_eq!(Sink::level_bars(100), 10);
         assert_eq!(Sink::level_bars(300), 10);
         assert_eq!(Sink::level_bars(1000), 10);

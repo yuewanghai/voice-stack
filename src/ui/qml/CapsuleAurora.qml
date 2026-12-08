@@ -174,7 +174,7 @@ Item {
                     property color baseColor: root.spectrumColor(index, 14)
                     width: 2
                     radius: 1
-                    height: 3 + Math.abs(Math.sin(index * 0.82 + 0.3)) * 12 + lit * 3
+                    height: 3 + Math.abs(Math.sin(index * 0.82 + 0.3)) * 12 + lit * 7
                     color: lit > 0
                            ? Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.30 + 0.70 * lit)
                            : "#DFE6F5"
