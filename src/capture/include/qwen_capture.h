@@ -57,7 +57,7 @@ typedef struct qwen_capture qwen_capture;
  * 默认配置：
  *   {
  *     "ring_ms":        1024,     // 环容量；必须是 2 的幂样本数（1024ms=16384 样本）
- *     "preroll_ms":     256,      // begin 回捞长度（0–640，32 ms 网格）；窗口全静音则发 0
+ *     "preroll_ms":     256,      // begin 回捞长度（0–640，64 ms 网格）；按语音后缀自适应裁切
  *     "resampler":      "sw",     // 5.0 只实现 "sw"；"pw" 返回 1002，不静默降级
  *     "target_rate":    16000,    // 只接受 16000，其他值返回 1002
  *     "target_channels":1,
@@ -138,8 +138,9 @@ int qwen_capture_route(qwen_capture *cap, qwen_asr *asr);
  *
  * 行为：
  *  1. 若已有健康的 PipeWire 流则复用；冷启动才打开麦克风
- *  2. 把 ring 里最近 preroll_ms 的历史音频标记为待发送（冷启动时不足，
- *     能回捞多少算多少，见 docs/contracts/capture.md）
+ *  2. 在 ring 里最近 preroll_ms 窗口内选“结束点靠近按键”的连续语音后缀，
+ *     按 64 ms 网格裁切后待发送；冷启动不足时能回捞多少算多少。
+ *     全静音或只剩上一句远距离尾巴时发 0，见 docs/contracts/capture.md
  *  3. 开始按 uplink 帧长喂 qwen_asr_feed_pcm
  *
  * **可以早于 dispatch("start") 调用**。此时 feed_pcm 返回 1003，帧被拒且不推进
@@ -158,7 +159,7 @@ int qwen_capture_begin(qwen_capture *cap, const char *task);
 /**
  * 带 per-session trim 的 begin。
  *
- * @param preroll_ms  -1 = 用全局配置；0–ring_ms，按 32 ms 网格取整
+ * @param preroll_ms  -1 = 用全局配置；0–ring_ms，按 64 ms 网格取整
  * @param tail_ms     -1 = 用全局配置；0–640，按 32 ms 网格取整
  *
  * 快速重按传 0/0：旧 tail 与新 pre-roll 都按 release/press 截断，不做桥接。
@@ -257,7 +258,12 @@ int qwen_capture_mark_preroll_floor(qwen_capture *cap);
  *
  * 字段（与开发指导 §9.3 一致）：
  *   ring_fill_ms      当前 ring 中待发送音频时长（v1.4 起为毫秒，不再是帧数）
- *   preroll_ms        本次 begin 时实际回捞到的历史音频时长（冷启动时可能小于配置值）
+ *   preroll_ms        本次 begin 时实际回捞到的历史音频时长（冷启动时可能小于配置值，
+ *                     并按 64 ms 网格裁掉前导静音/上一句尾巴）
+ *   preroll_floor_rms 本次 pre 门控的噪声底（S16 RMS）
+ *   preroll_threshold_rms 本次 pre 门控的高门限（S16 RMS）
+ *   preroll_voice_gap_ms  末次语音结束点距按键的毫秒数；无语音时为 0
+ *   preroll_voiced_blocks 被判为有语音的 64 ms 块数
  *   fed_bytes         feed_pcm 返回 0 承认的字节数
  *   rejected_bytes    被拒（1002/1003/1004）的字节数
  *   dropped_bytes     ring 溢出 + end 清空丢掉的字节数

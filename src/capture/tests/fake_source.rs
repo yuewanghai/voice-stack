@@ -180,10 +180,12 @@ fn cfg_tail_grid_and_bounds() {
     assert_eq!(d.preroll_ms, 256);
     assert_eq!(d.tail_ms, 256);
 
-    // 非 32 ms 整数倍向下取整，不报错（真实值进 stats）。
+    // 非 64 ms 整数倍向下取整，不报错（真实值进 stats）。
     let c = qwen_capture::Cfg::parse(Some(r#"{"preroll_ms":200,"tail_ms":200}"#)).unwrap();
     assert_eq!(c.preroll_ms, 192);
     assert_eq!(c.tail_ms, 192);
+    let c = qwen_capture::Cfg::parse(Some(r#"{"preroll_ms":100}"#)).unwrap();
+    assert_eq!(c.preroll_ms, 64, "pre-roll 按 64 ms 网格取整");
 
     // 超出 0–640 直接 1002。
     assert!(qwen_capture::Cfg::parse(Some(r#"{"tail_ms":700}"#)).is_err());

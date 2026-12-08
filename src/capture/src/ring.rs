@@ -29,6 +29,37 @@ pub const fn ms_to_samples(ms: u64) -> u64 {
     ms * SAMPLE_RATE / 1000
 }
 
+/// pre-roll 自适应裁切结果。
+///
+/// `samples` 是本次实际应上行的 pre 长度，按 64 ms 网格取整；`start` 是它在
+/// 环形缓冲绝对样本轴上的起点。其余字段只用于诊断与回归，不参与发送。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrerollSelection {
+    pub start: u64,
+    pub samples: u64,
+    pub scan_samples: u64,
+    pub floor_rms: f64,
+    pub threshold_rms: f64,
+    pub peak_threshold: f64,
+    pub last_voice_gap_ms: u32,
+    pub voiced_blocks: u32,
+}
+
+impl PrerollSelection {
+    fn none() -> Self {
+        PrerollSelection {
+            start: 0,
+            samples: 0,
+            scan_samples: 0,
+            floor_rms: 0.0,
+            threshold_rms: 0.0,
+            peak_threshold: 0.0,
+            last_voice_gap_ms: u32::MAX,
+            voiced_blocks: 0,
+        }
+    }
+}
+
 /// 独占一条 cache line 的计数器。x86/ARM 的 cache line 上限是 128 B，
 /// 这里用 64 B（主流值），配合 `#[repr(align(64))]` 保证不与相邻字段共享。
 #[repr(align(64))]
@@ -255,6 +286,192 @@ impl Ring {
         false
     }
 
+    /// 以 64 ms 为决策网格、16 ms 为子窗，选出一段“结束点靠近按键”的连续
+    /// 语音后缀，作为本次 pre-roll。
+    ///
+    /// 与旧的 `has_voice` 二值门控相比，这里解决三个问题：
+    /// 1. 不再把 256 ms 整段送上去，而是按实际语音起点裁掉前导静音；
+    /// 2. 用按键前约 1 s 的 20 分位噪声底做相对门限，避免固定阈值在安静/嘈杂
+    ///    环境下一边漏判、一边把噪声当语音；
+    /// 3. 只接受结束点距写指针不超过 64 ms 的连续语音段，孤立的旧语音块视为
+    ///    上一句尾巴，直接返回 0，避免把上一句文字带进当前会话。
+    ///
+    /// 只读不推进读指针；调用方拿到 `samples` 后再 `seek_preroll(samples)`。
+    pub fn select_preroll(&self, preroll: u64) -> PrerollSelection {
+        const SUB_MS: u64 = 16;
+        const BLOCK_MS: u64 = 64;
+        const EDGE_GAP_MS: u64 = 64;
+        const MAX_INTERNAL_GAP_SUBS: usize = 2; // 允许段内 32 ms 的辅音/停顿空隙
+
+        let w = self.w.0.load(Ordering::Acquire);
+        let floor = self.floor.0.load(Ordering::Acquire);
+        let ring_floor = w.saturating_sub(self.cap as u64);
+        let pre_start = w.saturating_sub(preroll).max(ring_floor).max(floor);
+        let pre_n = w.saturating_sub(pre_start);
+        if preroll == 0 || pre_n == 0 {
+            return PrerollSelection::none();
+        }
+
+        let sub_len = ms_to_samples(SUB_MS) as usize;
+
+        // 噪声底取 pre 窗口之前约 1 s；不用 pre 窗口内的样本，避免本句起始音
+        // 把门限自己抬高。冷启动没有足够历史时退化为绝对门限。
+        let floor_scan = preroll.max(ms_to_samples(1_000));
+        let floor_start = w
+            .saturating_sub(floor_scan)
+            .max(ring_floor)
+            .max(floor);
+        let floor_n = pre_start.saturating_sub(floor_start) as usize;
+        let (floor_rms, floor_peak) = if floor_n >= sub_len {
+            let buf = self.copy_abs(floor_start, floor_n);
+            let mut rms = Vec::with_capacity(floor_n / sub_len);
+            let mut peaks = Vec::with_capacity(floor_n / sub_len);
+            for chunk in buf.chunks_exact(sub_len) {
+                let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
+                rms.push((sum / sub_len as f64).sqrt());
+                peaks.push(
+                    chunk
+                        .iter()
+                        .map(|&x| x.unsigned_abs() as f64)
+                        .fold(0.0, f64::max),
+                );
+            }
+            rms.sort_by(|a, b| a.total_cmp(b));
+            peaks.sort_by(|a, b| a.total_cmp(b));
+            (percentile(&rms, 0.20), percentile(&peaks, 0.50))
+        } else {
+            (0.0, 0.0)
+        };
+
+        // +9.5 dB 高门限、+5 dB 低门限；同时保留绝对下限，数字静音不会因
+        // 相对门限变成 0 而漏掉。峰值路径用于接住 20–30 ms 的短促辅音。
+        let threshold_rms = (floor_rms * 3.0).max(140.0);
+        let low_rms = (floor_rms * 1.8).max(90.0);
+        let peak_threshold = (floor_peak * 3.0).max(500.0);
+
+        // pre 子窗以写指针为右边界反向对齐，保证最后 64 ms 恰好是四个子窗；
+        // 用 scan 的绝对网格会因 pre_start 不落在 256 样本边界而错位。
+        let pre = self.copy_abs(pre_start, pre_n as usize);
+        let pre_sub_count = pre_n as usize / sub_len;
+        if pre_sub_count == 0 {
+            return PrerollSelection::none();
+        }
+        let mut rms = Vec::with_capacity(pre_sub_count);
+        let mut peaks = Vec::with_capacity(pre_sub_count);
+        for chunk in pre.chunks_exact(sub_len) {
+            let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
+            rms.push((sum / sub_len as f64).sqrt());
+            peaks.push(
+                chunk
+                    .iter()
+                    .map(|&x| x.unsigned_abs() as f64)
+                    .fold(0.0, f64::max),
+            );
+        }
+
+        let mut voiced = vec![false; pre_sub_count];
+        for i in 0..pre_sub_count {
+            voiced[i] = rms[i] >= threshold_rms
+                || (rms[i] >= low_rms && peaks[i] >= peak_threshold);
+        }
+
+        let voiced_blocks = voiced.chunks(4).filter(|b| b.iter().any(|&v| v)).count() as u32;
+
+        let Some(last) = (0..pre_sub_count).rev().find(|&i| voiced[i]) else {
+            return PrerollSelection {
+                start: w,
+                samples: 0,
+                scan_samples: pre_n,
+                floor_rms,
+                threshold_rms,
+                peak_threshold,
+                last_voice_gap_ms: u32::MAX,
+                voiced_blocks: 0,
+            };
+        };
+
+        let last_end = pre_start + ((last + 1) as u64) * ms_to_samples(SUB_MS);
+        let last_voice_gap_ms = ((w.saturating_sub(last_end)) * 1000 / SAMPLE_RATE) as u32;
+        if last_voice_gap_ms as u64 > EDGE_GAP_MS {
+            return PrerollSelection {
+                start: w,
+                samples: 0,
+                scan_samples: pre_n,
+                floor_rms,
+                threshold_rms,
+                peak_threshold,
+                last_voice_gap_ms,
+                voiced_blocks,
+            };
+        }
+
+        // 从最后一个有 voice 的子窗往回找连续段，允许段内最多两个静音子窗
+        // （32 ms）跨过辅音或极短停顿；遇到更长静音就断句，不把上一句拼进来。
+        let mut first = last;
+        let mut gap = 0usize;
+        while first > 0 {
+            let prev = first - 1;
+            if voiced[prev] {
+                first = prev;
+                gap = 0;
+            } else {
+                gap += 1;
+                if gap > MAX_INTERNAL_GAP_SUBS {
+                    break;
+                }
+            }
+        }
+
+        // 在首个有声子窗之前再保留 32 ms 护栏：爆破音、擦音的起始能量常低于
+        // 稳态元音，纯按“首个有声子窗”切会削掉声母。护栏只影响起点，最终长度
+        // 仍按 64 ms 网格取整。
+        let guarded_first = first.saturating_sub(MAX_INTERNAL_GAP_SUBS);
+        let start = pre_start + (guarded_first as u64) * ms_to_samples(SUB_MS);
+        let mut samples = w.saturating_sub(start);
+        // 64 ms 网格向上取整：不足 64 ms 的有效短词也至少给一块，避免又回到
+        // “32 ms 孤立首帧”那种服务端拿不到上下文的状态。
+        let block = ms_to_samples(BLOCK_MS);
+        samples = samples.div_ceil(block) * block;
+        let max_grid = (pre_n / block) * block;
+        let min_block = block.min(max_grid);
+        samples = if max_grid == 0 {
+            pre_n
+        } else {
+            samples.min(max_grid).max(min_block)
+        };
+        let start = w.saturating_sub(samples);
+
+        PrerollSelection {
+            start,
+            samples,
+            scan_samples: pre_n,
+            floor_rms,
+            threshold_rms,
+            peak_threshold,
+            last_voice_gap_ms,
+            voiced_blocks,
+        }
+    }
+
+    fn copy_abs(&self, start: u64, len: usize) -> Vec<i16> {
+        let mut out = vec![0i16; len];
+        if len == 0 {
+            return out;
+        }
+        let offset = start as usize & self.mask;
+        // SAFETY: 调用方保证 [start, start+len) 落在 [w-cap, w) 内；生产者只写
+        //        >= w 的区域，不会回写这段。单次拷贝长度不超过环容量。
+        unsafe {
+            let src = &*self.buf.get();
+            let first = (self.cap - offset).min(len);
+            out[..first].copy_from_slice(&src[offset..offset + first]);
+            if len > first {
+                out[first..].copy_from_slice(&src[..len - first]);
+            }
+        }
+        out
+    }
+
     /// 定位 pre-roll：把读指针拉到"最近 `preroll` 个样本"的起点。
     ///
     /// 规则：
@@ -309,6 +526,14 @@ impl Ring {
         let dr = &self.r as *const _ as usize;
         dw.abs_diff(dr) >= 64
     }
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = (((sorted.len() - 1) as f64) * p).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
 }
 
 #[cfg(test)]
@@ -376,6 +601,96 @@ mod tests {
         }
         ring.write(&speech);
         assert!(ring.has_voice(320, 300), "周期信号应判为有语音");
+    }
+
+    fn tone(n: usize, amp: i16) -> Vec<i16> {
+        (0..n)
+            .map(|i| if i % 2 == 0 { amp } else { -amp })
+            .collect()
+    }
+
+    fn speech_then_silence(pre_speech_ms: u64, trailing_silence_ms: u64) -> Vec<i16> {
+        let mut v = tone(ms_to_samples(pre_speech_ms) as usize, 800);
+        v.extend(std::iter::repeat_n(0, ms_to_samples(trailing_silence_ms) as usize));
+        v
+    }
+
+    #[test]
+    fn preroll_selects_128ms_for_short_word_at_edge_after_guard() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        ring.write(&speech_then_silence(64, 0));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, ms_to_samples(128), "64 ms 短词 + 32 ms 起点护栏应保留 128 ms");
+        assert_eq!(sel.last_voice_gap_ms, 0);
+        assert_eq!(sel.voiced_blocks, 1);
+    }
+
+    #[test]
+    fn preroll_rounds_short_voice_up_to_64ms() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        ring.write(&speech_then_silence(24, 0));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, ms_to_samples(64), "不足 64 ms 应向上补到 64 ms");
+        assert_eq!(sel.last_voice_gap_ms, 0);
+    }
+
+    #[test]
+    fn preroll_trims_leading_silence_but_keeps_contiguous_tail() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        // 128 ms 语音 + 128 ms 静音：语音结束点距按键 128 ms，属于上一句尾巴。
+        ring.write(&speech_then_silence(128, 128));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, 0, "末次语音距按键超过 64 ms 应判为上一句尾巴");
+
+        // 192 ms 语音 + 64 ms 静音：结束点仍在 64 ms 窗口内，保留完整后缀。
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        ring.write(&speech_then_silence(192, 64));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, ms_to_samples(256));
+        assert_eq!(sel.last_voice_gap_ms, 64);
+    }
+
+    #[test]
+    fn preroll_selects_192ms_then_256ms() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        ring.write(&speech_then_silence(128, 0));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, ms_to_samples(192));
+        assert_eq!(sel.voiced_blocks, 2);
+
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
+        ring.write(&speech_then_silence(256, 0));
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, ms_to_samples(256));
+        assert_eq!(sel.voiced_blocks, 4);
+    }
+
+    #[test]
+    fn preroll_rejects_low_level_noise_only() {
+        let ring = Ring::new(16_384);
+        let mut v = vec![0i16; ms_to_samples(1_000) as usize];
+        v.extend(tone(ms_to_samples(256) as usize, 50));
+        ring.write(&v);
+        let sel = ring.select_preroll(ms_to_samples(256));
+        assert_eq!(sel.samples, 0, "低电平噪声不应被当成语音");
+    }
+
+    #[test]
+    fn preroll_adaptive_floor_does_not_swallow_speech_after_noise() {
+        let ring = Ring::new(16_384);
+        let mut v = tone(ms_to_samples(1_000) as usize, 60); // 持续底噪
+        v.extend(tone(ms_to_samples(128) as usize, 900)); // 明显高于底噪的语音
+        ring.write(&v);
+        let sel = ring.select_preroll(ms_to_samples(128));
+        assert_eq!(sel.samples, ms_to_samples(128));
+        assert!(sel.threshold_rms > 140.0, "门限应随底噪抬高：{}", sel.threshold_rms);
+        assert!(sel.threshold_rms < 900.0, "门限不应高到吞掉语音：{}", sel.threshold_rms);
     }
 
     #[test]

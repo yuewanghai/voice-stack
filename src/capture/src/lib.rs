@@ -109,14 +109,14 @@ impl Cfg {
             cfg.ring_ms = ms;
         }
 
-        // 内部按 32 ms 网格取整（16k×32ms = 512 样本，≈ soxr 输出一簇）。
+        // 内部按 64 ms 网格取整（16k×64ms = 1024 样本，与 pre 决策块对齐）。
         // 不报错、不静默改成默认值：取整后的真实值会出现在 stats 里。
         if let Some(x) = obj.get("preroll_ms") {
             let ms = x.as_u64().ok_or("preroll_ms 必须是整数")? as u32;
             if ms > cfg.ring_ms {
                 return Err(format!("preroll_ms={ms} 不能大于 ring_ms={}", cfg.ring_ms));
             }
-            cfg.preroll_ms = (ms / 32) * 32;
+            cfg.preroll_ms = (ms / 64) * 64;
         }
 
         if let Some(x) = obj.get("tail_ms") {
@@ -207,6 +207,12 @@ struct Counters {
     dropped_bytes: Arc<AtomicU64>,
     /// 本次 begin 实际可回捞的 pre-roll 时长（ms）。
     preroll_ms: Arc<AtomicU64>,
+    /// 本次 pre-roll 声学门控诊断：噪声底、门限、末次语音距按键的间隔、
+    /// 被判定为有语音的 64 ms 块数。只用于观测，不参与控制。
+    preroll_floor_rms: Arc<AtomicU64>,
+    preroll_threshold_rms: Arc<AtomicU64>,
+    preroll_voice_gap_ms: Arc<AtomicU64>,
+    preroll_voiced_blocks: Arc<AtomicU64>,
     /// PipeWire 掉队 / 重采样失败次数。
     xruns: Arc<AtomicU64>,
     /// 诊断：soxr 返回错误 / 输出为 0 / 截断样本数。与 xruns 分开，便于定位。
@@ -494,13 +500,19 @@ impl Capture {
             self.counters.diag_frames_max.load(Ordering::Relaxed),
         );
         format!(
-            "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"fed_bytes\":{},\"rejected_bytes\":{},\
+            "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"preroll_floor_rms\":{},\
+             \"preroll_threshold_rms\":{},\"preroll_voice_gap_ms\":{},\
+             \"preroll_voiced_blocks\":{},\"fed_bytes\":{},\"rejected_bytes\":{},\
              \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"feed_active\":{},\"write_active\":{},\
              \"stream_state\":\"{}\",\
              \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
              \"last_error\":\"{}\",{}}}",
             fill_ms,
             self.counters.preroll_ms.load(Ordering::Relaxed),
+            self.counters.preroll_floor_rms.load(Ordering::Relaxed),
+            self.counters.preroll_threshold_rms.load(Ordering::Relaxed),
+            self.counters.preroll_voice_gap_ms.load(Ordering::Relaxed),
+            self.counters.preroll_voiced_blocks.load(Ordering::Relaxed),
             self.counters.fed_bytes.load(Ordering::Relaxed),
             self.counters.rejected_bytes.load(Ordering::Relaxed),
             self.counters.dropped_bytes.load(Ordering::Relaxed),
@@ -522,19 +534,36 @@ impl Capture {
     }
 }
 
-/// 定位 pre-roll；如果窗口内全是静音，就退化为 0。
+/// 解析 pre-roll：按 64 ms 网格保留“结束点靠近按键”的连续语音后缀。
 ///
-/// 用户先按键、后开口时，256 ms 窗口里没有任何语音；把这 256 ms 静音
-/// 送上去会让首字多等约 155 ms（实测 586→742 ms）。全静音直接不发，
-/// 有语音则保持原窗口不变，避免裁剪首音节。
+/// 旧实现只做 `has_voice` 二值门控：全静音发 0，否则整段 256 ms 全发。
+/// 现在改成自适应裁切——前导静音会被裁掉，孤立的上一句尾巴也会被拒绝。
+/// 这不是为了减少字节数，而是为了避免把无语音上下文和上一句尾音带进当前句。
 fn seek_preroll_gated(s: &Capture, preroll: u64) {
-    s.ring.seek_preroll(preroll);
-    if s.ring.available() > 0 && !s.ring.has_voice(320, 300) {
-        s.ring.clear();
-    }
+    let selection = s.ring.select_preroll(preroll);
+    s.ring.seek_preroll(selection.samples);
     s.counters
         .preroll_ms
         .store(s.ring.available() / 16, Ordering::Relaxed);
+    s.counters.preroll_floor_rms.store(
+        selection.floor_rms.round() as u64,
+        Ordering::Relaxed,
+    );
+    s.counters.preroll_threshold_rms.store(
+        selection.threshold_rms.round() as u64,
+        Ordering::Relaxed,
+    );
+    s.counters.preroll_voice_gap_ms.store(
+        if selection.last_voice_gap_ms == u32::MAX {
+            0
+        } else {
+            selection.last_voice_gap_ms as u64
+        },
+        Ordering::Relaxed,
+    );
+    s.counters
+        .preroll_voiced_blocks
+        .store(selection.voiced_blocks as u64, Ordering::Relaxed);
 }
 
 /// `begin` 需要 `Arc<Capture>` 以便交给 drain 线程，所以它是自由函数而不是方法。
@@ -1065,7 +1094,7 @@ pub unsafe extern "C" fn qwen_capture_begin_ex(
         let p = if preroll_ms < 0 {
             h.inner.cfg.preroll_ms
         } else {
-            ((preroll_ms as u32) / 32) * 32
+            ((preroll_ms as u32) / 64) * 64
         };
         let tl = if tail_ms < 0 {
             h.inner.cfg.tail_ms

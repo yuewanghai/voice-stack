@@ -2,6 +2,15 @@
 
 ## [Unreleased] 2026-12-08
 
+### 采集 pre-roll 自适应裁切
+- `preroll_ms` 改为 64 ms 网格；不再“全静音发 0、有语音整段 256 ms”，改为按 16 ms 子窗选“结束点距按键 ≤64 ms”的连续语音后缀。
+- 噪声底取按键前约 1 s 的 20 分位，门限为底噪 +9.5 dB / +5 dB，并保留绝对下限；峰值路径用于接住短促辅音。
+- 末次语音结束点距按键超过 64 ms 判为上一句尾巴，pre 直接 0；段内允许最多 32 ms 静音。
+- 首个有声子窗前保留 32 ms 起点护栏，避免爆破音/擦音弱起始被裁掉。
+- 固定 pre 对照：128 ms 首字 P50 231.1 / P90 261.8 ms、CER 3.72%；192 ms 首字 P50 170.9 / P90 206.2 ms、CER 3.64%（55 条真人录音，同一参考文本）。
+- `stats` 新增 `preroll_floor_rms`、`preroll_threshold_rms`、`preroll_voice_gap_ms`、`preroll_voiced_blocks`。
+- 回归：capture unit 19 passed / integration 8 passed；ASR 96 passed / 3 ignored；UI CTest 2/2 passed。
+
 ### ASR 启动期音频提前上行
 - 新增 `send_audio_before_task_started`（默认 `true`）：`run-task` 发出后不再等 `task-started`，启动缓冲由发送泵直接上行。协议实测服务端会缓冲这段音频，`task-started` 仍正常返回。
 - 端到端协议验证：20 ms 帧、5 组对照，首字中位 356.4 → 298.7 ms，提前约 55 ms；无 `task-failed`，完整文本一致。
