@@ -24,6 +24,8 @@ private slots:
 
     void pressReleaseCommitFlow();
     void focusOutCancelsSession();
+    void escapeCancelFlow();
+    void staleCancelDoesNotKillNewSession();
     void disconnectCancelsSession();
     void sensitiveTicketDoesNotCommit();
     void commitTimeoutReportsOutcomeUnknown();
@@ -67,6 +69,8 @@ void BrokerTest::init()
             &VoiceSessionController::onHotkeyReleasedAt);
     connect(m_server, &TargetBrokerServer::focusOutReceived, m_controller,
             [this](const QString &ticketId) { m_controller->onFocusOut(ticketId); });
+    connect(m_server, &TargetBrokerServer::cancelReceived, m_controller,
+            [this](const QString &ticketId) { m_controller->onCancelForTicket(ticketId); });
     connect(m_server, &TargetBrokerServer::brokerDisconnected, m_controller,
             &VoiceSessionController::onBrokerDisconnected);
     m_rx.clear();
@@ -201,6 +205,51 @@ void BrokerTest::focusOutCancelsSession()
 
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("TargetUnavailable"));
+}
+
+void BrokerTest::escapeCancelFlow()
+{
+    connectClient();
+    QJsonObject press;
+    press.insert(QStringLiteral("type"), QStringLiteral("press"));
+    press.insert(QStringLiteral("ticket"), ticketToJson(makeTicket()));
+    QVERIFY(send(press));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    QSignalSpy cancel(m_server, &TargetBrokerServer::cancelReceived);
+    QJsonObject message;
+    message.insert(QStringLiteral("type"), QStringLiteral("cancel"));
+    message.insert(QStringLiteral("ticket_id"), QStringLiteral("ticket-1"));
+    QVERIFY(send(message));
+    QTRY_COMPARE(cancel.count(), 1);
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("None"));
+    QCOMPARE(m_controller->deliveryDetail(), QStringLiteral("已取消"));
+}
+
+void BrokerTest::staleCancelDoesNotKillNewSession()
+{
+    connectClient();
+    QJsonObject press;
+    press.insert(QStringLiteral("type"), QStringLiteral("press"));
+    press.insert(QStringLiteral("ticket"), ticketToJson(makeTicket()));
+    QVERIFY(send(press));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    // 旧会话的取消不能误杀当前会话。
+    QJsonObject stale;
+    stale.insert(QStringLiteral("type"), QStringLiteral("cancel"));
+    stale.insert(QStringLiteral("ticket_id"), QStringLiteral("ticket-old"));
+    QVERIFY(send(stale));
+    QTest::qWait(250);
+    QCOMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    QJsonObject current;
+    current.insert(QStringLiteral("type"), QStringLiteral("cancel"));
+    current.insert(QStringLiteral("ticket_id"), QStringLiteral("ticket-1"));
+    QVERIFY(send(current));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
 }
 
 void BrokerTest::disconnectCancelsSession()

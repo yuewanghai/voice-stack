@@ -476,6 +476,17 @@ void SessionCore::onCancel()
     beginCancelTransition();
 }
 
+void SessionCore::onCancelForTicket(const QString &ticketId)
+{
+    if (ticketId.isEmpty()) {
+        return;
+    }
+    if (ticketId != m_sessionTarget.ticketId && ticketId != m_target.ticketId) {
+        return;
+    }
+    onCancel();
+}
+
 void SessionCore::onFocusOut()
 {
     cancelForFocusLoss();

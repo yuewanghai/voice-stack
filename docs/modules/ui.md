@@ -187,6 +187,7 @@ sequenceDiagram
 | addon → UI | `press` | `ticket` | F8 按下，携带 ticket |
 | addon → UI | `release` | — | F8 松开 |
 | addon → UI | `focus_out` | `ticket_id` | 焦点离开/敏感切换/断开 |
+| addon → UI | `cancel` | `ticket_id` | 录音中按 Esc；Core 校验 ticket 后取消 |
 | UI → addon | `commit` | `request_id/ticket_id/focus_epoch/text` | 请求提交 |
 | addon → UI | `commit_result` | `request_id/outcome/detail` | 提交结果 |
 | 任一方 | `error` / `hello_error` | `detail` | 协议或状态错误 |
@@ -316,7 +317,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **交付防重入**：`retryDelivery()` 和 `deliverFinal()` 共用 `m_deliveryInFlight`。结果未返回前再次点“重试”不会发第二次 commit；`handleDelivery()` 和 `dismissError()` 清位。测试用 `MockTextDelivery::setDefer(true)` 挂起回调，验证双击重试只产生 1 次交付。
 
-**取消入口**：胶囊右侧在 `Arming/Recording` 显示“取消”，点击走 `controller.onCancel()`；`timer` 右移 60 px 给它让位。X11 实测点击后 shape 从 `460x68+150+68` 变为 toast 的 `68x34+346+10`。Esc 取消和 addon 侧 Esc 仍未实现。
+**取消入口**：`Arming/Recording` 时按 Esc 取消。addon 在 `onKeyEvent()` 拦截 Esc，发送 `cancel`（带当前 `ticket_id`），并吃掉 press/release 整段序列；空闲 Esc 不拦截，原样交给应用。Core 的 `onCancelForTicket()` 只接受当前会话或当前 target 的 ticket，避免旧取消误杀新会话。经典胶囊不再显示鼠标“取消”文字，`timer` 右边距从 60 px 收回 18 px。
 
 **取消竞态收口**：真实后端 `cancel()` 之后 ASR 不一定立刻推 `idle`；如果用户马上再按 F8，旧实现会直接 `begin`，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 `Cancelling` 瞬态：`onCancel/onFocusOut/dismissError/failSession` 先把状态置 `Cancelling`、停四个会话定时器，再发 `cancel()`；只有收到 ASR `idle` 才 `finishCancel()`。`onHotkeyPressed` 在 `Cancelling` 期间不 `begin`，而是记 `m_restartPending`；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 `Idle`，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 `begin` 仍可能撞上未收尾的真实任务。
 
@@ -324,7 +325,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **设置入口**：1006/2001/2002 仍映射 `ErrorAction::OpenSettings`，但设置页还没有落地，所以按钮文案从“设置”改为“知道了”，只做 `dismissError()`，不再伪装成能打开设置。
 
-回归：`voice-ui-tests` 24 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 7 passed；HUD mask、单实例和取消点击已在本机 X11 上验证。
+回归：`voice-ui-tests` 24 passed（含 `pressDuringCancellingRestartsAfterIdle`、`releaseDuringCancellingDoesNotStart`、`cancelDuringDeliveryIsIgnored`），`voice-ui-broker-tests` 9 passed（含 `escapeCancelFlow`、`staleCancelDoesNotKillNewSession`）；HUD mask、单实例和取消点击已在本机 X11 上验证。
 
 ### 5.11 Finalizing 期间快速重按：排队、预开采集与目标隔离
 
@@ -466,7 +467,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 - 12 格电平按 `level` 0–12 填色；未达到的格子用 `#E5E7EB`。
 - partial 单行 `elide: Text.ElideRight`，不滚动、不换行。
 - 错误动作由 `errorAction` 决定：`Retry`/`Copy` 显示重试/复制，`OpenSettings` 显示“知道了”（设置页未实现，只关闭错误），其他显示关闭/知道了。
-- `Arming/Recording` 时胶囊右侧显示“取消”，点击立即 `onCancel()`；`Finalizing` 不显示取消，避免 final 已产生后误取消。
+- `Arming/Recording` 时按 Esc 取消；`Finalizing` 不响应新的取消，避免 final 已产生后误取消。
 - 底部 toast 是 34 px 深色条，2.4 s 自动消失；交付结果和取消原因都走它。
 - `Idle/Disabled` 时胶囊整体隐藏，mask 缩成 1×1；窗口仍保留，便于下次按下立即显示。
 

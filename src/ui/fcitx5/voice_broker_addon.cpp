@@ -190,6 +190,7 @@ private:
         m_helloAck = false;
         m_pressed = false;
         m_keyHeld = false;
+        m_escConsumed = false;
     }
 
     void readFromUi()
@@ -329,6 +330,19 @@ private:
         writeJson(result);
     }
 
+    void sendCancel()
+    {
+        if (!m_connected) {
+            return;
+        }
+        QJsonObject message;
+        message.insert(QStringLiteral("type"), QStringLiteral("cancel"));
+        message.insert(QStringLiteral("ticket_id"), m_ticketId);
+        message.insert(QStringLiteral("event_ms"), static_cast<double>(monotonicMs()));
+        writeJson(message);
+        m_pressed = false;
+    }
+
     void sendFocusOut(const QString &ticketId)
     {
         if (!m_connected || ticketId.isEmpty()) {
@@ -393,7 +407,30 @@ private:
     void onKeyEvent(Event &event)
     {
         auto &keyEvent = static_cast<KeyEvent &>(event);
-        if (keyEvent.key().sym() != FcitxKey_F8) {
+        const auto sym = keyEvent.key().sym();
+        // Esc 只在录音会话活跃时被拦截。空闲时 Esc 必须原样交给应用，
+        // 否则会把编辑器/浏览器的正常 Esc 抢掉。
+        if (sym == FcitxKey_Escape) {
+            if (m_escConsumed) {
+                keyEvent.filterAndAccept();
+                if (keyEvent.isRelease()) {
+                    m_escConsumed = false;
+                }
+                return;
+            }
+            if (keyEvent.isRelease()) {
+                return;
+            }
+            if (!m_pressed || !m_connected) {
+                return;
+            }
+            m_escConsumed = true;
+            keyEvent.filterAndAccept();
+            FCITX_INFO() << "voicebroker: Esc cancel";
+            sendCancel();
+            return;
+        }
+        if (sym != FcitxKey_F8) {
             return;
         }
         const quint64 eventMs = monotonicMs();
@@ -525,6 +562,7 @@ private:
             [this, eventMs](EventSourceTime *, uint64_t) {
                 m_releaseTimer.reset();
                 m_keyHeld = false;
+                m_escConsumed = false;
                 if (!m_pressed) {
                     return false;
                 }
@@ -585,6 +623,8 @@ private:
     bool m_helloAck = false;
     bool m_pressed = false;
     bool m_keyHeld = false;
+    // 当前 Esc 按键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
+    bool m_escConsumed = false;
     quint64 m_pressEventMonoMs = 0;
     QByteArray m_buffer;
 

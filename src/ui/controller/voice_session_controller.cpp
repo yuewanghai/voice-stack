@@ -118,6 +118,12 @@ void VoiceSessionController::attachBrokerServer(broker::TargetBrokerServer *serv
                     core->onFocusOut(ticketId);
                 }
             });
+    connect(server, &broker::TargetBrokerServer::cancelReceived,
+            m_core, [core = m_core](const QString &ticketId) {
+                if (core) {
+                    core->onCancelForTicket(ticketId);
+                }
+            });
     connect(server, &broker::TargetBrokerServer::brokerDisconnected,
             m_core, &SessionCore::onBrokerDisconnected);
 }
@@ -300,6 +306,15 @@ void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
     invokeOnCore([core = m_core, eventMonoMs]() {
         if (core) {
             core->onHotkeyReleasedAt(eventMonoMs);
+        }
+    });
+}
+
+void VoiceSessionController::onCancelForTicket(const QString &ticketId)
+{
+    invokeOnCore([core = m_core, ticketId]() {
+        if (core) {
+            core->onCancelForTicket(ticketId);
         }
     });
 }

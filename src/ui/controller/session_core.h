@@ -77,6 +77,8 @@ public slots:
     void onCancel();
     void onFocusOut();
     void onFocusOut(const QString &ticketId);
+    /** Esc 取消：只接受当前会话/当前 target 的 ticket，避免旧取消误杀新会话。 */
+    void onCancelForTicket(const QString &ticketId);
     void onBrokerDisconnected();
     void retryDelivery();
     void copyCurrentText();

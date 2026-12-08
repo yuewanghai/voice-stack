@@ -88,6 +88,7 @@ public slots:
     Q_INVOKABLE void onHotkeyReleased();
     Q_INVOKABLE void onHotkeyReleasedAt(quint64 eventMonoMs);
     Q_INVOKABLE void onCancel();
+    void onCancelForTicket(const QString &ticketId);
     Q_INVOKABLE void onFocusOut();
     Q_INVOKABLE void onFocusOut(const QString &ticketId);
     Q_INVOKABLE void onBrokerDisconnected();

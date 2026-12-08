@@ -106,7 +106,7 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - 会话中途失败统一走 `failSession()`：停表、`sessionActive=false`、进 Error、再 `cancel()`。
 - 取消/焦点切换/错误复位先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`；期间按 F8 记为 `m_restartPending`，松手则不重开。
 - `m_deliveryInFlight` 时不接受取消：commit 已发出，不能撤回目标框里已写入的文字。
-- `Arming/Recording` 胶囊右侧有“取消”；`OpenSettings` 因设置页未实现，暂显示“知道了”。
+- `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 因设置页未实现，暂显示“知道了”。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
 
-未实现：AT-SPI/libei/剪贴板 sink、Workbench、每会话 nonce、真实 `app_id`、Esc 取消、设置页、Wayland 验证、真实云端端到端验收。产品级验收前必须补齐；详见 `docs/modules/ui.md`。
+未实现：AT-SPI/libei/剪贴板 sink、Workbench、每会话 nonce、真实 `app_id`、设置页、Wayland 验证、真实云端端到端验收。产品级验收前必须补齐；详见 `docs/modules/ui.md`。

@@ -81,7 +81,7 @@ Item {
         Text {
             id: timer
             anchors.right: parent.right
-            anchors.rightMargin: 60
+            anchors.rightMargin: 18
             anchors.verticalCenter: dot.verticalCenter
             visible: root.state === "Recording" || root.state === "Finalizing"
             text: mmss(root.elapsedMs)
@@ -90,21 +90,6 @@ Item {
             font.family: "monospace"
         }
 
-        Text {
-            id: cancelAction
-            anchors.right: parent.right
-            anchors.rightMargin: 16
-            anchors.verticalCenter: dot.verticalCenter
-            text: "取消"
-            color: "#8F959E"
-            font.pixelSize: 12
-            visible: root.state === "Recording" || root.state === "Arming"
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: controller.onCancel()
-            }
-        }
 
         Row {
             id: meter
