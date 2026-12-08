@@ -497,7 +497,7 @@ private:
         const fcitx::Key key = keyEvent.key().normalize();
         // 设置快捷键：只在按下时发一次，自动重复和 release 都吃掉，
         // 避免长按弹出多个设置请求。
-        if (m_settingsKey.isValid() && key == m_settingsKey) {
+        if (m_settingsKey.isValid() && key.check(m_settingsKey)) {
             keyEvent.filterAndAccept();
             if (keyEvent.isRelease()) {
                 m_settingsKeyHeld = false;
@@ -533,7 +533,7 @@ private:
             sendCancel();
             return;
         }
-        if (!m_recordingKey.isValid() || key != m_recordingKey) {
+        if (!m_recordingKey.isValid() || !key.check(m_recordingKey)) {
             return;
         }
         const quint64 eventMs = monotonicMs();
