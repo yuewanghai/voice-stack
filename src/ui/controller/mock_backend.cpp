@@ -103,7 +103,12 @@ void MockBackend::discardPrearm()
 
 int MockBackend::endAndStop()
 {
-    logCall(QStringLiteral("capture_end"));
+    return endAndStopWithTail(256);
+}
+
+int MockBackend::endAndStopWithTail(int tailMs)
+{
+    logCall(QStringLiteral("capture_end_tail_%1").arg(tailMs));
     logCall(QStringLiteral("dispatch_stop"));
     m_streamTimer.stop();
     m_partialTimer.stop();
@@ -111,6 +116,30 @@ int MockBackend::endAndStop()
 
     publish(QStringLiteral("finishing"), QString(), QString(), 0, 0);
     m_finishTimer.start(140);
+    return 0;
+}
+
+int MockBackend::endAndStopNow()
+{
+    logCall(QStringLiteral("capture_end_now"));
+    logCall(QStringLiteral("dispatch_stop"));
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_active = false;
+    publish(QStringLiteral("finishing"), QString(), QString(), 0, 0);
+    m_finishTimer.start(140);
+    return 0;
+}
+
+int MockBackend::discardActive()
+{
+    logCall(QStringLiteral("discard_active"));
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_finishTimer.stop();
+    m_active = false;
+    m_prearmed = false;
+    publish(QStringLiteral("idle"), QString(), QString(), 0, 0);
     return 0;
 }
 

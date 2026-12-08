@@ -38,9 +38,10 @@ scope: src/capture
 | `qwen_capture_mark_preroll_floor` | 锁屏隐私边界：禁止回捞此前的音频 |
 | `qwen_capture_begin_ex` | 带 per-session pre-roll/tail 的 begin |
 | `qwen_capture_end_async_ex` | 带 per-session tail 的异步 end |
+| `qwen_capture_end_now` | 叫醒正在 sleep 的 tail，按当前写位置立即 flush |
 | `qwen_capture_stats` | 读采集统计 JSON |
 
-> `end_async` / `is_ending` 是新增符号，未改 ABI 主版本；旧宿主只链 `end` 时行为不变。新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。
+> 5.3 新增 `qwen_capture_end_now`，ABI 主版本从 2 升到 3。`end_async` / `is_ending` 仍是旧符号；新宿主必须用 `is_ending` 或轮询收尾完成，不能假设 `end_async` 返回 0 就已经关麦。`end_now` 只对已经排队的 tail 生效；tail 还没开始时，宿主应先 `end_async_ex(0)` 启动 flush，再等 `is_ending==0`。
 
 ## 3. 默认配置
 
@@ -119,6 +120,7 @@ create（探测设备，不开麦）
 - `end_async()` 幂等：未录音时返回 0；已在 ending 时返回 0，不重复起线程。
 - `end_async()` 返回 0 **只表示收尾已排队**，不代表流已关；必须用 `is_ending()` 确认。
 - `end` 不替宿主发 stop；stop 是 ASR 侧动作。UI 的 `AsrCaptureBackend` 在 tail 完成后才补 `stop`；若新会话先接管，则在接管时立即补旧 `stop`。
+- 快速重按的切分路径调用 `end_now`：旧段 flush 到调用时写位置后立即 `stop`，新段 `begin_ex(0,0)`。这是串行 flush，不是 press 样本位置的精确切分；press→begin 之间的音频可能落在两段之外，详见 `docs/design/rapid-repress-tail-window.md`。
 
 ### 4.4 `set_active`
 

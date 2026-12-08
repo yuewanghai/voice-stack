@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QThread>
 #include <QJsonParseError>
 #include <QMetaObject>
 #include <QString>
@@ -99,6 +100,9 @@ bool AsrCaptureBackend::initialize(QString *error)
     // 显式 prewarm 需要会话层配置允许；只作用于备用句柄的握手，不影响主任务。
     asrConfig.insert(QStringLiteral("prewarm_connection"), true);
     QJsonObject captureConfig = readJsonEnv("QWEN_CAPTURE_CFG");
+    if (!captureConfig.isEmpty() && captureConfig.contains("tail_ms")) {
+        m_tailMs = captureConfig.value("tail_ms").toInt(256);
+    }
     if (captureConfig.isEmpty()) {
         // 8 s 必须覆盖“旧 final + commit + 下一段 run-task”的最坏窗口；
         // 仅 1024 ms 会在预开麦等待时触发 capture 的 1014 自止损。
@@ -396,12 +400,18 @@ void AsrCaptureBackend::discardPrearm()
 
 int AsrCaptureBackend::endAndStop()
 {
+    return endAndStopWithTail(-1);
+}
+
+int AsrCaptureBackend::endAndStopWithTail(int tailMs)
+{
     if (!m_capture || !m_active || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
     }
 
     const int slot = m_activeSlot;
-    const int rc = qwen_capture_end_async(m_capture);
+    const int rc = tailMs < 0 ? qwen_capture_end_async(m_capture)
+                              : qwen_capture_end_async_ex(m_capture, tailMs);
     if (rc != 0) {
         return rc;
     }
@@ -419,6 +429,71 @@ int AsrCaptureBackend::endAndStop()
     }
     qInfo("voice-ui: capture end async queued (slot=%d)", slot);
     return 0;
+}
+
+int AsrCaptureBackend::endAndStopNow()
+{
+    if (!m_capture || !m_active || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+    const int slot = m_activeSlot;
+    // tail 还没开始时，先发一个 0 tail 的 end 启动 flush；
+    // tail 已经在跑时，用 end_now 把它叫醒。两者都必须等 flush 完成再开新段。
+    int rc = m_captureEnding ? qwen_capture_end_now(m_capture)
+                             : qwen_capture_end_async_ex(m_capture, 0);
+    if (rc != 0) {
+        return rc;
+    }
+    m_captureEnding = true;
+    for (int i = 0; i < 100 && qwen_capture_is_ending(m_capture) != 0; ++i) {
+        QThread::msleep(1);
+    }
+    m_captureRecording = false;
+    m_captureEnding = qwen_capture_is_ending(m_capture) != 0;
+    m_endStopPending = true;
+    m_endSlot = slot;
+    m_active = false;
+    m_prearmed = false;
+    if (!m_captureEnding) {
+        dispatchSlot(slot, simpleCommand("stop"));
+        m_endStopPending = false;
+        m_endSlot = -1;
+    } else {
+        m_captureEndTimer.start();
+    }
+    return 0;
+}
+
+int AsrCaptureBackend::discardActive()
+{
+    if (!m_capture || m_activeSlot < 0 || !m_asr[m_activeSlot]) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+    const int slot = m_activeSlot;
+    // 丢弃也要先把采集停干净：否则取消 ASR 后，drain 还会继续向已取消任务喂帧。
+    int rc = m_captureEnding ? qwen_capture_end_now(m_capture)
+                             : qwen_capture_end_async_ex(m_capture, 0);
+    if (rc != 0) {
+        return rc;
+    }
+    m_captureEnding = true;
+    for (int i = 0; i < 100 && qwen_capture_is_ending(m_capture) != 0; ++i) {
+        QThread::msleep(1);
+    }
+    m_captureRecording = false;
+    rc = dispatchSlot(slot, simpleCommand("cancel"));
+    m_taskActive[slot] = false;
+    m_awaitingStart[slot] = false;
+    m_active = false;
+    m_endStopPending = false;
+    m_endSlot = -1;
+    m_captureEnding = qwen_capture_is_ending(m_capture) != 0;
+    if (m_captureEnding) {
+        m_captureEndTimer.start();
+    }
+    resetSlotText(slot);
+    prewarmSlot(slot);
+    return rc;
 }
 
 int AsrCaptureBackend::cancel()

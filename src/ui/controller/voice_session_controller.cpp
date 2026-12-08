@@ -26,6 +26,10 @@ quint64 monotonicMs()
 // Finalizing 里“按下又松开”的最短有效按住时长。只用于挡掉 keyboard 去抖级别的
 // 误触；物理时长由 addon 的 event_ms 提供，不能用 UI 处理事件的时刻计算。
 constexpr int kPendingReleaseMinHoldMs = 20;
+// release -> press 的续接门限；必须落在普通 tail 内，不能当成额外 sleep。
+constexpr int kRapidResumeWindowMs = 60;
+// rapid 新会话的最短有效按住时长；低于它的段没有可用信息，直接 cancel。
+constexpr int kRapidMinHoldMs = 64;
 } // namespace
 
 VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
@@ -39,6 +43,8 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     m_leaseTimer.setInterval(1000);
     m_finalizeTimer.setSingleShot(true);
     m_finalizeTimer.setInterval(6000);
+    m_resumeTimer.setSingleShot(true);
+    m_resumeTimer.setInterval(kRapidResumeWindowMs);
     m_armingTimer.setSingleShot(true);
     m_armingTimer.setInterval(8000);
     // ASR cancel 会进 finishing：等 task-finished，或 1.5 s 宽限后 Reset 回 idle。
@@ -49,6 +55,7 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     connect(&m_uiTimer, &QTimer::timeout, this, &VoiceSessionController::onUiTick);
     connect(&m_leaseTimer, &QTimer::timeout, this, &VoiceSessionController::onLeaseTick);
     connect(&m_finalizeTimer, &QTimer::timeout, this, &VoiceSessionController::onFinalizeTimeout);
+    connect(&m_resumeTimer, &QTimer::timeout, this, &VoiceSessionController::onResumeTimeout);
     connect(&m_armingTimer, &QTimer::timeout, this, &VoiceSessionController::onArmingTimeout);
     connect(&m_cancelTimer, &QTimer::timeout, this, &VoiceSessionController::onCancelTimeout);
 
@@ -93,6 +100,7 @@ void VoiceSessionController::shutdown()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_resumeTimer.stop();
     m_armingTimer.stop();
     m_cancelTimer.stop();
     m_sessionActive = false;
@@ -136,8 +144,36 @@ void VoiceSessionController::onHotkeyPressedAt(quint64 eventMonoMs)
         eventMonoMs = monotonicMs();
     }
     m_keyDown = true;
+    m_currentPressMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
+    // release 后的 G 观察窗内：这次按下属于同一段，取消 pending end。
+    if (m_tailGraceActive) {
+        const qint64 dt = static_cast<qint64>(eventMonoMs) - m_releaseEventMonoMs;
+        if (dt < m_resumeWindowMs) {
+            m_resumeTimer.stop();
+            m_tailGraceActive = false;
+            m_uiTimer.start();
+            m_leaseTimer.start();
+            setState(SessionState::Recording);
+            qInfo().noquote() << "voice-ui: evt tail_resume" << dt
+                              << "event_mono" << eventMonoMs;
+            return;
+        }
+        // UI 被阻塞导致 G 定时器还没跑：直接进入切分，不能再等。
+        m_resumeTimer.stop();
+        m_tailGraceActive = false;
+        beginSplit(static_cast<qint64>(eventMonoMs));
+        return;
+    }
+    // end 已发出但 tail 还没结束：旧段在 press 点有界收尾，新段 rapid 接管。
+    if (m_state == SessionState::Finalizing && m_endStarted && !m_splitPending) {
+        const qint64 dt = static_cast<qint64>(eventMonoMs) - m_releaseEventMonoMs;
+        if (dt >= 0 && dt < m_backend->tailMs()) {
+            beginSplit(static_cast<qint64>(eventMonoMs));
+            return;
+        }
+    }
     // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
     if (m_state == SessionState::Cancelling) {
         if (!m_restartPending) {
@@ -223,6 +259,13 @@ void VoiceSessionController::startSession(bool overlap)
     m_restartPending = false;
     m_restartReleased = false;
     m_sessionActive = true;
+    m_rapidSession = overlapAllowed;
+    m_sessionPressMonoMs = m_currentPressMonoMs != 0
+        ? m_currentPressMonoMs : m_restartPressedMonoMs;
+    m_tailGraceActive = false;
+    m_endStarted = false;
+    m_splitPending = false;
+    m_shortDiscard = false;
     m_sessionTarget = m_target;
     clearSessionText();
     clearError();
@@ -262,6 +305,19 @@ void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
     // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
     // 等旧 final 后补一段 start→stop；短按则当作误触，放弃预开采集。
     if (m_state == SessionState::Finalizing) {
+        if (m_splitPending) {
+            const qint64 held = static_cast<qint64>(eventMonoMs) - m_splitPressedMonoMs;
+            m_splitReleased = held >= kRapidMinHoldMs;
+            m_restartReleased = m_splitReleased;
+            if (!m_splitReleased) {
+                m_restartPending = false;
+                if (m_backend) {
+                    m_backend->discardPrearm();
+                }
+            }
+            qInfo().noquote() << "voice-ui: evt split_release" << held;
+            return;
+        }
         if (m_restartPending) {
             // 必须用 addon 上报的物理事件时间，而不是 UI 处理事件的时刻；
             // UI 被 capture_end 阻塞时，排队事件的处理时间差会被压成 0。
@@ -292,13 +348,35 @@ void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
     m_armingTimer.stop();
     setState(SessionState::Finalizing);
 
-    const int rc = m_backend->endAndStop();
+    // rapid 新会话的短按：不进入 tail，直接丢弃，不交付文本。
+    if (m_rapidSession && !m_shortDiscard) {
+        const qint64 held = static_cast<qint64>(eventMonoMs) - m_sessionPressMonoMs;
+        if (held >= 0 && held < kRapidMinHoldMs) {
+            qInfo().noquote() << "voice-ui: evt rapid_discard" << held
+                              << "event_mono" << eventMonoMs;
+            discardRapidSession();
+            return;
+        }
+    }
+
+    const int tail = m_backend ? m_backend->tailMs() : 256;
+    m_releaseEventMonoMs = static_cast<qint64>(eventMonoMs);
+    m_resumeWindowMs = qMin(kRapidResumeWindowMs, qMax(0, tail));
+    if (m_resumeWindowMs > 0) {
+        m_tailGraceActive = true;
+        m_resumeTimer.start(m_resumeWindowMs);
+        qInfo().noquote() << "voice-ui: evt tail_grace" << m_resumeWindowMs
+                          << "event_mono" << eventMonoMs;
+        return;
+    }
+
+    m_endStarted = true;
+    const int rc = m_backend->endAndStopWithTail(0);
     if (rc != 0) {
         m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("endAndStop rc=%1").arg(rc), actionForErrorCode(rc));
         return;
     }
-
     m_finalizeTimer.start();
 }
 
@@ -413,6 +491,7 @@ void VoiceSessionController::beginCancelTransition()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_resumeTimer.stop();
     m_armingTimer.stop();
     m_sessionActive = false;
     setState(SessionState::Cancelling);
@@ -428,6 +507,11 @@ void VoiceSessionController::finishCancel()
         return;
     }
     m_cancelTimer.stop();
+    m_rapidSession = false;
+    m_shortDiscard = false;
+    m_tailGraceActive = false;
+    m_endStarted = false;
+    m_splitPending = false;
     setState(SessionState::Idle);
     settleAndMaybeRestart();
 }
@@ -514,6 +598,85 @@ void VoiceSessionController::onLeaseTick()
         return;
     }
     m_backend->lease();
+}
+
+void VoiceSessionController::onResumeTimeout()
+{
+    if (!m_tailGraceActive || m_state != SessionState::Finalizing || !m_sessionActive) {
+        return;
+    }
+    m_tailGraceActive = false;
+    m_endStarted = true;
+    const int tail = m_backend ? m_backend->tailMs() : 256;
+    const int remaining = qMax(0, tail - m_resumeWindowMs);
+    const int rc = m_backend->endAndStopWithTail(remaining);
+    qInfo().noquote() << "voice-ui: evt tail_grace_expire" << remaining
+                      << QDateTime::currentMSecsSinceEpoch();
+    if (rc != 0) {
+        m_sessionActive = false;
+        setError(rc, errorUserText(rc), QStringLiteral("endAndStopWithTail rc=%1").arg(rc),
+                 actionForErrorCode(rc));
+        return;
+    }
+    m_finalizeTimer.start();
+}
+
+void VoiceSessionController::beginSplit(qint64 eventMonoMs)
+{
+    if (m_splitPending || !m_sessionActive || m_state != SessionState::Finalizing) {
+        return;
+    }
+    m_splitPending = true;
+    m_splitReleased = false;
+    m_splitPressedMonoMs = eventMonoMs;
+    // 单句柄回退时，旧 final 之后要靠这个 pending 开第二段。
+    m_restartPending = true;
+    m_restartPressedMonoMs = eventMonoMs;
+    m_restartReleased = false;
+    m_finalizeTimer.stop();
+    qInfo().noquote() << "voice-ui: evt split_start" << eventMonoMs;
+    const int rc = m_backend->endAndStopNow();
+    if (rc != 0) {
+        m_splitPending = false;
+        m_sessionActive = false;
+        setError(rc, errorUserText(rc), QStringLiteral("endAndStopNow rc=%1").arg(rc),
+                 actionForErrorCode(rc));
+        return;
+    }
+    // 旧段已在 press_w 收尾；旧 final 走 deferredFinal。新段 rapid 立刻接管。
+    if (m_backend->canStartOverlap()) {
+        m_splitPending = false;
+        startSession(true);
+    } else {
+        m_restartPending = true;
+        m_restartPressedMonoMs = eventMonoMs;
+        m_restartReleased = false;
+        if (m_prearmEnabled && m_backend) {
+            m_backend->prearmSession();
+        }
+        qWarning("voice-ui: split waiting for ready slot");
+    }
+}
+
+void VoiceSessionController::discardRapidSession()
+{
+    if (!m_sessionActive || m_shortDiscard) {
+        return;
+    }
+    m_shortDiscard = true;
+    m_sessionActive = false;
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_finalizeTimer.stop();
+    m_resumeTimer.stop();
+    m_armingTimer.stop();
+    m_tailGraceActive = false;
+    m_endStarted = false;
+    setState(SessionState::Cancelling);
+    m_cancelTimer.start();
+    if (m_backend) {
+        m_backend->discardActive();
+    }
 }
 
 void VoiceSessionController::onFinalizeTimeout()
@@ -603,6 +766,7 @@ void VoiceSessionController::failSession(int code,
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
+    m_resumeTimer.stop();
     m_armingTimer.stop();
     m_sessionActive = false;
     clearRestartPending();
@@ -732,6 +896,12 @@ void VoiceSessionController::finishSession()
     }
     m_finished = true;
     m_sessionActive = false;
+    m_rapidSession = false;
+    m_shortDiscard = false;
+    m_tailGraceActive = false;
+    m_endStarted = false;
+    m_splitPending = false;
+    m_resumeTimer.stop();
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();

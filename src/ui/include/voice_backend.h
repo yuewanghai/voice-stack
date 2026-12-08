@@ -38,6 +38,21 @@ public:
     virtual void discardPrearm() {}
     /** 必须先 capture_end，再 dispatch(stop)。 */
     virtual int endAndStop() = 0;
+    /**
+     * 按指定 tail 收尾。Controller 在 release 后先等 G，再用 tail-G 收尾，
+     * 保证“release -> 正常结束”总时长仍是 tail。
+     * 默认退回 endAndStop()，不支持 per-session tail 的后端仍可工作。
+     */
+    virtual int endAndStopWithTail(int tailMs) { Q_UNUSED(tailMs); return endAndStop(); }
+    /**
+     * 切分窗口：下一次 press 已发生，旧段必须在 press 点收尾，不能再等满 tail。
+     * 默认退回 endAndStop()。
+     */
+    virtual int endAndStopNow() { return endAndStop(); }
+    /** 丢弃当前 rapid 会话，不交付文本。默认 cancel。 */
+    virtual int discardActive() { return cancel(); }
+    /** 普通 tail 长度（ms），Controller 用它计算 tail-G。 */
+    virtual int tailMs() const { return 256; }
     virtual int cancel() = 0;
     virtual int lease() = 0;
 

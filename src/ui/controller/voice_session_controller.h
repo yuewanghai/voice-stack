@@ -96,6 +96,7 @@ private slots:
     void onUiTick();
     void onLeaseTick();
     void onFinalizeTimeout();
+    void onResumeTimeout();
     void onArmingTimeout();
     void onCancelTimeout();
 
@@ -110,6 +111,8 @@ private:
     void beginCancelTransition();
     void finishCancel();
     void startSession(bool overlap = false);
+    void beginSplit(qint64 eventMonoMs);
+    void discardRapidSession();
     void applySnapshot(const QJsonObject &root);
     void finishSession();
     void deliverFinal();
@@ -141,6 +144,8 @@ private:
     QTimer m_uiTimer;
     QTimer m_leaseTimer;
     QTimer m_finalizeTimer;
+    // release 后的 G 观察窗；不是额外 tail，只是取消 pending end 的门限。
+    QTimer m_resumeTimer;
     // start 已接受但迟迟没有 streaming 时，避免 Arming 挂到 300 s 墙钟上限。
     QTimer m_armingTimer;
     // Cancelling 的兜底：后端没回 idle 时也要放行下一次 begin。
@@ -168,6 +173,22 @@ private:
     bool m_prearmEnabled = true;
     // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
     bool m_deliveryInFlight = false;
+
+    // release 后 tail 内是否还允许取消收尾；只在 G 内为 true。
+    bool m_tailGraceActive = false;
+    // 普通 end 已经发出，tail 正在跑。
+    bool m_endStarted = false;
+    // 切分路径：旧段在 press_w 收尾，新段 rapid 接管。
+    bool m_splitPending = false;
+    bool m_splitReleased = false;
+    qint64 m_splitPressedMonoMs = 0;
+    // 当前会话是否是 rapid 新会话；短按丢弃只对它生效。
+    bool m_rapidSession = false;
+    bool m_shortDiscard = false;
+    qint64 m_releaseEventMonoMs = 0;
+    qint64 m_sessionPressMonoMs = 0;
+    qint64 m_currentPressMonoMs = 0;
+    int m_resumeWindowMs = 0;
 
     // 旧会话切走后，它的 final 会在新会话进行中才到达；按槽位映射回旧 target。
     struct DeferredItem {

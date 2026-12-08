@@ -16,6 +16,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use std::thread::JoinHandle;
 
 use ring::Ring;
@@ -175,6 +176,8 @@ pub struct Capture {
     /// 快速重按用 0/0，让旧 tail 与新 pre-roll 都按 release/press 截断。
     session_preroll_ms: AtomicU64,
     session_tail_ms: AtomicU64,
+    /// 切分/立即收尾：让正在睡的 tail 线程提前进入 flush。
+    tail_cut: AtomicBool,
     recording: AtomicBool,
     /// end 之后、真正关麦之前的收尾窗口（由 drain 线程完成）。
     ending: AtomicBool,
@@ -227,6 +230,7 @@ impl Capture {
             feed_enabled: AtomicBool::new(true),
             session_preroll_ms: AtomicU64::new(cfg.preroll_ms as u64),
             session_tail_ms: AtomicU64::new(cfg.tail_ms as u64),
+            tail_cut: AtomicBool::new(false),
             recording: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             end_generation: AtomicU64::new(0),
@@ -304,6 +308,7 @@ impl Capture {
             return OK;
         }
         s.ending.store(true, Ordering::Release);
+        s.tail_cut.store(false, Ordering::Release);
         let generation = s.end_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let me = arc.clone();
         let handle = std::thread::Builder::new()
@@ -311,7 +316,15 @@ impl Capture {
             .spawn(move || {
                 let tail_ms = me.session_tail_ms.load(Ordering::Acquire);
                 if tail_ms > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(tail_ms));
+                    // 切成 5 ms 粒度，允许切分路径用 end_now 提前结束 tail。
+                    let deadline = Instant::now() + Duration::from_millis(tail_ms);
+                    while Instant::now() < deadline {
+                        if me.tail_cut.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let remain = deadline.saturating_duration_since(Instant::now());
+                        std::thread::sleep(remain.min(Duration::from_millis(5)));
+                    }
                 }
                 // 与 begin 的「取消收尾并接管」互斥；谁先拿到 gate 谁决定
                 // 这次是真正关麦，还是让新会话复用同一条 PipeWire 流。
@@ -909,7 +922,7 @@ fn guard<F: FnOnce() -> c_int>(f: F) -> c_int {
 /// 运行时 ABI 版本（与 `QWEN_CAPTURE_ABI_VERSION` 宏同值）。
 #[no_mangle]
 pub extern "C" fn qwen_capture_abi_version() -> c_int {
-    2
+    3
 }
 
 #[no_mangle]
@@ -1097,6 +1110,20 @@ pub unsafe extern "C" fn qwen_capture_end_async_ex(
             }
             Capture::end_async_impl(&h.inner)
         }
+    })
+}
+
+/// 立即结束当前 tail：把正在睡的收尾线程叫醒，按当前写位置 flush。
+/// 仅用于“切分窗口内下一次按下”——旧段必须在 press 点收尾，不能继续等满 tail。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_end_now(cap: *mut qwen_capture) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner.session_tail_ms.store(0, Ordering::Release);
+        h.inner.tail_cut.store(true, Ordering::Release);
+        OK
     })
 }
 

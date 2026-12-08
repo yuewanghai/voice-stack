@@ -26,7 +26,11 @@ public:
     int prearmSession() override;
     void discardPrearm() override;
     int endAndStop() override;
+    int endAndStopWithTail(int tailMs) override;
+    int endAndStopNow() override;
+    int discardActive() override;
     int cancel() override;
+    int tailMs() const override { return 256; }
     int lease() override;
 
     QString statsJson() const override;

@@ -54,6 +54,25 @@ public:
         m_finalTimer.start(120);
         return 0;
     }
+    int endAndStopNow() override
+    {
+        calls << QStringLiteral("end_now");
+        active = false;
+        if (m_task == QStringLiteral("old")) {
+            m_oldPending = true;
+        }
+        publish(QStringLiteral("finishing"), QString(), QString(), 0);
+        return 0;
+    }
+    int discardActive() override
+    {
+        calls << QStringLiteral("discard_active");
+        active = false;
+        m_oldPending = false;
+        m_oldTimer.stop();
+        publish(QStringLiteral("idle"), QString(), QString(), 0);
+        return 0;
+    }
     int cancel() override { active = false; m_oldPending = false; return 0; }
     int lease() override { return 0; }
     QString statsJson() const override { return QStringLiteral("{}"); }
@@ -150,6 +169,10 @@ private slots:
     void pressDuringFinalizingWaitsForDelivery();
     void pressDuringFinalizingKeepsOldTarget();
     void dualHandleOverlapsBeforeOldFinal();
+    void resumeWithinGraceKeepsSameSession();
+    void pressAtGraceBoundarySplits();
+    void rapidShortPressIsDiscarded();
+    void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
 
 private:
@@ -200,7 +223,7 @@ void UiContractTest::beginAndStopOrder()
     const QStringList calls = m_backend->calls();
     const int captureBegin = calls.indexOf(QStringLiteral("capture_begin"));
     const int dispatchStart = calls.indexOf(QStringLiteral("dispatch_start"));
-    const int captureEnd = calls.indexOf(QStringLiteral("capture_end"));
+    const int captureEnd = calls.indexOf(QStringLiteral("capture_end_tail_196"));
     const int dispatchStop = calls.indexOf(QStringLiteral("dispatch_stop"));
 
     QVERIFY(captureBegin >= 0);
@@ -218,7 +241,7 @@ void UiContractTest::shortPressStopsWithoutWaitingLease()
 
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     const QStringList calls = m_backend->calls();
-    QVERIFY(calls.contains(QStringLiteral("capture_end")));
+    QVERIFY(calls.contains(QStringLiteral("capture_end_tail_196")));
     QVERIFY(calls.contains(QStringLiteral("dispatch_stop")));
 }
 
@@ -391,6 +414,7 @@ void UiContractTest::pressDuringFinalizingRestartsAfterFinal()
 
     // 松开后已超过 60 ms 去抖窗口，第二次按下落在 Finalizing。
     // 这次按键不能被丢弃；旧任务 final/交付完成后应自动开下一段。
+    QTest::qWait(80);
     m_controller->onHotkeyPressed();
     QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
@@ -409,13 +433,14 @@ void UiContractTest::releaseDuringFinalizingDoesNotStart()
     m_controller->onHotkeyReleased();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
-    // 排队期间已经松开：旧 final 到达后不能凭空开一个没人按住的会话。
+    // 过了 G 再按：进入切分窗口，旧段立即收尾；按下又马上松开，不应开新会话。
+    QTest::qWait(80);
     m_controller->onHotkeyPressed();
     m_controller->onHotkeyReleased();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
     QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
-    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end")));
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end_now")));
 }
 
 void UiContractTest::releaseDuringFinalizingAfterHoldStartsPendingSegment()
@@ -424,7 +449,8 @@ void UiContractTest::releaseDuringFinalizingAfterHoldStartsPendingSegment()
     m_controller->onHotkeyReleased();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
-    // 按住超过最短阈值才松开：这段不能丢，旧 final 后要用预开采集补 start→stop。
+    // 过了 G 再按：进入切分窗口。按住超过最短阈值才松开，这段不能丢。
+    QTest::qWait(80);
     m_controller->onHotkeyPressed();
     QTest::qWait(120);
     m_controller->onHotkeyReleased();
@@ -438,14 +464,16 @@ void UiContractTest::releaseDuringFinalizingAfterHoldStartsPendingSegment()
 
 void UiContractTest::releaseDuringFinalizingUsesEventTimeNotProcessingTime()
 {
-    startRecording();
-    m_controller->onHotkeyReleased();
+    m_controller->onHotkeyPressedAt(500);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onHotkeyReleasedAt(1000);
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
-    // UI 主线程被 capture_end 阻塞时，press/release 会几乎同时被处理；
+    // UI 主线程被 end 阻塞时，press/release 会几乎同时被处理；
     // 物理时长为 120 ms，必须按 addon 的 event_ms 计算，不能被压成 0。
-    m_controller->onHotkeyPressedAt(1000);
-    m_controller->onHotkeyReleasedAt(1120);
+    QTest::qWait(80);
+    m_controller->onHotkeyPressedAt(1080);
+    m_controller->onHotkeyReleasedAt(1200);
     QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
     QTRY_COMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
@@ -511,6 +539,8 @@ void UiContractTest::dualHandleOverlapsBeforeOldFinal()
     QTRY_COMPARE(controller.state(), QStringLiteral("Finalizing"));
 
     // 新窗口在旧 final 之前按下：双句柄应直接进入 Recording，而不是停在 Finalizing。
+    // 必须等过 G，否则这次按下属于同一段的续接，不应切槽。
+    QTest::qWait(80);
     controller.setMockTarget(QStringLiteral("new-editor"), false, 60000);
     controller.onHotkeyPressed();
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
@@ -525,6 +555,76 @@ void UiContractTest::dualHandleOverlapsBeforeOldFinal()
     QTRY_COMPARE(delivery.deliverCalls(), 2);
     QCOMPARE(delivery.lastAppId(), QStringLiteral("new-editor"));
     QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+}
+
+void UiContractTest::resumeWithinGraceKeepsSameSession()
+{
+    m_controller->onHotkeyPressedAt(500);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onHotkeyReleasedAt(1000);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // G=60ms，1050 仍在续接窗口内：不结束旧 ASR，不新建会话。
+    m_controller->onHotkeyPressedAt(1050);
+    QCOMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+    QVERIFY(!m_backend->calls().contains(QStringLiteral("capture_end_tail_196")));
+
+    m_controller->onHotkeyReleasedAt(1300);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+}
+
+void UiContractTest::pressAtGraceBoundarySplits()
+{
+    OverlapBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleasedAt(1000);
+    QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+
+    // dt==G：边界按切分处理，旧段在 press 点收尾，新段 rapid 接管。
+    controller.onHotkeyPressedAt(1060);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("end_now")));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+}
+
+void UiContractTest::rapidShortPressIsDiscarded()
+{
+    OverlapBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleasedAt(1000);
+    controller.onHotkeyPressedAt(1080);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+
+    // rapid 新会话只按了 20ms：直接丢弃，不交付新段文本。
+    controller.onHotkeyReleasedAt(1100);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+    QVERIFY(backend.calls.contains(QStringLiteral("discard_active")));
+}
+
+void UiContractTest::normalShortPressIsNotDiscarded()
+{
+    // 普通模式有非零 pre，短按仍可能包含有效开头，不能套用 rapid 的丢弃规则。
+    m_controller->onHotkeyPressed();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QVERIFY(!m_backend->calls().contains(QStringLiteral("discard_active")));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
 }
 
 void UiContractTest::cancelDuringDeliveryIsIgnored()

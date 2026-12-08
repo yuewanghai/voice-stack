@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>快速重按 tail 观察窗：实现与回归</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>快速重按 tail 观察窗：实现与回归</h1>
+  <div class="sub">G 内续接、G~tail 切分、短按丢弃；28 项 UI 用例全绿</div>
+  <div class="tags"><span class="tag">report</span><span class="tag">rapid-repress</span><span class="tag">2026-12-08</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="tail">快速重按 tail 观察窗：实现与回归报告</h1>
+<h2 id="_1">结论</h2>
+<ol>
+<li><strong>时序已按定稿落地</strong>：普通 <code>tail=256 ms</code> 不变；release 后先等 <code>G=60 ms</code>，G 内再按继续同一 ASR；<code>G~tail</code> 的 press 走切分；<code>tail</code> 之后走普通/rapid 新会话。</li>
+<li><strong>正常收尾没有增加延迟</strong>：release 后不是新增 60 ms sleep，而是把 256 ms tail 拆成 <code>G + (tail-G)</code>。无重按时总时长仍是 256 ms。</li>
+<li><strong>切分路径是串行 flush 版，不是 press_w 精确版</strong>：<code>end_now</code> 把旧段 flush 到调用时写位置，新段 <code>begin_ex(0,0)</code> 从当前写位置开始。因此 press 到 begin 之间有几毫秒音频不会被新段消费；旧段可能多吃这几毫秒。文本不会重复，但会有切点偏移。</li>
+<li><strong>短按丢弃只对 rapid 新会话生效</strong>：<code>hold &lt; 64 ms</code> 的 rapid 段直接 <code>discardActive</code>，不交付；普通短按仍交付。</li>
+<li><strong>回归全绿</strong>：capture <code>13 + 8</code>，UI <code>28</code>，broker <code>7</code>，ctest <code>2/2</code>。新增 4 个时序用例覆盖 G 内续接、G 边界切分、rapid 短按丢弃、普通短按不丢弃。</li>
+</ol>
+<h2 id="_2">一、改动</h2>
+<h3 id="controller">Controller</h3>
+<ul>
+<li><code>onHotkeyReleasedAt()</code>：进入 <code>Finalizing</code> 后启动 <code>m_resumeTimer(G)</code>，不立即 <code>endAndStop</code>。</li>
+<li><code>onResumeTimeout()</code>：G 到期，调用 <code>endAndStopWithTail(tail-G)</code>，再启动 finalize 定时器。</li>
+<li><code>onHotkeyPressedAt()</code>：</li>
+<li><code>m_tailGraceActive &amp;&amp; dt &lt; G</code>：取消 G，回 <code>Recording</code>，同一 ASR；</li>
+<li><code>m_tailGraceActive &amp;&amp; dt &gt;= G</code>：直接 <code>beginSplit()</code>；</li>
+<li><code>Finalizing &amp;&amp; endStarted &amp;&amp; dt &lt; tail</code>：<code>beginSplit()</code>；</li>
+<li><code>dt &gt;= tail</code>：走原 overlap/普通路径。</li>
+<li><code>beginSplit()</code>：<code>endAndStopNow()</code>，旧 final 走 deferredFinal；若 ready 槽可用则 <code>startSession(true)</code>，否则预开采集并排队。</li>
+<li><code>discardRapidSession()</code>：只取消当前 rapid 会话，不调用 <code>cancel()</code> 全槽。</li>
+</ul>
+<h3 id="capture">Capture</h3>
+<ul>
+<li>新增 <code>qwen_capture_end_now()</code>，ABI 版本 2→3。</li>
+<li><code>tail_cut</code> 原子标志；<code>end_async</code> 的 tail sleep 改 5 ms 粒度轮询，收到 <code>end_now</code> 立即 break。</li>
+<li><code>end_now</code> 只叫醒已存在的收尾线程；如果 tail 还没开始，UI 后端会先发 <code>end_async_ex(0)</code> 启动 flush，再等待 <code>is_ending==0</code>。</li>
+</ul>
+<h3 id="_3">后端接口</h3>
+<p><code>VoiceBackend</code> 新增：</p>
+<pre><code class="language-cpp">virtual int endAndStopWithTail(int tailMs);
+virtual int endAndStopNow();
+virtual int discardActive();
+virtual int tailMs() const;
+</code></pre>
+<p>默认实现退回旧 <code>endAndStop()/cancel()</code>，不要求所有后端同时支持；真实 <code>AsrCaptureBackend</code> 和 <code>MockBackend</code> 已实现。</p>
+<h2 id="_4">二、测试</h2>
+<h3 id="_5">命令</h3>
+<pre><code class="language-bash">cd src/capture &amp;&amp; PATH=/home/yuewanghai/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin:$PATH cargo test
+cmake --build build/ui -j4
+./build/ui/voice-ui-tests
+./build/ui/voice-ui-broker-tests
+ctest --test-dir build/ui --output-on-failure
+</code></pre>
+<h3 id="_6">结果</h3>
+<table>
+<thead>
+<tr>
+<th>套件</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>capture 单测</td>
+<td>13 passed</td>
+</tr>
+<tr>
+<td>capture 集成</td>
+<td>8 passed</td>
+</tr>
+<tr>
+<td>UI contract</td>
+<td>28 passed</td>
+</tr>
+<tr>
+<td>broker</td>
+<td>7 passed</td>
+</tr>
+<tr>
+<td>ctest</td>
+<td>2/2 passed</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_7">新增用例</h3>
+<table>
+<thead>
+<tr>
+<th>用例</th>
+<th>断言</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resumeWithinGraceKeepsSameSession</code></td>
+<td><code>dt=50 &lt; G</code>，不 end、不新建会话，dispatch_start 仍为 1</td>
+</tr>
+<tr>
+<td><code>pressAtGraceBoundarySplits</code></td>
+<td><code>dt=60 == G</code>，走 <code>end_now</code> + <code>overlap_begin</code></td>
+</tr>
+<tr>
+<td><code>rapidShortPressIsDiscarded</code></td>
+<td>rapid 新会话按住 20 ms，<code>discard_active</code>，不交付新段</td>
+</tr>
+<tr>
+<td><code>normalShortPressIsNotDiscarded</code></td>
+<td>普通短按不调用 <code>discard_active</code>，仍交付 1 次</td>
+</tr>
+</tbody>
+</table>
+<h3 id="_8">旧用例调整</h3>
+<ul>
+<li><code>beginAndStopOrder</code> / <code>shortPress...</code> 从 <code>capture_end</code> 改为 <code>capture_end_tail_196</code>：release 后先等 G，再用剩余 196 ms tail。</li>
+<li><code>pressDuringFinalizing...</code> 系列在 press 前增加 80 ms 等待，确保越过 G，测的是切分/排队路径，不是续接路径。</li>
+<li><code>dualHandleOverlapsBeforeOldFinal</code> 同样先过 G；OverlapBackend 增加 <code>endAndStopNow()</code> 和 <code>discardActive()</code>，保持旧 target 与 rapid 丢弃可测。</li>
+</ul>
+<h2 id="_9">三、预期是否达到</h2>
+<table>
+<thead>
+<tr>
+<th>目标</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通 tail 不增加延迟</td>
+<td>达到；总时长仍 256 ms</td>
+</tr>
+<tr>
+<td>G 内再按继续同一 ASR</td>
+<td>达到；单测验证 dispatch_start 不增加</td>
+</tr>
+<tr>
+<td>G~tail 切分旧/新段</td>
+<td>达到（串行 flush 版）；旧段 end_now、新段 rapid 接管</td>
+</tr>
+<tr>
+<td>切分不重复文本</td>
+<td>达到；新段 <code>pre=0</code>，不读旧段区间</td>
+</tr>
+<tr>
+<td>切分不丢 press 开头</td>
+<td><strong>未完全达到</strong>；press→begin 的几毫秒会落在两段之外</td>
+</tr>
+<tr>
+<td>rapid 短按丢弃</td>
+<td>达到；20 ms rapid 段不交付</td>
+</tr>
+<tr>
+<td>普通短按不丢弃</td>
+<td>达到；普通短按仍交付</td>
+</tr>
+<tr>
+<td>真机 F8/Fcitx5 逐段文本</td>
+<td>未做</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_10">四、剩余风险</h2>
+<ol>
+<li><strong>press_w 不精确</strong>：<code>end_now</code> 的 flush 终点是调用时写位置，不是物理 press 对应的样本位置。新段 <code>begin(0,0)</code> 从当前写位置开始，中间几毫秒不会被消费。语音上通常听不出，但快速连续辅音可能缺开头。</li>
+<li><strong>旧段可能多吃</strong>：<code>press_w ~ end_w</code> 的音频会进旧段，若旧段 final 包含这段，可能把新段开头误算进旧句。当前不做文本去重，因为区间理论上不相交；串行版实际上有微小重叠。</li>
+<li><strong>G/H 未真机调参</strong>：60/64 是保守起点。G 太小会续接不上，太大可能把两句粘一起；H 太小会误杀有效短词，太大丢段更多。</li>
+<li><strong>多 cursor 未落地</strong>：<code>Ring</code> 仍是单 <code>r</code>。真正的 <code>[..., press_w)</code> / <code>[press_w, ...)</code> 切分需要 per-session cursor、<code>min(r)</code> 容量和旧 cursor 释放/淘汰。</li>
+<li><strong>失焦/锁屏窗口</strong>：G~tail 内失焦目前不取消旧段交付；target 已在 press 时锁定。是否需要按产品策略取消，未定。</li>
+<li><strong>日志</strong>：短按丢弃已记录时长，但还没有 RMS/<code>has_voice</code> 字段；后续误杀分析需要补。</li>
+<li><strong>切分时 UI 最多阻塞 100 ms</strong>：<code>endAndStopNow()</code> 轮询等待 flush；如果旧 cursor 落后很多、超过 100 ms，新 <code>begin</code> 会接管并截断旧 tail。正常跟得上的情况下 flush 只需几毫秒，但这是有界等待，不是硬保证。</li>
+</ol>
+<h2 id="_11">五、下一步</h2>
+<ol>
+<li>用 5–10 条真实录音跑 <code>G=60/80/100</code>、<code>H=48/64/96</code> 的逐段文本对比，重点看旧段尾字、新段首字、rapid 丢弃误杀。</li>
+<li>在 capture 增加 press 样本位置标记，把 <code>end_now</code> 改成 <code>end_at(press_pos)</code>；或在 <code>Ring</code> 落 per-session cursor，直接让旧/新 cursor 在 <code>press_w</code> 分叉。</li>
+<li>真机 F8 + Fcitx5 跑连续短句，记录 <code>press(event) -&gt; begin -&gt; first_partial</code> 和旧段 <code>release -&gt; final</code> 的分布。</li>
+</ol>
+</section></main></body></html>

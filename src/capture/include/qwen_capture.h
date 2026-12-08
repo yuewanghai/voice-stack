@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define QWEN_CAPTURE_ABI_VERSION 2
+#define QWEN_CAPTURE_ABI_VERSION 3
 
 /**
  * 运行时 ABI 版本查询。
@@ -200,6 +200,13 @@ int qwen_capture_end_async(qwen_capture *cap);
  * 快速重按可在松键时传 0，不必等下一段 begin 才发现。
  */
 int qwen_capture_end_async_ex(qwen_capture *cap, int tail_ms);
+
+/**
+ * 立即结束当前 tail：叫醒正在 sleep 的收尾线程，按当前写位置 flush。
+ * 仅用于快速重按的切分窗口：下一次 press 已发生，旧段必须在 press 点收尾。
+ * 若当前没有正在进行的收尾，调用无副作用。
+ */
+int qwen_capture_end_now(qwen_capture *cap);
 
 /** 1 = tail/关麦仍在进行；0 = 已结束或没有收尾。 */
 int qwen_capture_is_ending(qwen_capture *cap);

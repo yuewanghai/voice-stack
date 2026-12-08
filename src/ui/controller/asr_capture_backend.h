@@ -34,7 +34,11 @@ public:
     int prearmSession() override;
     void discardPrearm() override;
     int endAndStop() override;
+    int endAndStopWithTail(int tailMs) override;
+    int endAndStopNow() override;
+    int discardActive() override;
     int cancel() override;
+    int tailMs() const override { return m_tailMs; }
     int lease() override;
     QString statsJson() const override;
 
@@ -69,6 +73,7 @@ private:
 
     // m_activeSlot 是当前会话句柄；其余任务态槽位要么 ready，要么正在 draining。
     int m_activeSlot = 0;
+    int m_tailMs = 256;
     bool m_taskActive[kSlotCount] = {false, false, false};
     bool m_draining[kSlotCount] = {false, false, false};
     bool m_active = false;

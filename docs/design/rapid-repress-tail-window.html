@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>快速重按：tail 观察窗与切分</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>快速重按：tail 观察窗与切分</h1>
+  <div class="sub">G=60ms 续接门限、G~tail 切分、rapid 短按丢弃</div>
+  <div class="tags"><span class="tag">design</span><span class="tag">rapid-repress</span><span class="tag">tail-window</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="tail">快速重按：tail 观察窗与切分（当前实现）</h1>
+<h2 id="_1">结论先行</h2>
+<ol>
+<li><strong>普通 <code>tail=256 ms</code> 不变，不额外增加收尾延迟。</strong> release 时不再立即 <code>endAndStop</code>，只启动 <code>G=60 ms</code> 观察定时器；<code>G</code> 到期后才用 <code>tail-G</code> 收尾。正常无重按时，release→tail 结束仍是 256 ms。</li>
+<li><strong><code>G</code> 是 tail 内的续接门限，不是第二段 tail。</strong> <code>press</code> 落在 <code>t0 ~ t0+G</code> 时取消 pending end，继续同一个 ASR、同一个会话；不切槽、不新建 cursor、release→press 的音频留在同一段。</li>
+<li><strong><code>G ~ tail</code> 的 press 走切分。</strong> 旧段在 press 点立即收尾，新段以 rapid (<code>pre=0</code>/<code>tail=0</code>) 接管；旧段与新段的音频区间按 press 切分，不依赖文本去重。</li>
+<li><strong><code>press &gt;= tail</code> 走原有路径。</strong> 旧段已按普通 tail 结束；新段按普通会话 <code>pre=256/tail=256</code> 启动。若旧 ASR 仍在 finalize，则走已有的 overlap 路径。</li>
+<li><strong>短按丢弃只对新开的 rapid 会话生效。</strong> <code>hold &lt; H=64 ms</code> 时取消该 rapid 段，不交付文本；普通会话即使短按也保留，因为它有非零 pre，可能包含“停/对/三”这类有效短词。</li>
+<li><strong>当前切分是串行版，不是 press_w 精确切分。</strong> <code>end_now</code> 把旧段 flush 到调用时的写位置，随后新段 <code>begin_ex(0,0)</code> 从当前写位置开始。press 到 <code>end_now</code>/<code>begin</code> 之间如果有几毫秒采集，旧段会多收、新段会少收。真正的 press_w 切分需要 per-session cursor，本轮没有实现。</li>
+</ol>
+<h2 id="_2">时序</h2>
+<p>设 <code>t0 = release</code>，<code>G = 60 ms</code>，<code>tail = 256 ms</code>。</p>
+<pre><code class="language-mermaid">sequenceDiagram
+  participant K as 键盘/addon
+  participant C as Controller
+  participant CAP as capture
+  participant A as ASR
+
+  K-&gt;&gt;C: release(event=t0)
+  C-&gt;&gt;C: state=Finalizing
+  C-&gt;&gt;C: 启动 G 定时器(60ms)，不 end
+  alt press 在 t0~t0+G
+    K-&gt;&gt;C: press(event=t0+dt, dt&lt;G)
+    C-&gt;&gt;C: 取消 G 定时器
+    C-&gt;&gt;C: state=Recording，继续同一会话
+  else press 在 t0+G~t0+tail
+    K-&gt;&gt;C: press(event=press_w)
+    C-&gt;&gt;CAP: end_now()，flush 到当前写位置
+    CAP-&gt;&gt;A: 旧段停止喂帧
+    C-&gt;&gt;A: dispatch(stop) 旧槽
+    C-&gt;&gt;CAP: begin_ex(新槽, pre=0, tail=0)
+    C-&gt;&gt;A: dispatch(start) 新槽
+    C-&gt;&gt;C: state=Arming/Recording，rapid=true
+  else G 到期且没有 press
+    C-&gt;&gt;CAP: end_async_ex(tail-G)=196ms
+    CAP-&gt;&gt;A: tail 结束后 stop
+    C-&gt;&gt;C: 等待 final/交付
+  end
+</code></pre>
+<h3 id="_3">状态矩阵</h3>
+<table>
+<thead>
+<tr>
+<th>事件</th>
+<th>条件</th>
+<th>动作</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>release</td>
+<td>任意活跃会话</td>
+<td><code>Finalizing</code>，启动 G</td>
+<td>不调用 end</td>
+</tr>
+<tr>
+<td>press</td>
+<td><code>dt &lt; G</code></td>
+<td>取消 G，回 <code>Recording</code></td>
+<td>同一 ASR 继续</td>
+</tr>
+<tr>
+<td>press</td>
+<td><code>G &lt;= dt &lt; tail</code></td>
+<td><code>endNow</code> + 新 rapid 会话</td>
+<td>旧段在 press 附近收尾，新段接管</td>
+</tr>
+<tr>
+<td>press</td>
+<td><code>dt &gt;= tail</code></td>
+<td>原 overlap/普通路径</td>
+<td>新会话普通或 rapid</td>
+</tr>
+<tr>
+<td>G 到期</td>
+<td>无 press</td>
+<td><code>end(tail-G)</code></td>
+<td>总时长仍为 tail</td>
+</tr>
+<tr>
+<td>release</td>
+<td>rapid 且 <code>hold &lt; H</code></td>
+<td><code>discardActive</code></td>
+<td>不交付新段</td>
+</tr>
+<tr>
+<td>release</td>
+<td>rapid 且 <code>hold &gt;= H</code></td>
+<td>正常 tail</td>
+<td>交付</td>
+</tr>
+<tr>
+<td>release</td>
+<td>普通会话</td>
+<td>正常 tail</td>
+<td>不丢弃</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_4">关键取舍</h2>
+<h3 id="release-end">为什么不在 release 时直接 end</h3>
+<p>如果 release 立即 <code>endAndStop()</code>，旧 ASR 很快进入 finishing；用户在 40–60 ms 内再按，旧任务已经在收尾，第二次按下只能开新会话或等旧 final，正是要避免的阻塞。把 end 延后到 G，G 内再按可以真正“取消收尾”。</p>
+<h3 id="g">为什么 G 不增加正常延迟</h3>
+<p><code>G</code> 不是额外 sleep，而是把原本 release 后立刻开始的 256 ms tail 拆成两段：先观察 G，再收剩余 <code>tail-G</code>。总时长仍是 <code>256 ms</code>。快速重按反而取消剩余 tail，延迟下降。</p>
+<h3 id="rapid">为什么短按丢弃只对 rapid</h3>
+<p>普通模式有 <code>pre=256</code>，短按也可能拿到按下前的开头；若统一按 64 ms 丢弃，会误杀“停”“不”“对”和数字。rapid 新会话 <code>pre=0</code>，短段既没有开头也没有足够上下文，丢弃是可接受的产品策略，但必须记日志。</p>
+<h3 id="websocket">为什么不用 WebSocket 帧长做判据</h3>
+<p><code>audio_frame_ms=128 ms</code> 是 ASR 的聚合/传输单位，不是语义有效性单位。<code>flush_and_finish</code> 会把残块作为短块发出；用“首帧是否凑满 128 ms”判短按，会把 80–120 ms 的有效短词一起杀掉。判据应是物理按住时长 <code>release_event - press_event</code>。</p>
+<h2 id="_5">数据面与并发</h2>
+<p>当前切分路径的实际顺序是：</p>
+<pre><code class="language-text">旧 cursor r ──flush──&gt; end_w ≈ 当前写位置 w
+新 begin(pre=0) ──&gt; r = 新写位置 w'
+</code></pre>
+<p>因此：</p>
+<ul>
+<li>旧段拿到 <code>[旧 r, end_w)</code>；新段拿到 <code>[w', ...)</code>。</li>
+<li>如果 <code>end_w &lt; w'</code>，中间 <code>[end_w, w')</code> 的音频不会被任何一段消费；这段时间主要是 <code>end_now</code> 的 flush 和新 <code>begin</code> 的启动开销，通常只有几毫秒，但真实按键若落在这一段，开头会缺。</li>
+<li>旧段可能多收 <code>press_w ~ end_w</code> 的音频；新段不重复，因此不会出现“双 cursor 裸重叠”的文本重复，但会出现“旧段多吃、新段少吃”的偏移。</li>
+</ul>
+<p>这不是最终形态。真正的设计是“一个写指针 + 每会话一个读 cursor”：</p>
+<pre><code class="language-mermaid">flowchart LR
+  W[write w] --&gt; R1[旧会话 cursor]
+  W --&gt; R2[新会话 cursor]
+  R1 --&gt; OLD[旧 ASR: [... , press_w)]
+  R2 --&gt; NEW[新 ASR: [press_w, ...)]
+</code></pre>
+<p>本轮没有改 <code>Ring</code> 的单 <code>r</code>，所以只能串行 flush 再 begin。要在 press 点精确切分，需要：</p>
+<ol>
+<li>capture 提供 <code>mark_press()</code> 或 <code>end_at(press_pos)</code>，把物理 press 映射到 ring 样本位置；</li>
+<li><code>Ring</code> 支持 per-session cursor，容量按最慢 cursor 计算；</li>
+<li>旧 cursor flush 到 <code>press_w</code> 后立即释放，新 cursor 从 <code>press_w</code> 开始；</li>
+<li>新 cursor 落后超过容量时淘汰或强制追平，并记录 dropped frames。</li>
+</ol>
+<p><code>endAndStopNow()</code> 当前在 UI 线程最多等 100 ms 让 flush 完成；如果旧 cursor 落后很多、flush 超过 100 ms，下一次 <code>begin</code> 会接管采集流并截断旧 tail。这个上限是保护 UI 的，不是音质保证。</p>
+<h2 id="_6">参数</h2>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th style="text-align: right;">当前值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tail_ms</code></td>
+<td style="text-align: right;">256</td>
+<td>普通会话 tail，保持 5.2 默认</td>
+</tr>
+<tr>
+<td><code>G</code></td>
+<td style="text-align: right;">60</td>
+<td>release 后的续接门限，必须小于 tail</td>
+</tr>
+<tr>
+<td><code>H</code></td>
+<td style="text-align: right;">64</td>
+<td>rapid 新会话的最短有效按住时长</td>
+</tr>
+<tr>
+<td><code>pre</code> 普通</td>
+<td style="text-align: right;">256</td>
+<td>全静音时退化为 0</td>
+</tr>
+<tr>
+<td><code>pre</code> rapid</td>
+<td style="text-align: right;">0</td>
+<td>按 press 截断</td>
+</tr>
+<tr>
+<td><code>tail</code> rapid</td>
+<td style="text-align: right;">0</td>
+<td>按 release 截断</td>
+</tr>
+</tbody>
+</table>
+<p><code>G</code> 与 <code>H</code> 都需要真机 A/B：<code>G</code> 看旧段尾字完整率与续接率；<code>H</code> 看孤立短文本与“停/对/三”的误杀率。日志至少记录 <code>duration_ms</code>、<code>rms</code>、<code>has_voice</code>、<code>discarded_reason</code>。</p>
+<h2 id="_7">代码落点</h2>
+<ul>
+<li><code>src/ui/controller/voice_session_controller.cpp</code></li>
+<li><code>onHotkeyReleasedAt()</code>：启动 G，不立即 end；</li>
+<li><code>onResumeTimeout()</code>：G 到期，<code>endAndStopWithTail(tail-G)</code>；</li>
+<li><code>onHotkeyPressedAt()</code>：G 内续接、G~tail 切分；</li>
+<li><code>beginSplit()</code>：<code>endAndStopNow()</code> + 新 rapid 会话；</li>
+<li><code>discardRapidSession()</code>：rapid 短按丢弃。</li>
+<li><code>src/ui/controller/asr_capture_backend.cpp</code></li>
+<li><code>endAndStopWithTail()</code>；</li>
+<li><code>endAndStopNow()</code>：等 flush 完成再返回；</li>
+<li><code>discardActive()</code>：只取消当前 active 槽，不动其他槽。</li>
+<li><code>src/capture/src/lib.rs</code></li>
+<li><code>qwen_capture_end_now()</code>：叫醒 tail 线程，按当前写位置 flush；</li>
+<li><code>tail_cut</code> 原子标志；tail sleep 改 5 ms 粒度轮询。</li>
+</ul>
+<h2 id="_8">验收边界</h2>
+<p>已验证：</p>
+<ul>
+<li>G 内 press 不调用 end，dispatch_start 仍为 1；</li>
+<li><code>dt == G</code> 按切分处理；</li>
+<li>rapid 短按 <code>20 ms</code> 被丢弃；</li>
+<li>普通短按不丢弃；</li>
+<li>旧 target 在切分后仍按槽位交付。</li>
+</ul>
+<p>未验证：</p>
+<ul>
+<li>F8 + Fcitx5 真机逐段文本；</li>
+<li>press→begin 的音频缺口在真实语音上的可感知程度；</li>
+<li><code>G=60/80/100</code>、<code>H=48/64/96</code> 的真实语料 A/B；</li>
+<li>per-session cursor、旧 cursor 超时淘汰、<code>min(r)</code> 容量。</li>
+</ul>
+</section></main></body></html>
