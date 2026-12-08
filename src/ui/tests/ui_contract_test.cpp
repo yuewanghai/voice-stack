@@ -164,6 +164,7 @@ private slots:
     void armingTimeoutCancelsHungStart();
     void hotkeyRetryAfterCaptureLost();
     void normalSessionDeliversOnce();
+    void objectSnapshotPathDeliversOnce();
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
     void sensitiveTicketBlocksWithoutCopy();
@@ -309,6 +310,17 @@ void UiContractTest::normalSessionDeliversOnce()
     QVERIFY(m_controller->finalText().contains(QStringLiteral("测试文本")));
     QCOMPARE(m_delivery->deliverCalls(), 1);
     QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::Inserted);
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
+}
+
+void UiContractTest::objectSnapshotPathDeliversOnce()
+{
+    m_backend->setObjectSnapshots(true);
+    startRecording();
+    stopAndWaitFinal();
+
+    QVERIFY(m_controller->finalText().contains(QStringLiteral("测试文本")));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
     QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
 }
 

@@ -111,7 +111,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>契约测试</td>
-<td>QtTest 24 passed（UI 17 + broker 7）</td>
+<td>QtTest 42 passed（UI 35 + broker 7）</td>
 <td><code>src/ui/tests/ui_contract_test.cpp</code>、<code>broker_test.cpp</code></td>
 </tr>
 </tbody>
@@ -875,13 +875,13 @@ signals:
 <li>配置来自 <code>QWEN_ASR_CFG</code> / <code>QWEN_CAPTURE_CFG</code>；ASR 缺省回落到 <code>DASHSCOPE_API_KEY</code>。</li>
 <li>三槽：<code>initialize</code> 创建三个 ASR 句柄，非 active 槽全部 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径选 <code>prewarm_ready</code> 槽后 <code>dispatch(start)</code>。</li>
 <li><code>endAndStop</code> 改走 <code>qwen_capture_end_async</code>：立即返回，旧 <code>stop</code> 进入 <code>m_endStopPending</code>，由 10 ms <code>onCaptureEndPoll</code> 在 tail 完成后补发；下一次 <code>begin</code> 在 tail 窗口内接管同一条流时，<code>beginCaptureOn</code> 先补旧 <code>stop</code>，再 dispatch 新 <code>start</code>。</li>
-<li>快照回调带 slot 号：当前槽已解析的快照对象直接 <code>emit snapshotObject</code>（Mock 仍用 <code>snapshotJson</code>）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal(slot, text)</code>；Controller 按槽位映射旧 target。</li>
+<li>快照回调带 slot 号：解析在 ASR 回调线程完成；活跃槽的 <code>streaming</code> partial 合并为最新值后再投 GUI，带 <code>committed_tail</code> 或状态迁移的快照逐条投递，避免丢正文/丢 final。当前槽已解析对象 <code>emit snapshotObject</code>（Mock 仍用 <code>snapshotJson</code>）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal(slot, text)</code>；Controller 按槽位映射旧 target。</li>
 <li><code>qwen_capture_route</code> 在录音中切换 <code>bound</code>；drain 每轮重读 <code>bound</code>。调用方保证旧句柄不早于 <code>capture_end</code> 销毁。</li>
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
-<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 24 passed：</p>
-<p><strong>UI 契约测试 24 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
+<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 42 passed：</p>
+<p><strong>UI 契约测试 35 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
 <li>短按在首帧 <code>idle</code> 后松键，仍然发 <code>stop</code>，不等到租约到期。</li>
@@ -898,6 +898,7 @@ signals:
 <li>Cancelling 期间按 F8，idle 后重开。</li>
 <li>Cancelling 期间松手，idle 后不凭空开会话。</li>
 <li>commit 在途时取消被忽略。</li>
+<li>真实后端的对象快照通道 <code>snapshotObject</code> 能完成一次正常会话交付（<code>objectSnapshotPathDeliversOnce</code>）。</li>
 </ol>
 <p><strong>Broker 集成测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>

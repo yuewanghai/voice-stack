@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QString>
 #include <QTimer>
+#include <QMutex>
 
 namespace voice::ui {
 
@@ -55,7 +56,9 @@ private:
     static void snapshotCallback(void *ud, const char *snapshot, size_t len);
     static void logCallback(void *ud, int level, const char *msg, size_t len);
 
-    void onHandleSnapshot(int slot, const QString &json);
+    void enqueueSnapshot(int slot, const QJsonObject &root, bool important);
+    void drainSnapshot(int slot);
+    void deliverSnapshot(int slot, const QJsonObject &root);
     void onCaptureEndPoll();
     void noteSnapshotText(int slot, const QJsonObject &root);
     void resetSlotText(int slot);
@@ -93,6 +96,12 @@ private:
     QString m_text[kSlotCount];
     QString m_lastComposing[kSlotCount];
     QSet<int> m_sids[kSlotCount];
+
+    // ASR 回调线程只负责解析快照；活跃槽的 composing 快照合并为“最新值”，
+    // 带 committed_tail / 状态迁移的快照逐条投递，避免丢 final。
+    mutable QMutex m_snapshotMutex;
+    QJsonObject m_pendingSnapshot[kSlotCount];
+    bool m_snapshotPending[kSlotCount] = {false, false, false};
 
     int findReadySlot() const;
     void prewarmIdleSlots();

@@ -23,7 +23,7 @@ scope: src/ui
 | Fcitx5 addon（Client） | 已实现，已在本机 Fcitx5 5.1.12 加载 | `src/ui/fcitx5/voice_broker_addon.cpp` |
 | Broker 文本交付 | 已实现，真实 commit 已验证 | `src/ui/broker/broker_text_delivery.*` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | — |
-| 契约测试 | QtTest 24 passed（UI 17 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
+| 契约测试 | QtTest 42 passed（UI 35 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
 
 已做的验证：
 
@@ -528,16 +528,16 @@ signals:
 - 配置来自 `QWEN_ASR_CFG` / `QWEN_CAPTURE_CFG`；ASR 缺省回落到 `DASHSCOPE_API_KEY`。
 - 三槽：`initialize` 创建三个 ASR 句柄，非 active 槽全部 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径选 `prewarm_ready` 槽后 `dispatch(start)`。
 - `endAndStop` 改走 `qwen_capture_end_async`：立即返回，旧 `stop` 进入 `m_endStopPending`，由 10 ms `onCaptureEndPoll` 在 tail 完成后补发；下一次 `begin` 在 tail 窗口内接管同一条流时，`beginCaptureOn` 先补旧 `stop`，再 dispatch 新 `start`。
-- 快照回调带 slot 号：当前槽已解析的快照对象直接 `emit snapshotObject`（Mock 仍用 `snapshotJson`）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。
+- 快照回调带 slot 号：解析在 ASR 回调线程完成；活跃槽的 `streaming` partial 合并为最新值后再投 GUI，带 `committed_tail` 或状态迁移的快照逐条投递，避免丢正文/丢 final。当前槽已解析对象 `emit snapshotObject`（Mock 仍用 `snapshotJson`）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。
 - `qwen_capture_route` 在录音中切换 `bound`；drain 每轮重读 `bound`。调用方保证旧句柄不早于 `capture_end` 销毁。
 
 `--broker` 与 `--real` 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 `BrokerTextDelivery`。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。
 
 ### 8.4 测试
 
-`ctest` 输出 2/2 passed；QtTest 合计 24 passed：
+`ctest` 输出 2/2 passed；QtTest 合计 42 passed：
 
-**UI 契约测试 24 passed**（含 `initTestCase/cleanupTestCase`）：
+**UI 契约测试 35 passed**（含 `initTestCase/cleanupTestCase`）：
 
 1. `begin` 先于 `start`、`end` 先于 `stop`。
 2. 短按在首帧 `idle` 后松键，仍然发 `stop`，不等到租约到期。
@@ -554,6 +554,7 @@ signals:
 13. Cancelling 期间按 F8，idle 后重开。
 14. Cancelling 期间松手，idle 后不凭空开会话。
 15. commit 在途时取消被忽略。
+16. 真实后端的对象快照通道 `snapshotObject` 能完成一次正常会话交付（`objectSnapshotPathDeliversOnce`）。
 
 **Broker 集成测试 7 passed**（5 个用例 + `initTestCase/cleanupTestCase`）：
 

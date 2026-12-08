@@ -658,6 +658,9 @@ void AsrCaptureBackend::resetSlotText(int slot)
     m_text[slot].clear();
     m_lastComposing[slot].clear();
     m_sids[slot].clear();
+    QMutexLocker lock(&m_snapshotMutex);
+    m_pendingSnapshot[slot] = {};
+    m_snapshotPending[slot] = false;
 }
 
 void AsrCaptureBackend::noteSnapshotText(int slot, const QJsonObject &root)
@@ -686,14 +689,55 @@ void AsrCaptureBackend::noteSnapshotText(int slot, const QJsonObject &root)
     }
 }
 
-void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
+void AsrCaptureBackend::enqueueSnapshot(int slot, const QJsonObject &root, bool important)
 {
-    QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+    if (slot < 0 || slot >= kSlotCount) {
         return;
     }
-    const QJsonObject root = doc.object();
+    if (important) {
+        // 带 committed_tail 或状态迁移的快照不能合并，否则会丢正文/丢 final。
+        QMetaObject::invokeMethod(this, [self = this, slot, root]() {
+            self->deliverSnapshot(slot, root);
+        }, Qt::QueuedConnection);
+        return;
+    }
+    bool schedule = false;
+    {
+        QMutexLocker lock(&m_snapshotMutex);
+        m_pendingSnapshot[slot] = root;
+        if (!m_snapshotPending[slot]) {
+            m_snapshotPending[slot] = true;
+            schedule = true;
+        }
+    }
+    if (!schedule) {
+        return;
+    }
+    QMetaObject::invokeMethod(this, [self = this, slot]() {
+        self->drainSnapshot(slot);
+    }, Qt::QueuedConnection);
+}
+
+void AsrCaptureBackend::drainSnapshot(int slot)
+{
+    if (slot < 0 || slot >= kSlotCount) {
+        return;
+    }
+    QJsonObject root;
+    {
+        QMutexLocker lock(&m_snapshotMutex);
+        if (!m_snapshotPending[slot]) {
+            return;
+        }
+        root = m_pendingSnapshot[slot];
+        m_pendingSnapshot[slot] = {};
+        m_snapshotPending[slot] = false;
+    }
+    deliverSnapshot(slot, root);
+}
+
+void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
+{
     const QString state = root.value(QStringLiteral("state")).toString();
     const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
 
@@ -714,8 +758,7 @@ void AsrCaptureBackend::onHandleSnapshot(int slot, const QString &json)
     noteSnapshotText(slot, root);
 
     if (slot == m_activeSlot) {
-        // 这里已经解析并更新过 slot 文本/状态，直接把对象交给 Controller，
-        // 避免同一份快照在 UI 线程被 QJsonDocument 再解析一次。
+        // 快照已在 ASR 回调线程解析；这里只做槽位文本/状态和 UI 投递。
         emit snapshotObject(root);
     }
 
@@ -753,10 +796,20 @@ void AsrCaptureBackend::snapshotCallback(void *ud, const char *snapshot, size_t 
     }
     auto *self = ctx->self;
     const int slot = ctx->slot;
-    const QString json = QString::fromUtf8(snapshot, static_cast<int>(len));
-    QMetaObject::invokeMethod(self, [self, slot, json]() {
-        self->onHandleSnapshot(slot, json);
-    }, Qt::QueuedConnection);
+    const QByteArray raw(snapshot, static_cast<int>(len));
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        qWarning().noquote() << "voice-ui: snapshot parse failed slot" << slot
+                             << parseError.errorString();
+        return;
+    }
+    const QJsonObject root = doc.object();
+    const QJsonArray committed = root.value(QStringLiteral("committed_tail")).toArray();
+    const QString state = root.value(QStringLiteral("state")).toString();
+    const bool important = !committed.isEmpty()
+        || state != QStringLiteral("streaming");
+    self->enqueueSnapshot(slot, root, important);
 }
 
 } // namespace voice::ui

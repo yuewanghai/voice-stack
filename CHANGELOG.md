@@ -3,9 +3,10 @@
 ## [Unreleased] 2026-12-08
 
 ### UI 快照通道去掉重复 JSON 解析
-- 真实 ASR 后端的快照已在 `onHandleSnapshot` 解析并更新槽位文本，改为通过 `snapshotObject(QJsonObject)` 直接投递；Controller 不再对同一份 JSON 二次 `QJsonDocument::fromJson`。
-- `snapshotJson` 保留给 Mock/兼容后端；两路信号共用 `applySnapshot`，按 `seq` 去重。
-- 回归：UI CTest 2/2 passed（`voice-ui-tests`、`voice-ui-broker-tests`）。
+- 真实 ASR 后端的快照解析移到 ASR 回调线程：`snapshotCallback` 直接 `QJsonDocument::fromJson`，GUI 线程不再解析快照 JSON；Controller 也不再对同一份 JSON 二次解析。
+- 活跃槽的 `streaming` partial 走“最新值邮箱”：同一事件循环内只投递最后一帧，避免高频率 partial 把 GUI 事件队列塞满；带 `committed_tail` 的快照和状态迁移（starting/finishing/idle/failed）逐条投递，不合并，保证正文和 final 不丢。
+- `snapshotObject(QJsonObject)` 保留给真实后端；`snapshotJson` 保留给 Mock/兼容后端；两路信号共用 `applySnapshot`，按 `seq` 去重。
+- 回归：UI CTest 2/2 passed（`voice-ui-tests`、`voice-ui-broker-tests`），新增对象快照通道用例 `objectSnapshotPathDeliversOnce`。
 
 ### 采集 pre-roll 自适应裁切
 - `preroll_ms` 改为 64 ms 网格；不再“全静音发 0、有语音整段 256 ms”，改为按 16 ms 子窗选“结束点距按键 ≤64 ms”的连续语音后缀。

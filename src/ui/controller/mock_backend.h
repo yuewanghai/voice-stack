@@ -40,6 +40,8 @@ public:
     bool active() const { return m_active; }
     // 模拟真实 ASR 在 start 被接受后先推一帧 idle 快照的行为。
     void setStartWithIdleSnapshot(bool enabled) { m_startWithIdleSnapshot = enabled; }
+    // 模拟真实后端已解析快照、直接投递对象的新通道。
+    void setObjectSnapshots(bool enabled) { m_objectSnapshots = enabled; }
     void setNeverStreaming(bool enabled) { m_neverStreaming = enabled; }
     // 模拟真实异步 cancel：先不推 idle，由测试调 completeCancel() 放行。
     void setDeferCancel(bool enabled) { m_deferCancel = enabled; }
@@ -76,6 +78,7 @@ private:
     int m_taskSerial = 0;
     QString m_task;
     bool m_startWithIdleSnapshot = false;
+    bool m_objectSnapshots = false;
     bool m_neverStreaming = false;
     bool m_deferCancel = false;
     bool m_ending = false;

@@ -256,7 +256,11 @@ void MockBackend::publish(const QString &state,
     root.insert(QStringLiteral("committed_tail"), tail);
     root.insert(QStringLiteral("truncated"), false);
 
-    emit snapshotJson(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+    if (m_objectSnapshots) {
+        emit snapshotObject(root);
+    } else {
+        emit snapshotJson(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact)));
+    }
 }
 
 void MockBackend::startStreaming()
