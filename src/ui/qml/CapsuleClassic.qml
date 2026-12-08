@@ -6,7 +6,7 @@ Item {
     property var controller
     property string state: controller ? controller.state : "Idle"
     property string partialText: controller ? controller.partialText : ""
-    property int level: controller ? controller.level : 0
+    property real level: controller ? controller.level : 0
     property int elapsedMs: controller ? controller.elapsedMs : 0
     property string errorText: controller ? controller.errorText : ""
     property string errorDetail: controller ? controller.errorDetail : ""
@@ -104,10 +104,13 @@ Item {
             Repeater {
                 model: 12
                 Rectangle {
+                    property real lit: Math.max(0, Math.min(1, root.level * 1.2 - index))
                     width: 3
                     height: 4 + index * 1.8
                     radius: 1.5
-                    color: index < root.level ? "#4D6BFE" : "#E5E7EB"
+                    color: lit > 0
+                           ? Qt.rgba(77 / 255, 107 / 255, 254 / 255, 0.25 + 0.75 * lit)
+                           : "#E5E7EB"
                     anchors.bottom: parent.bottom
                 }
             }

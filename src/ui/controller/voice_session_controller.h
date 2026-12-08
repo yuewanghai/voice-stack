@@ -35,7 +35,7 @@ class VoiceSessionController : public QObject {
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString partialText READ partialText NOTIFY partialChanged)
     Q_PROPERTY(QString finalText READ finalText NOTIFY finalTextChanged)
-    Q_PROPERTY(int level READ level NOTIFY levelChanged)
+    Q_PROPERTY(qreal level READ level NOTIFY levelChanged)
     Q_PROPERTY(int elapsedMs READ elapsedMs NOTIFY elapsedChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY errorChanged)
     Q_PROPERTY(QString errorDetail READ errorDetail NOTIFY errorChanged)
@@ -66,7 +66,7 @@ public:
     QString state() const { return stateName(m_state); }
     QString partialText() const { return m_partialText; }
     QString finalText() const { return m_finalText; }
-    int level() const { return m_level; }
+    qreal level() const { return m_level; }
     int elapsedMs() const { return m_elapsedMs; }
     QString errorText() const { return m_error.userText; }
     QString errorDetail() const { return m_error.detail; }
@@ -118,6 +118,7 @@ signals:
 
 private:
     void applyCoreState(const SessionUiState &state);
+    void applyVisualLevel(qreal level);
     void syncFromCore();
     bool isControlThreadRunning() const;
     void invokeOnCore(const std::function<void()> &fn);
@@ -132,7 +133,7 @@ private:
     SessionState m_state = SessionState::Disabled;
     QString m_partialText;
     QString m_finalText;
-    int m_level = 0;
+    qreal m_level = 0.0;
     int m_elapsedMs = 0;
     UiError m_error;
     QString m_deliveryOutcome = QStringLiteral("None");

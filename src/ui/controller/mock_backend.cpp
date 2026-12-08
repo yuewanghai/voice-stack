@@ -246,7 +246,8 @@ void MockBackend::publish(const QString &state,
     } else {
         root.insert(QStringLiteral("last_error"), QJsonValue::Null);
     }
-    root.insert(QStringLiteral("level"), state == QStringLiteral("streaming") ? (3 + (m_partialTick % 9)) : 0);
+    m_levelValue = state == QStringLiteral("streaming") ? (3 + (m_partialTick % 9)) : 0;
+    root.insert(QStringLiteral("level"), m_levelValue);
 
     if (composing.isEmpty()) {
         root.insert(QStringLiteral("composing"), QJsonValue::Null);

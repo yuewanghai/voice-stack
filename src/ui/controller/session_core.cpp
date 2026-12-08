@@ -55,6 +55,8 @@ SessionCore::SessionCore(VoiceBackend *backend,
     , m_delivery(delivery)
 {
     m_uiTimer.setInterval(100);
+    // 电平有自己的 60 Hz 时钟；文本/状态仍走 100 ms 的 uiState。
+    m_levelTimer.setInterval(16);
     m_leaseTimer.setInterval(1000);
     m_finalizeTimer.setSingleShot(true);
     m_finalizeTimer.setInterval(6000);
@@ -69,12 +71,13 @@ SessionCore::SessionCore(VoiceBackend *backend,
 
     // QTimer 是 QObject 子对象；SessionCore 整体 moveToThread 时定时器必须跟着走，
     // 否则定时器仍绑在 GUI 线程，QTimer::start 会从错误线程调用。
-    for (QTimer *timer : {&m_uiTimer, &m_leaseTimer, &m_finalizeTimer,
+    for (QTimer *timer : {&m_uiTimer, &m_levelTimer, &m_leaseTimer, &m_finalizeTimer,
                           &m_resumeTimer, &m_armingTimer, &m_cancelTimer}) {
         timer->setParent(this);
     }
 
     connect(&m_uiTimer, &QTimer::timeout, this, &SessionCore::onUiTick);
+    connect(&m_levelTimer, &QTimer::timeout, this, &SessionCore::onLevelTick);
     connect(&m_leaseTimer, &QTimer::timeout, this, &SessionCore::onLeaseTick);
     connect(&m_finalizeTimer, &QTimer::timeout, this, &SessionCore::onFinalizeTimeout);
     connect(&m_resumeTimer, &QTimer::timeout, this, &SessionCore::onResumeTimeout);
@@ -853,6 +856,16 @@ void SessionCore::setState(SessionState state)
     m_state = state;
     qInfo().noquote() << "voice-ui: state" << stateName(state)
                       << QDateTime::currentMSecsSinceEpoch();
+    if (state == SessionState::Recording) {
+        m_levelTimer.start();
+    } else {
+        m_levelTimer.stop();
+        if (m_visualLevel != 0.0) {
+            m_visualLevel = 0.0;
+            m_lastEmittedLevel = 0.0;
+            emit levelVisualChanged(0.0);
+        }
+    }
     publishUiState();
 }
 
@@ -861,6 +874,9 @@ void SessionCore::clearSessionText()
     m_partialText.clear();
     m_finalText.clear();
     m_level = 0;
+    m_visualLevel = 0.0;
+    m_lastEmittedLevel = 0.0;
+    emit levelVisualChanged(0.0);
     m_elapsedMs = 0;
     m_snapshotText.reset();
     m_finished = false;
@@ -1154,7 +1170,7 @@ SessionUiState SessionCore::uiState() const
     state.state = stateName(m_state);
     state.partialText = m_partialText;
     state.finalText = m_finalText;
-    state.level = m_level;
+    state.level = qRound(m_visualLevel);
     state.elapsedMs = m_elapsedMs;
     state.error = m_error;
     state.errorAction = errorActionName(m_error.action);
@@ -1165,6 +1181,24 @@ SessionUiState SessionCore::uiState() const
     state.targetApp = m_target.appId;
     state.targetValid = m_target.isValid();
     return state;
+}
+
+void SessionCore::onLevelTick()
+{
+    if (m_state != SessionState::Recording) {
+        return;
+    }
+    const qreal target = m_backend ? static_cast<qreal>(m_backend->level()) : 0.0;
+    // 快攻击、慢释放：说话时柱子跟得上，停顿不会被瞬间抽空。
+    const qreal alpha = target > m_visualLevel ? 0.50 : 0.18;
+    m_visualLevel += (target - m_visualLevel) * alpha;
+    if (qAbs(target - m_visualLevel) < 0.02) {
+        m_visualLevel = target;
+    }
+    if (qAbs(m_visualLevel - m_lastEmittedLevel) > 0.02) {
+        m_lastEmittedLevel = m_visualLevel;
+        emit levelVisualChanged(m_visualLevel);
+    }
 }
 
 void SessionCore::publishUiState()

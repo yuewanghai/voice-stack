@@ -25,6 +25,8 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
     m_core = new SessionCore(backend, delivery);
     connect(m_core, &SessionCore::uiStateChanged,
             this, &VoiceSessionController::applyCoreState);
+    connect(m_core, &SessionCore::levelVisualChanged,
+            this, &VoiceSessionController::applyVisualLevel);
     connect(m_core, &SessionCore::deliveryEvent,
             this, &VoiceSessionController::deliveryEvent);
     connect(m_core, &SessionCore::notice,
@@ -199,12 +201,20 @@ void VoiceSessionController::shutdown()
     m_deliveryAdapter = nullptr;
 }
 
+void VoiceSessionController::applyVisualLevel(qreal level)
+{
+    if (qFuzzyCompare(m_level + 1.0, level + 1.0)) {
+        return;
+    }
+    m_level = level;
+    emit levelChanged();
+}
+
 void VoiceSessionController::applyCoreState(const SessionUiState &state)
 {
     const bool stateDiff = m_state != state.sessionState;
     const bool partialDiff = m_partialText != state.partialText;
     const bool finalDiff = m_finalText != state.finalText;
-    const bool levelDiff = m_level != state.level;
     const bool elapsedDiff = m_elapsedMs != state.elapsedMs;
     const bool errorDiff = m_error.code != state.error.code
         || m_error.userText != state.error.userText
@@ -226,7 +236,6 @@ void VoiceSessionController::applyCoreState(const SessionUiState &state)
     m_state = state.sessionState;
     m_partialText = state.partialText;
     m_finalText = state.finalText;
-    m_level = state.level;
     m_elapsedMs = state.elapsedMs;
     m_error = state.error;
     m_deliveryOutcome = state.deliveryOutcome;
@@ -242,9 +251,6 @@ void VoiceSessionController::applyCoreState(const SessionUiState &state)
     }
     if (finalDiff) {
         emit finalTextChanged();
-    }
-    if (levelDiff) {
-        emit levelChanged();
     }
     if (elapsedDiff) {
         emit elapsedChanged();

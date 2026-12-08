@@ -124,8 +124,10 @@ struct Sink {
     /// 已提交句尾保留条数，来自 `snapshot_commit_tail`（1–4，默认 4）。
     commit_tail: AtomicU64,
     dirty: AtomicBool,
-    /// 状态变化帧要带 `level`；纯文本变化帧不带（§5.3）。
+    /// 下一次要推的帧是否带 `level`；电平变化只搭车，不单独推帧。
     level_frame: AtomicBool,
+    /// 给 UI 60 Hz 轮询的无锁最新值（0–10 格）。
+    level_value: AtomicU32,
     /// 回调串行化：同一时刻只允许一个线程进宿主回调。
     pushing: AtomicBool,
     /// 串行化期间又有新变化，当前这次推送结束后补一帧。
@@ -161,13 +163,14 @@ impl Sink {
     }
 
     fn set_level(&self, level: u32) {
+        let level = level.min(10);
         let mut g = self.snap.lock().unwrap();
-        g.level = level.min(10);
+        g.level = level;
         drop(g);
         // 不单独推帧，但让下一次已经要推的帧带上最新 level。
-        // 如果只依赖 500 ms 心跳，连续 partial 文本会把心跳饿死，
-        // UI 在整个录音期间都收不到电平。
+        // UI 另有 `qwen_asr_level` 无锁读数，不依赖这条快照路径。
         self.level_frame.store(true, Ordering::Release);
+        self.level_value.store(level, Ordering::Release);
     }
 
     fn begin_task(&self, task: &str) {
@@ -866,6 +869,7 @@ pub extern "C" fn qwen_asr_create(
             ),
             dirty: AtomicBool::new(false),
             level_frame: AtomicBool::new(true),
+            level_value: AtomicU32::new(0),
             pushing: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             push_min_ms: AtomicU64::new(
@@ -1444,6 +1448,16 @@ pub extern "C" fn qwen_asr_dispatch(h: *mut qwen_asr, json: *const c_char, len: 
 }
 
 #[no_mangle]
+pub extern "C" fn qwen_asr_level(h: *mut qwen_asr) -> c_int {
+    with_guard(|| {
+        let Some(h) = (unsafe { handle(h) }) else {
+            return 0;
+        };
+        h.sink.level_value.load(Ordering::Acquire) as c_int
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn qwen_asr_feed_pcm(h: *mut qwen_asr, pcm: *const c_void, bytes: usize) -> c_int {
     with_guard(|| {
         let Some(h) = (unsafe { handle(h) }) else {
@@ -1585,6 +1599,7 @@ mod watchdog_tests {
             commit_tail: AtomicU64::new(commit_tail),
             dirty: AtomicBool::new(false),
             level_frame: AtomicBool::new(false),
+            level_value: AtomicU32::new(0),
             pushing: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             push_min_ms: AtomicU64::new(20),
@@ -1626,6 +1641,9 @@ mod watchdog_tests {
         s.set_level(5);
         assert!(s.level_frame.swap(false, Ordering::AcqRel), "电平变化要在下一帧被带上");
         assert!(!s.dirty.load(Ordering::Relaxed), "电平变化自己不推帧");
+        assert_eq!(s.level_value.load(Ordering::Acquire), 5, "无锁读数要立即可见");
+        s.set_level(99);
+        assert_eq!(s.level_value.load(Ordering::Acquire), 10, "显示格数钳在 10");
     }
 
     #[test]

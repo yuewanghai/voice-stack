@@ -743,6 +743,12 @@ int AsrCaptureBackend::lease()
     return rc;
 }
 
+int AsrCaptureBackend::level() const
+{
+    const qwen_asr *h = m_asr[m_activeSlot];
+    return h ? qwen_asr_level(const_cast<qwen_asr *>(h)) : 0;
+}
+
 QString AsrCaptureBackend::statsJson() const
 {
     if (!m_asr[m_activeSlot]) {

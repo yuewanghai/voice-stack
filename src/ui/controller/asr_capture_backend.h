@@ -45,6 +45,7 @@ public:
     bool isEnding() const override { return m_captureEnding; }
     int lease() override;
     QString statsJson() const override;
+    int level() const override;
 
     bool canStartOverlap() const override;
     int activeSlot() const override { return m_activeSlot; }

@@ -66,6 +66,12 @@ public:
     virtual QString statsJson() const { return QStringLiteral("{}"); }
 
     /**
+     * 最近一次音频输入的 0–10 电平。生产者只保留最新值，消费者按自己的
+     * 刷新节奏读取；不经过快照/文本链路。默认 0。
+     */
+    virtual int level() const { return 0; }
+
+    /**
      * 双句柄热备：旧会话收尾未完成时，是否允许直接启动下一段。
      * 默认 false，保持单句柄的排队语义；真实双 ASR 后端返回 true。
      */

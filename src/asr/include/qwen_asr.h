@@ -267,6 +267,15 @@ int qwen_asr_feed_pcm(qwen_asr *h, const void *pcm, size_t bytes);
  */
 int qwen_asr_stats(qwen_asr *h, char *buf, size_t *len);
 
+/**
+ * 读取最近一次音频输入的电平，返回 0–10 的显示格数。
+ *
+ * 这是为 UI 单独开的**无锁读取口**：内部是一个原子值，不经过快照回调、
+ * 不产生 JSON、不占 UI 事件队列，因此 60 Hz 轮询不会和文本链路抢线程。
+ * 任意线程可调用；句柄失效返回 0。
+ */
+int qwen_asr_level(qwen_asr *h);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

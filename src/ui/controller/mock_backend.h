@@ -75,6 +75,7 @@ private:
     int m_seq = 0;
     int m_stateSeq = 0;
     int m_partialTick = 0;
+    int m_levelValue = 0;
     int m_taskSerial = 0;
     QString m_task;
     bool m_startWithIdleSnapshot = false;

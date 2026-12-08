@@ -91,6 +91,8 @@ signals:
     void deliveryEvent(const QString &outcome, const QString &detail);
     /** 非会话错误的一次性提示；不改变状态机，例如敏感输入框跳过录音。 */
     void notice(const QString &text);
+    /** 独立电平通道：约 60 Hz，只带一个 qreal，不混入文本快照。 */
+    void levelVisualChanged(qreal level);
 
 private slots:
     void onSnapshotJson(const QString &json);
@@ -101,6 +103,7 @@ private slots:
     void onResumeTimeout();
     void onArmingTimeout();
     void onCancelTimeout();
+    void onLevelTick();
 
 private:
     void setState(SessionState state);
@@ -131,6 +134,8 @@ private:
     QString m_partialText;
     QString m_finalText;
     int m_level = 0;
+    qreal m_visualLevel = 0.0;
+    qreal m_lastEmittedLevel = -1.0;
     int m_elapsedMs = 0;
 
     QString m_deliveryOutcome = QStringLiteral("None");
@@ -142,6 +147,7 @@ private:
     TargetTicket m_sessionTarget;
 
     QTimer m_uiTimer;
+    QTimer m_levelTimer;
     QTimer m_leaseTimer;
     QTimer m_finalizeTimer;
     QTimer m_resumeTimer;
