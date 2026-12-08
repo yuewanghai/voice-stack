@@ -162,10 +162,12 @@ impl Sink {
 
     fn set_level(&self, level: u32) {
         let mut g = self.snap.lock().unwrap();
-        g.level = level.min(100);
-        let _ = &g;
-        // `level` 只在状态变化帧与心跳帧出现，单靠电平变化不推帧，
-        // 否则每 20 ms 一次编码纯属浪费（§5.3）。
+        g.level = level.min(10);
+        drop(g);
+        // 不单独推帧，但让下一次已经要推的帧带上最新 level。
+        // 如果只依赖 500 ms 心跳，连续 partial 文本会把心跳饿死，
+        // UI 在整个录音期间都收不到电平。
+        self.level_frame.store(true, Ordering::Release);
     }
 
     fn begin_task(&self, task: &str) {
@@ -255,7 +257,21 @@ impl Sink {
         self.mark_dirty();
     }
 
-    /// 组装并推送一帧。`with_level` 为 true 时带 `level`（状态变化帧 / 心跳帧）。
+    /// 把 0–1000 的满量程均方根映射成 UI 的 0–10 格。
+    ///
+    /// 这里是感知映射，不是线性百分比：语音的 RMS 通常只有满量程的
+    /// 1%–10%，直接除以 100 会长期停在 0–1 格。把 -60…-20 dBFS 分成
+    /// 10 段（4 dB 一格），正常说话落到 4–7 格；低于 -54 dBFS 直接归零，
+    /// 避免底噪一直点亮一格。
+    fn level_bars(level_permille: u32) -> u32 {
+        if level_permille <= 2 {
+            return 0;
+        }
+        let db = 20.0 * (level_permille as f64 / 1000.0).log10();
+        (((db + 60.0) / 4.0).round() as i32).clamp(0, 10) as u32
+    }
+
+    /// 组装并推送一帧。`with_level` 为 true 时带 `level`（状态帧 / 文本帧 / 心跳帧）。
     fn push(&self, heartbeat: bool) {
         // 宿主回调不保证可重入：pusher 线程和 dispatch("sync") 可能同时到这里。
         // 抢不到“推送权”就把 dirty 挂起，由正在推的那次补发，绝不并发进回调。
@@ -430,7 +446,9 @@ impl EventHandler for Handler4 {
                 self.sink.set_error(1007, "连接丢失", Some(State::Failed));
             }
             AsrEvent::Reconnected => self.sink.set_state(State::Starting),
-            AsrEvent::Rms { level_permille, .. } => self.sink.set_level(*level_permille / 10),
+            AsrEvent::Rms { level_permille, .. } => {
+                self.sink.set_level(Sink::level_bars(*level_permille))
+            }
             AsrEvent::AudioBlock { .. } => {}
         }
     }
@@ -541,6 +559,21 @@ impl LeaseWatch {
         self.soft_ms.store(soft_ms, Ordering::Relaxed);
         self.hard_ms.store(soft_ms + LEASE_HARD_GRACE_MS, Ordering::Relaxed);
     }
+}
+
+/// 16 kHz/mono/S16 PCM 的均方根，返回 0–1000 的满量程千分比。
+fn pcm_rms_permille(pcm: &[u8]) -> u32 {
+    let n = pcm.len() / 2;
+    if n == 0 {
+        return 0;
+    }
+    let mut acc: u64 = 0;
+    for chunk in pcm.chunks_exact(2) {
+        let v = i16::from_le_bytes([chunk[0], chunk[1]]) as i64;
+        acc = acc.saturating_add((v * v) as u64);
+    }
+    let rms = (acc as f64 / n as f64).sqrt();
+    ((rms / 32768.0) * 1000.0).round().clamp(0.0, 1000.0) as u32
 }
 
 struct Inner {
@@ -1431,6 +1464,10 @@ pub extern "C" fn qwen_asr_feed_pcm(h: *mut qwen_asr, pcm: *const c_void, bytes:
         }
 
         let slice = unsafe { std::slice::from_raw_parts(pcm as *const u8, bytes) };
+        // ABI4 的喂帧入口原样接收 16 kHz/mono/S16，没有走旧版 abi.rs 的
+        // 重采样链，因此这里的 RMS 必须自己算。每个 feed 块更新一次电平即可；
+        // set_level 不单独推帧，只让下一次文本/心跳帧带上最新值。
+        h.sink.set_level(Sink::level_bars(pcm_rms_permille(slice)));
         let frame_bytes = inner.agg.frame_bytes();
         let snap = inner.agg.snapshot();
         let mut out: Vec<u8> = Vec::with_capacity(bytes + frame_bytes);
@@ -1554,6 +1591,41 @@ mod watchdog_tests {
             heartbeat_ms: AtomicU64::new(500),
             last_push: Mutex::new(Instant::now()),
         }
+    }
+
+    #[test]
+    fn pcm_rms_reads_16k_s16() {
+        assert_eq!(pcm_rms_permille(&[]), 0);
+        let silence = vec![0u8; 320];
+        assert_eq!(pcm_rms_permille(&silence), 0);
+        let mut speech = Vec::new();
+        for _ in 0..160 {
+            speech.extend_from_slice(&1000i16.to_le_bytes());
+        }
+        assert_eq!(pcm_rms_permille(&speech), 31);
+        assert_eq!(Sink::level_bars(pcm_rms_permille(&speech)), 7);
+    }
+
+    #[test]
+    fn level_maps_speech_rms_to_ten_bars() {
+        // 0 是静音；1‰ 已经在 -60 dBFS 以下，不应该点亮。
+        assert_eq!(Sink::level_bars(0), 0);
+        assert_eq!(Sink::level_bars(1), 0);
+        // 安静语音约 3‰，正常说话 10–30‰，大声 100–300‰。
+        assert_eq!(Sink::level_bars(3), 2);
+        assert_eq!(Sink::level_bars(10), 5);
+        assert_eq!(Sink::level_bars(30), 7);
+        assert_eq!(Sink::level_bars(100), 10);
+        assert_eq!(Sink::level_bars(300), 10);
+        assert_eq!(Sink::level_bars(1000), 10);
+    }
+
+    #[test]
+    fn set_level_rides_next_frame_without_extra_push() {
+        let s = sink_for_test(1);
+        s.set_level(5);
+        assert!(s.level_frame.swap(false, Ordering::AcqRel), "电平变化要在下一帧被带上");
+        assert!(!s.dirty.load(Ordering::Relaxed), "电平变化自己不推帧");
     }
 
     #[test]
