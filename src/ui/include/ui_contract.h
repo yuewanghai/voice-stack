@@ -60,6 +60,8 @@ QString errorActionName(ErrorAction action);
 struct TargetTicket {
     QString ticketId;
     QString appId;
+    qint64 pid = 0;
+    QString windowId;
     quint64 focusEpoch = 0;
     bool sensitive = false;
     QDateTime createdAt;
@@ -80,6 +82,8 @@ struct TargetTicket {
     {
         ticketId.clear();
         appId.clear();
+        pid = 0;
+        windowId.clear();
         focusEpoch = 0;
         sensitive = false;
         createdAt = {};

@@ -1,11 +1,20 @@
 #include "mock_backend.h"
 #include "broker/broker_text_delivery.h"
 #include "broker/target_broker_server.h"
+#include "clipboard_sink.h"
+#include "delivery/protocol_sink.h"
+#include "delivery/router_text_delivery.h"
 #include "mock_text_delivery.h"
 #include "voice_session_controller.h"
 
 #ifdef VOICE_UI_HAS_REAL_BACKEND
 #include "asr_capture_backend.h"
+#endif
+#ifdef VOICE_UI_HAVE_ATSPI
+#include "atspi_sink.h"
+#endif
+#ifdef VOICE_UI_HAVE_COMPOSITOR
+#include "compositor_sink.h"
 #endif
 
 #include <QCommandLineOption>
@@ -92,6 +101,7 @@ int main(int argc, char *argv[])
     const bool useBroker = parser.isSet(brokerOption)
                            || qgetenv("VOICE_STACK_BROKER") == "1";
     std::unique_ptr<broker::TargetBrokerServer> brokerServer;
+    std::unique_ptr<broker::BrokerTextDelivery> brokerDelivery;
     std::unique_ptr<TextDelivery> delivery;
     if (useBroker) {
         brokerServer = std::make_unique<broker::TargetBrokerServer>();
@@ -100,7 +110,23 @@ int main(int argc, char *argv[])
             qCritical("voice-ui: cannot start target broker: %s", qPrintable(error));
             return 4;
         }
-        delivery = std::make_unique<broker::BrokerTextDelivery>(brokerServer.get());
+        brokerDelivery = std::make_unique<broker::BrokerTextDelivery>(brokerServer.get());
+
+        auto routerDelivery = std::make_unique<RouterTextDelivery>();
+        routerDelivery->addSink(std::make_shared<ProtocolSink>(brokerDelivery.get()));
+#ifdef VOICE_UI_HAVE_ATSPI
+        if (qgetenv("VOICE_DELIVERY_ENABLE_ATSPI") == "1") {
+            routerDelivery->addSink(std::make_shared<voice::delivery::atspi::AtspiSink>());
+        }
+#endif
+#ifdef VOICE_UI_HAVE_COMPOSITOR
+        if (qgetenv("VOICE_DELIVERY_ENABLE_COMPOSITOR") == "1") {
+            routerDelivery->addSink(
+                std::make_shared<voice::delivery::compositor::CompositorSink>());
+        }
+#endif
+        routerDelivery->addSink(std::make_shared<voice::delivery::qt::ClipboardSink>());
+        delivery = std::move(routerDelivery);
     } else {
         delivery = std::make_unique<MockTextDelivery>();
     }

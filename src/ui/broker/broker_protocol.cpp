@@ -51,6 +51,8 @@ QJsonObject ticketToJson(const TargetTicket &ticket)
     QJsonObject object;
     object.insert(QStringLiteral("ticket_id"), ticket.ticketId);
     object.insert(QStringLiteral("app_id"), ticket.appId);
+    object.insert(QStringLiteral("pid"), static_cast<double>(ticket.pid));
+    object.insert(QStringLiteral("window_id"), ticket.windowId);
     object.insert(QStringLiteral("focus_epoch"), static_cast<double>(ticket.focusEpoch));
     object.insert(QStringLiteral("sensitive"), ticket.sensitive);
     object.insert(QStringLiteral("created_at"), ticket.createdAt.toUTC().toString(Qt::ISODateWithMs));
@@ -66,6 +68,8 @@ bool ticketFromJson(const QJsonObject &object, TargetTicket *ticket, QString *er
     TargetTicket parsed;
     parsed.ticketId = object.value(QStringLiteral("ticket_id")).toString();
     parsed.appId = object.value(QStringLiteral("app_id")).toString();
+    parsed.pid = static_cast<qint64>(object.value(QStringLiteral("pid")).toDouble(0));
+    parsed.windowId = object.value(QStringLiteral("window_id")).toString();
     parsed.focusEpoch = static_cast<quint64>(object.value(QStringLiteral("focus_epoch")).toDouble());
     parsed.sensitive = object.value(QStringLiteral("sensitive")).toBool(false);
     parsed.createdAt = QDateTime::fromString(

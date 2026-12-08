@@ -598,7 +598,11 @@ private:
         InputContext *context = m_context.get();
         QJsonObject ticket;
         ticket.insert(QStringLiteral("ticket_id"), m_ticketId);
-        ticket.insert(QStringLiteral("app_id"), QStringLiteral("fcitx5-input-context"));
+        ticket.insert(QStringLiteral("app_id"),
+                      context ? QString::fromStdString(context->program())
+                              : QStringLiteral("fcitx5-input-context"));
+        ticket.insert(QStringLiteral("pid"), 0.0);
+        ticket.insert(QStringLiteral("window_id"), QString());
         ticket.insert(QStringLiteral("focus_epoch"), static_cast<double>(m_focusEpoch));
         ticket.insert(QStringLiteral("sensitive"),
                       context

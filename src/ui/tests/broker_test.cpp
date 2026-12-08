@@ -29,6 +29,7 @@ private slots:
     void disconnectCancelsSession();
     void sensitiveTicketDoesNotCommit();
     void commitTimeoutReportsOutcomeUnknown();
+    void ticketJsonRoundTripKeepsPidAndWindow();
 
 private:
     bool send(const QJsonObject &message);
@@ -263,6 +264,29 @@ void BrokerTest::disconnectCancelsSession()
 
     m_client->disconnectFromServer();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+void BrokerTest::ticketJsonRoundTripKeepsPidAndWindow()
+{
+    TargetTicket ticket = makeTicket();
+    ticket.pid = 4242;
+    ticket.windowId = QStringLiteral("0x7f001");
+    const QJsonObject json = ticketToJson(ticket);
+
+    TargetTicket parsed;
+    QString error;
+    QVERIFY(ticketFromJson(json, &parsed, &error));
+    QCOMPARE(parsed.pid, qint64(4242));
+    QCOMPARE(parsed.windowId, QStringLiteral("0x7f001"));
+    QCOMPARE(parsed.ticketId, ticket.ticketId);
+    QCOMPARE(parsed.appId, ticket.appId);
+
+    QJsonObject old = json;
+    old.remove(QStringLiteral("pid"));
+    old.remove(QStringLiteral("window_id"));
+    QVERIFY(ticketFromJson(old, &parsed, &error));
+    QCOMPARE(parsed.pid, qint64(0));
+    QVERIFY(parsed.windowId.isEmpty());
 }
 
 void BrokerTest::commitTimeoutReportsOutcomeUnknown()

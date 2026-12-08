@@ -9,6 +9,11 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Test)
 
 qt_standard_project_setup()
 
+enable_testing()
+
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../delivery
+                 ${CMAKE_CURRENT_BINARY_DIR}/delivery)
+
 add_library(voice_ui_core STATIC
     include/ui_contract.h
     include/voice_backend.h
@@ -26,6 +31,10 @@ add_library(voice_ui_core STATIC
     controller/session_core.cpp
     controller/threaded_text_delivery.h
     controller/threaded_text_delivery.cpp
+    delivery/protocol_sink.h
+    delivery/protocol_sink.cpp
+    delivery/router_text_delivery.h
+    delivery/router_text_delivery.cpp
     controller/voice_session_controller.h
     controller/voice_session_controller.cpp
     broker/broker_protocol.h
@@ -39,12 +48,27 @@ target_include_directories(voice_ui_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/controller
     ${CMAKE_CURRENT_SOURCE_DIR}/broker
+    ${CMAKE_CURRENT_SOURCE_DIR}/delivery
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
-target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
+target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network voice_delivery_core)
 
 add_executable(voice-ui app/main.cpp)
-target_link_libraries(voice-ui PRIVATE voice_ui_core Qt6::Qml Qt6::Quick)
+target_link_libraries(voice-ui PRIVATE
+    voice_ui_core
+    voice_delivery_core
+    voice_delivery_qt
+    Qt6::Qml
+    Qt6::Quick
+)
+if(TARGET voice_delivery_atspi)
+    target_link_libraries(voice-ui PRIVATE voice_delivery_atspi)
+    target_compile_definitions(voice-ui PRIVATE VOICE_UI_HAVE_ATSPI=1)
+endif()
+if(TARGET voice_delivery_compositor)
+    target_link_libraries(voice-ui PRIVATE voice_delivery_compositor)
+    target_compile_definitions(voice-ui PRIVATE VOICE_UI_HAVE_COMPOSITOR=1)
+endif()
 
 qt_add_resources(voice-ui "voice_ui_qml"
     PREFIX "/"
@@ -56,7 +80,6 @@ qt_add_resources(voice-ui "voice_ui_qml"
         qml/CapsuleAurora.qml
 )
 
-enable_testing()
 add_executable(voice-ui-tests tests/ui_contract_test.cpp)
 target_link_libraries(voice-ui-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-tests COMMAND voice-ui-tests)
@@ -76,6 +99,15 @@ add_test(NAME voice-ui-control-thread-tests COMMAND voice-ui-control-thread-test
 add_executable(voice-ui-deferred-queue-tests tests/deferred_delivery_queue_test.cpp)
 target_link_libraries(voice-ui-deferred-queue-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-deferred-queue-tests COMMAND voice-ui-deferred-queue-tests)
+
+add_executable(voice-ui-delivery-router-tests tests/router_text_delivery_test.cpp)
+target_link_libraries(voice-ui-delivery-router-tests PRIVATE
+    voice_ui_core
+    voice_delivery_core
+    voice_delivery_qt
+    Qt6::Test
+)
+add_test(NAME voice-ui-delivery-router-tests COMMAND voice-ui-delivery-router-tests)
 
 option(VOICE_UI_WITH_FCITX5_ADDON "Build the Fcitx5 target broker addon" ON)
 if(VOICE_UI_WITH_FCITX5_ADDON)
