@@ -24,6 +24,7 @@ impl SessionTask {
         }
         self.ws = None;
         self.starting_deadline = None;
+        self.prestart_uplink = false;
         self.reset_ping_state();
         self.shared.set_prewarm_ready(false);
         self.shared.set_conn(ConnState::Failed);

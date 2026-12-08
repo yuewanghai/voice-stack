@@ -165,6 +165,8 @@ struct SessionTask {
     task_announced: bool,
     /// 启动期续跑待执行（§21.5）。
     resume_pending: bool,
+    /// `run-task` 已发出、`task-started` 尚未返回：允许启动缓冲提前上行（§21.10）。
+    prestart_uplink: bool,
     /// 本次任务是否已用过续跑（只允许一次）。
     resume_used: bool,
     /// 上一次对端 close 的指纹（`code|reason`）：同一指纹连续出现两次即升级为 fatal（§21.8）。
@@ -215,6 +217,7 @@ impl SessionTask {
             tail_deadline: None,
             task_announced: false,
             resume_pending: false,
+            prestart_uplink: false,
             resume_used: false,
             last_close_fp: None,
             close_repeats: 0,

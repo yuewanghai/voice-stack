@@ -102,6 +102,10 @@ pub(crate) struct AsrConfig {
     pub intermediate_emit_ms: u32,
     /// 连接预热：configure 后先建链不建任务（默认关，§19.3）。
     pub prewarm_connection: bool,
+    /// `task-started` 前是否允许把启动缓冲立即上行（默认开，§21.10）。
+    /// 服务端会把 `run-task` 后、`task-started` 前收到的二进制音频先缓冲；
+    /// 仅当帧长短于 `run-task` 往返时才有实际首字收益，128 ms 档通常无增量。
+    pub send_audio_before_task_started: bool,
     /// 断连后是否自动重连（§4.5.5）。
     pub auto_reconnect: bool,
     /// 自动重连次数上限。
@@ -152,6 +156,7 @@ impl Default for AsrConfig {
             idle_timeout_ms: 3_000,
             intermediate_emit_ms: 0,
             prewarm_connection: false,
+            send_audio_before_task_started: true,
             auto_reconnect: true,
             reconnect_max_attempts: 3,
             connect_timeout_ms: 10_000,
@@ -342,6 +347,13 @@ impl AsrConfig {
                 "prewarm_connection" => {
                     cfg.prewarm_connection = value.as_bool().ok_or_else(|| {
                         CoreError::InvalidConfig("prewarm_connection 须为布尔".to_string())
+                    })?;
+                }
+                "send_audio_before_task_started" => {
+                    cfg.send_audio_before_task_started = value.as_bool().ok_or_else(|| {
+                        CoreError::InvalidConfig(
+                            "send_audio_before_task_started 须为布尔".to_string(),
+                        )
                     })?;
                 }
                 "auto_reconnect" => {

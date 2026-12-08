@@ -131,6 +131,8 @@ impl SessionTask {
             RawEvent::TaskStarted => {
                 if self.current_task() == TaskState::Starting {
                     self.starting_deadline = None;
+                    // 启动阶段提前上行到此为止；切 Streaming 后由稳态队列接管。
+                    self.prestart_uplink = false;
                     self.shared.set_task(TaskState::Streaming);
                     if let Err(e) = self.flush_startup_buffer().await {
                         self.on_lost(e).await;

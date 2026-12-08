@@ -79,6 +79,10 @@ impl SessionTask {
             self.shared.bump_frames_buffered();
         }
         self.refresh_depth();
+        if self.prestart_uplink {
+            // `run-task` 已经发出：启动阶段的帧不必等 `task-started`，立刻交给发送泵。
+            self.notify.notify_one();
+        }
         Ok(())
     }
 
@@ -246,7 +250,15 @@ impl SessionTask {
     }
 
     /// 发送泵：从稳态队列弹出最旧帧上行；发送失败交由断连流程处理。
+    /// 启动阶段（`run-task` 已发、`task-started` 未回）优先排空启动缓冲，
+    /// 让服务端在确认任务前先拿到音频（§21.10）。
     pub(super) async fn pump_outbound(&mut self) {
+        if self.prestart_uplink && self.current_task() == TaskState::Starting {
+            if let Err(e) = self.flush_startup_buffer().await {
+                self.on_lost(e).await;
+            }
+            return;
+        }
         while let Some(frame) = self.queue.pop_oldest() {
             self.refresh_depth();
             if let Err(e) = self.send_binary(frame).await {
@@ -260,6 +272,7 @@ impl SessionTask {
     pub(super) fn clear_local_buffers(&mut self) {
         self.queue.clear();
         self.startup_buffer.clear();
+        self.prestart_uplink = false;
         self.refresh_depth();
     }
 }

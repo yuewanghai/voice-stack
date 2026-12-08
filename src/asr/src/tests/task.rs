@@ -77,6 +77,7 @@ async fn resume_abandoned_when_backlog_exceeds_cap() {
     // 断链时启动缓冲已超过 8 帧：旧任务上下文作废，宁可直接判失败也不续跑（§21.5）。
     let cfg = AsrConfig {
         auto_reconnect: true,
+        send_audio_before_task_started: false,
         task_started_timeout_ms: 5_000,
         ..Default::default()
     };
@@ -257,6 +258,7 @@ async fn flush_backlog_throttle_engages() {
         );
         shared.store_config(AsrConfig {
             auto_reconnect: false,
+            send_audio_before_task_started: false,
             flush_backlog_frames: backlog,
             flush_catchup_x: x,
             ..Default::default()
@@ -306,10 +308,93 @@ async fn flush_backlog_throttle_engages() {
 
 
 #[tokio::test]
+async fn prestart_audio_is_sent_before_task_started() {
+    // 协议实测：服务端允许 run-task 后、task-started 前接收二进制音频。
+    // 这里用 auto_start=false 模拟“ack 尚未返回”，验证音频已经上行而不是留在启动缓冲。
+    let cfg = AsrConfig {
+        auto_reconnect: false,
+        send_audio_before_task_started: true,
+        task_started_timeout_ms: 5_000,
+        ..Default::default()
+    };
+    let state = Arc::new(Mutex::new(RecState::default()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let shared = spawn(test_handler(events.clone()), 8, Some(rec_factory(state.clone(), false)));
+    shared.store_config(cfg);
+
+    shared.cmd_tx.try_send(Command::StartTask).unwrap();
+    poll_until(
+        || shared.raw_states().1 == TaskState::Starting,
+        "进入 Starting",
+    )
+    .await;
+    for i in 1u8..=3 {
+        shared.cmd_tx.try_send(Command::FeedPcm(vec![i])).unwrap();
+    }
+    poll_until(
+        || state.lock().unwrap().frames.len() >= 3,
+        "task-started 前音频已上行",
+    )
+    .await;
+    let st = state.lock().unwrap();
+    assert_eq!(st.frames, vec![vec![1], vec![2], vec![3]]);
+    assert!(
+        !events.lock().unwrap().iter().any(|e| matches!(e, AsrEvent::TaskStarted)),
+        "mock 未发 task-started，音频仍应已上行"
+    );
+    drop(st);
+    let _ = shared.cmd_tx.try_send(Command::Shutdown);
+}
+
+#[tokio::test]
+async fn prestart_audio_can_be_disabled() {
+    // 关闭开关时必须保持旧语义：音频留在启动缓冲，等 task-started 后 flush。
+    let cfg = AsrConfig {
+        auto_reconnect: false,
+        send_audio_before_task_started: false,
+        task_started_timeout_ms: 5_000,
+        ..Default::default()
+    };
+    let state = Arc::new(Mutex::new(RecState::default()));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let shared = spawn(
+        test_handler(events.clone()),
+        8,
+        Some(rec_factory_delay(state.clone(), true, 100)),
+    );
+    shared.store_config(cfg);
+
+    shared.cmd_tx.try_send(Command::StartTask).unwrap();
+    poll_until(
+        || shared.raw_states().1 == TaskState::Starting,
+        "进入 Starting",
+    )
+    .await;
+    shared.cmd_tx.try_send(Command::FeedPcm(vec![1])).unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        state.lock().unwrap().frames.is_empty(),
+        "开关关闭时不得在 task-started 前上行"
+    );
+    poll_until(
+        || events.lock().unwrap().iter().any(|e| matches!(e, AsrEvent::TaskStarted)),
+        "TaskStarted",
+    )
+    .await;
+    poll_until(
+        || state.lock().unwrap().frames.len() >= 1,
+        "task-started 后补发",
+    )
+    .await;
+    let _ = shared.cmd_tx.try_send(Command::Shutdown);
+}
+
+#[tokio::test]
 async fn startup_send_failure_resumes_once_with_new_task() {
     // 以为链路可用、发包失败：重连后新 task_id 重放未上行帧，且只续一次（§21.5）。
     let cfg = AsrConfig {
         auto_reconnect: true,
+        send_audio_before_task_started: false,
         task_started_timeout_ms: 5_000,
         ..Default::default()
     };
@@ -448,6 +533,7 @@ async fn lag_frames_records_peak_backlog() {
     );
     shared.store_config(AsrConfig {
         auto_reconnect: false,
+        send_audio_before_task_started: false,
         ..Default::default()
     });
     shared.cmd_tx.try_send(Command::StartTask).unwrap();

@@ -1,5 +1,13 @@
 # voice-stack CHANGELOG
 
+## [Unreleased] 2026-12-08
+
+### ASR 启动期音频提前上行
+- 新增 `send_audio_before_task_started`（默认 `true`）：`run-task` 发出后不再等 `task-started`，启动缓冲由发送泵直接上行。协议实测服务端会缓冲这段音频，`task-started` 仍正常返回。
+- 端到端协议验证：20 ms 帧、5 组对照，首字中位 356.4 → 298.7 ms，提前约 55 ms；无 `task-failed`，完整文本一致。
+- 注意：产品默认 `audio_frame_ms=128`，首帧通常晚于 `task-started`，该开关在 128 ms 档无实际首字增量；要兑现收益需先把首包降到 32/64 ms。
+- 回归：ASR 96 passed / 0 failed / 3 ignored；新增 `prestart_audio_is_sent_before_task_started` 与 `prestart_audio_can_be_disabled`。
+
 ## [5.0.0-alpha.1] 2026-12-07
 
 ### 仓库正规化
