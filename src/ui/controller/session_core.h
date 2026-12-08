@@ -11,8 +11,11 @@
 #include <QObject>
 #include <QTimer>
 #include <QVector>
+#include <memory>
 
 namespace voice::ui {
+
+class DeferredDeliveryQueue;
 
 /**
  * 一个会话的完整 UI 状态快照。
@@ -113,7 +116,6 @@ private:
     void deliverFinal();
     void handleDelivery(const DeliveryResult &result);
     void onDeferredFinal(int slot, const QString &text);
-    void pumpDeferred();
     void clearDeferred();
     void invalidateTarget();
     void publishUiState();
@@ -167,13 +169,7 @@ private:
     qint64 m_currentPressMonoMs = 0;
     int m_resumeWindowMs = 0;
 
-    struct DeferredItem {
-        TargetTicket target;
-        QString text;
-    };
-    QHash<int, TargetTicket> m_deferredTargets;
-    QVector<DeferredItem> m_deferredQueue;
-    bool m_deferredDeliveryInFlight = false;
+    std::unique_ptr<DeferredDeliveryQueue> m_deferred;
     bool m_shutdown = false;
 };
 

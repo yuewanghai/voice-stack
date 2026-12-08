@@ -1,5 +1,6 @@
 #include "session_core.h"
 
+#include "deferred_delivery_queue.h"
 #include "session_snapshot.h"
 
 #include <QDateTime>
@@ -79,6 +80,29 @@ SessionCore::SessionCore(VoiceBackend *backend,
     connect(&m_resumeTimer, &QTimer::timeout, this, &SessionCore::onResumeTimeout);
     connect(&m_armingTimer, &QTimer::timeout, this, &SessionCore::onArmingTimeout);
     connect(&m_cancelTimer, &QTimer::timeout, this, &SessionCore::onCancelTimeout);
+
+    m_deferred = std::make_unique<DeferredDeliveryQueue>(
+        [this](const QString &text, const TargetTicket &target,
+               std::function<void(const DeliveryResult &)> done) {
+            if (!m_delivery) {
+                return false;
+            }
+            m_delivery->deliver(text, target, std::move(done));
+            return true;
+        },
+        [this](const DeliveryResult &result) {
+            qInfo().noquote() << "voice-ui: evt deferred_delivery_done"
+                              << outcomeName(result.outcome) << result.detail;
+            if (result.outcome != DeliveryOutcome::Inserted
+                && result.outcome != DeliveryOutcome::CopiedFallback
+                && result.outcome != DeliveryOutcome::None) {
+                // 新会话可能正在录音，不能把旧会话的交付失败升级成全局 Error。
+                emit deliveryEvent(QStringLiteral("DeferredFailed"), result.detail);
+            }
+        },
+        [this](const QString &detail) {
+            emit deliveryEvent(QStringLiteral("SensitiveBlocked"), detail);
+        });
 
     if (m_backend) {
         connect(m_backend, &VoiceBackend::snapshotObject,
@@ -225,7 +249,7 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
         // 双句柄热备：旧任务还在 final，直接切到已预连接的备用句柄。
         // 旧 final 不再阻塞新会话，稍后由 deferredFinal 用旧 target 单独交付。
         if (m_backend && m_backend->canStartOverlap()
-            && !m_deferredDeliveryInFlight) {
+            && !(m_deferred && m_deferred->busy())) {
             qInfo().noquote() << "voice-ui: evt overlap_start"
                               << QDateTime::currentMSecsSinceEpoch();
             m_restartPending = false;
@@ -285,7 +309,9 @@ void SessionCore::startSession(bool overlap)
         // 旧 final 可能比新会话先到；按旧槽位保存 target，不能只存一份。
         deferredSlot = m_backend ? m_backend->activeSlot() : -1;
         if (deferredSlot >= 0) {
-            m_deferredTargets.insert(deferredSlot, m_sessionTarget);
+            if (m_deferred) {
+                m_deferred->rememberTarget(deferredSlot, m_sessionTarget);
+            }
         }
         m_finalizeTimer.stop();
         qInfo().noquote() << "voice-ui: evt deferred_arm"
@@ -466,17 +492,8 @@ void SessionCore::onFocusOut(const QString &ticketId)
     const bool targetMatch = m_target.ticketId == ticketId;
     if (!sessionMatch && !targetMatch) {
         // 旧会话的 deferred target 只清对应项，不能误杀当前新会话。
-        QMutableHashIterator<int, TargetTicket> it(m_deferredTargets);
-        while (it.hasNext()) {
-            it.next();
-            if (it.value().ticketId == ticketId) {
-                it.remove();
-            }
-        }
-        for (int i = m_deferredQueue.size() - 1; i >= 0; --i) {
-            if (m_deferredQueue[i].target.ticketId == ticketId) {
-                m_deferredQueue.removeAt(i);
-            }
+        if (m_deferred) {
+            m_deferred->dropTicket(ticketId);
         }
         return;
     }
@@ -1083,62 +1100,29 @@ void SessionCore::handleDelivery(const DeliveryResult &result)
 
 void SessionCore::onDeferredFinal(int slot, const QString &text)
 {
-    if (!m_deferredTargets.contains(slot)) {
-        qWarning("voice-ui: unexpected deferred final dropped slot=%d", slot);
+    if (!m_deferred) {
         return;
     }
-    const TargetTicket target = m_deferredTargets.take(slot);
-    if (!m_delivery || text.trimmed().isEmpty()) {
-        return;
-    }
-    m_deferredQueue.append(DeferredItem{target, text});
-    pumpDeferred();
-}
-
-void SessionCore::pumpDeferred()
-{
-    if (m_deferredDeliveryInFlight || !m_delivery) {
-        return;
-    }
-    while (!m_deferredQueue.isEmpty()) {
-        const DeferredItem item = m_deferredQueue.takeFirst();
-        const TargetTicket target = item.target;
-        if (!target.isValid() || target.sensitive) {
-            qWarning("voice-ui: deferred final blocked: target invalid or sensitive");
-            emit deliveryEvent(QStringLiteral("SensitiveBlocked"),
-                               QStringLiteral("旧会话文本未交付：目标不可用"));
-            continue;
-        }
-
-        m_deferredDeliveryInFlight = true;
+    switch (m_deferred->submit(slot, text)) {
+    case DeferredDeliveryQueue::SubmitResult::Submitted:
         qInfo().noquote() << "voice-ui: evt deferred_deliver"
                           << QDateTime::currentMSecsSinceEpoch();
-        QPointer<SessionCore> self(this);
-        m_delivery->deliver(item.text, target, [self](const DeliveryResult &result) {
-            if (!self) {
-                return;
-            }
-            self->m_deferredDeliveryInFlight = false;
-            qInfo().noquote() << "voice-ui: evt deferred_delivery_done"
-                              << outcomeName(result.outcome) << result.detail;
-            if (result.outcome != DeliveryOutcome::Inserted
-                && result.outcome != DeliveryOutcome::CopiedFallback
-                && result.outcome != DeliveryOutcome::None) {
-                // 新会话可能正在录音，不能把旧会话的交付失败升级成全局 Error。
-                emit self->deliveryEvent(QStringLiteral("DeferredFailed"), result.detail);
-            }
-            self->pumpDeferred();
-        });
-        return;
+        break;
+    case DeferredDeliveryQueue::SubmitResult::MissingTarget:
+        qWarning("voice-ui: unexpected deferred final dropped slot=%d", slot);
+        break;
+    case DeferredDeliveryQueue::SubmitResult::EmptyText:
+        break;
     }
 }
 
 void SessionCore::clearDeferred()
 {
-    m_deferredTargets.clear();
-    m_deferredQueue.clear();
-    // 不在这里清 m_deferredDeliveryInFlight：已在途的旧 commit 仍会回调；
-    // 提前清掉会让下一次热切换在旧 commit 未落地时又发一笔，造成串序。
+    if (m_deferred) {
+        // 不清 busy：已在途的旧 commit 仍会回调；提前清掉会让下一次热切换
+        // 在旧 commit 未落地时又发一笔，造成串序。
+        m_deferred->clearPending();
+    }
 }
 
 void SessionCore::invalidateTarget()

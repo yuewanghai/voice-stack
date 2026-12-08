@@ -20,6 +20,8 @@ add_library(voice_ui_core STATIC
     controller/mock_text_delivery.cpp
     controller/session_snapshot.h
     controller/session_snapshot.cpp
+    controller/deferred_delivery_queue.h
+    controller/deferred_delivery_queue.cpp
     controller/session_core.h
     controller/session_core.cpp
     controller/threaded_text_delivery.h
@@ -67,6 +69,10 @@ add_test(NAME voice-ui-snapshot-tests COMMAND voice-ui-snapshot-tests)
 add_executable(voice-ui-control-thread-tests tests/control_thread_test.cpp)
 target_link_libraries(voice-ui-control-thread-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-control-thread-tests COMMAND voice-ui-control-thread-tests)
+
+add_executable(voice-ui-deferred-queue-tests tests/deferred_delivery_queue_test.cpp)
+target_link_libraries(voice-ui-deferred-queue-tests PRIVATE voice_ui_core Qt6::Test)
+add_test(NAME voice-ui-deferred-queue-tests COMMAND voice-ui-deferred-queue-tests)
 
 option(VOICE_UI_WITH_FCITX5_ADDON "Build the Fcitx5 target broker addon" ON)
 if(VOICE_UI_WITH_FCITX5_ADDON)
