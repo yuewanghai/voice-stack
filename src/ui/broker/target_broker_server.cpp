@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QMetaObject>
+#include <QThread>
 
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -63,7 +65,16 @@ bool TargetBrokerServer::sendCommit(const QString &requestId,
                                     quint64 focusEpoch,
                                     const QString &text)
 {
-    if (!m_connected || !m_socket) {
+    // delivery 仍在 GUI 线程，server 已迁到控制线程；跨线程写 socket 必须
+    // 回到 server 自己的线程执行，否则 QLocalSocket 的 notifier/状态会竞态。
+    if (thread() != QThread::currentThread()) {
+        bool result = false;
+        QMetaObject::invokeMethod(this, [this, &result, requestId, ticketId, focusEpoch, text]() {
+            result = sendCommit(requestId, ticketId, focusEpoch, text);
+        }, Qt::BlockingQueuedConnection);
+        return result;
+    }
+    if (!m_connected.load() || !m_socket) {
         return false;
     }
     QJsonObject message;
@@ -112,7 +123,7 @@ void TargetBrokerServer::onNewConnection()
         }
         m_socket = socket;
         m_buffer.clear();
-        m_connected = false;
+        m_connected.store(false);
         connect(m_socket, &QLocalSocket::readyRead,
                 this, &TargetBrokerServer::onReadyRead);
         connect(m_socket, &QLocalSocket::disconnected,
@@ -167,12 +178,12 @@ void TargetBrokerServer::handleMessage(const QJsonObject &message)
         reply.insert(QStringLiteral("type"), QStringLiteral("hello_ack"));
         reply.insert(QStringLiteral("protocol"), kProtocolVersion);
         send(reply);
-        m_connected = true;
+        m_connected.store(true);
         emit brokerConnected();
         return;
     }
 
-    if (!m_connected) {
+    if (!m_connected.load()) {
         QJsonObject reply;
         reply.insert(QStringLiteral("type"), QStringLiteral("error"));
         reply.insert(QStringLiteral("detail"), QStringLiteral("未发送 hello"));
@@ -221,7 +232,7 @@ void TargetBrokerServer::handleMessage(const QJsonObject &message)
 
 void TargetBrokerServer::onDisconnected()
 {
-    const bool wasConnected = m_connected;
+    const bool wasConnected = m_connected.load();
     resetSocket();
     if (wasConnected) {
         emit brokerDisconnected();
@@ -237,7 +248,7 @@ void TargetBrokerServer::resetSocket()
         m_socket = nullptr;
     }
     m_buffer.clear();
-    m_connected = false;
+    m_connected.store(false);
 }
 
 } // namespace voice::ui::broker

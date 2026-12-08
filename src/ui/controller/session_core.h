@@ -1,0 +1,184 @@
+#ifndef VOICE_UI_SESSION_CORE_H
+#define VOICE_UI_SESSION_CORE_H
+
+#include "session_snapshot.h"
+#include "text_delivery.h"
+#include "ui_contract.h"
+#include "voice_backend.h"
+
+#include <QHash>
+#include <QMetaType>
+#include <QObject>
+#include <QTimer>
+#include <QVector>
+
+namespace voice::ui {
+
+/**
+ * 一个会话的完整 UI 状态快照。
+ *
+ * 这是控制线程 → GUI 线程唯一的状态出口。Controller 只做镜像，
+ * 不直接读 SessionCore 的成员，避免跨线程读到半更新状态。
+ */
+struct SessionUiState {
+    SessionState sessionState = SessionState::Disabled;
+    QString state;
+    QString partialText;
+    QString finalText;
+    int level = 0;
+    int elapsedMs = 0;
+    UiError error;
+    QString errorAction;
+    QString deliveryOutcome = QStringLiteral("None");
+    QString deliveryDetail;
+    DeliveryResult lastDelivery;
+    TargetTicket target;
+    QString targetApp;
+    bool targetValid = false;
+};
+
+/**
+ * 唯一持有 session 状态的对象。
+ *
+ * 它不碰 Qt 控件，不直接调 C ABI；ASR/capture 由 VoiceBackend 实现，
+ * 文本交付由 TextDelivery 实现。它可以整体 moveToThread，内部定时器都是
+ * 它的子对象，随对象一起迁移。
+ */
+class SessionCore : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SessionCore(VoiceBackend *backend,
+                         TextDelivery *delivery,
+                         QObject *parent = nullptr);
+    ~SessionCore() override;
+
+    bool initialize();
+    void shutdown();
+    void setDelivery(TextDelivery *delivery) { m_delivery = delivery; }
+
+    SessionUiState uiState() const;
+
+    SessionState sessionState() const { return m_state; }
+    TargetTicket targetTicket() const { return m_target; }
+    DeliveryResult lastDelivery() const { return m_lastDelivery; }
+
+    void setTargetTicket(const TargetTicket &ticket);
+    void setMockTarget(const QString &appId, bool sensitive, int ttlMs = 60000);
+
+public slots:
+    void onHotkeyPressed();
+    void onHotkeyPressedAt(quint64 eventMonoMs);
+    void onHotkeyReleased();
+    void onHotkeyReleasedAt(quint64 eventMonoMs);
+    void onCancel();
+    void onFocusOut();
+    void onFocusOut(const QString &ticketId);
+    void onBrokerDisconnected();
+    void retryDelivery();
+    void copyCurrentText();
+    void dismissError();
+    void setArmingTimeoutMs(int ms);
+    void setPrearmEnabled(bool enabled) { m_prearmEnabled = enabled; }
+
+signals:
+    void uiStateChanged(const SessionUiState &state);
+    void deliveryEvent(const QString &outcome, const QString &detail);
+
+private slots:
+    void onSnapshotJson(const QString &json);
+    void onBackendError(int code, const QString &detail);
+    void onUiTick();
+    void onLeaseTick();
+    void onFinalizeTimeout();
+    void onResumeTimeout();
+    void onArmingTimeout();
+    void onCancelTimeout();
+
+private:
+    void setState(SessionState state);
+    void clearSessionText();
+    void clearError();
+    void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
+    void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
+    void beginCancelTransition();
+    void cancelForFocusLoss();
+    void resetTimingState();
+    void finishCancel();
+    void startSession(bool overlap = false);
+    void beginSplit(qint64 eventMonoMs);
+    void discardRapidSession();
+    void applySnapshot(const SnapshotFrame &frame);
+    void finishSession();
+    void deliverFinal();
+    void handleDelivery(const DeliveryResult &result);
+    void onDeferredFinal(int slot, const QString &text);
+    void pumpDeferred();
+    void clearDeferred();
+    void invalidateTarget();
+    void publishUiState();
+
+    VoiceBackend *m_backend = nullptr;
+    TextDelivery *m_delivery = nullptr;
+
+    SessionState m_state = SessionState::Disabled;
+    QString m_partialText;
+    QString m_finalText;
+    int m_level = 0;
+    int m_elapsedMs = 0;
+
+    QString m_deliveryOutcome = QStringLiteral("None");
+    QString m_deliveryDetail;
+    DeliveryResult m_lastDelivery;
+
+    UiError m_error;
+    TargetTicket m_target;
+    TargetTicket m_sessionTarget;
+
+    QTimer m_uiTimer;
+    QTimer m_leaseTimer;
+    QTimer m_finalizeTimer;
+    QTimer m_resumeTimer;
+    QTimer m_armingTimer;
+    QTimer m_cancelTimer;
+
+    void settleAndMaybeRestart();
+    void clearRestartPending();
+
+    SnapshotTextAccumulator m_snapshotText;
+    bool m_finished = false;
+    bool m_sessionActive = false;
+    bool m_restartPending = false;
+    bool m_restartReleased = false;
+    qint64 m_restartPressedMonoMs = 0;
+    bool m_keyDown = false;
+    bool m_prearmEnabled = true;
+    bool m_deliveryInFlight = false;
+    bool m_tailGraceActive = false;
+    bool m_endStarted = false;
+    bool m_splitPending = false;
+    bool m_splitReleased = false;
+    qint64 m_splitPressedMonoMs = 0;
+    bool m_rapidSession = false;
+    bool m_rapidPendingStart = false;
+    bool m_shortDiscard = false;
+    qint64 m_releaseEventMonoMs = 0;
+    qint64 m_sessionPressMonoMs = 0;
+    qint64 m_currentPressMonoMs = 0;
+    int m_resumeWindowMs = 0;
+
+    struct DeferredItem {
+        TargetTicket target;
+        QString text;
+    };
+    QHash<int, TargetTicket> m_deferredTargets;
+    QVector<DeferredItem> m_deferredQueue;
+    bool m_deferredDeliveryInFlight = false;
+    bool m_shutdown = false;
+};
+
+} // namespace voice::ui
+
+Q_DECLARE_METATYPE(voice::ui::SessionUiState)
+
+#endif // VOICE_UI_SESSION_CORE_H

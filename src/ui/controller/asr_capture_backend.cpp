@@ -61,6 +61,7 @@ AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     for (int slot = 0; slot < kSlotCount; ++slot) {
         m_ctx[slot] = HandleCtx{this, slot};
     }
+    m_captureEndTimer.setParent(this);
     m_captureEndTimer.setInterval(10);
     m_captureEndTimer.setSingleShot(false);
     connect(&m_captureEndTimer, &QTimer::timeout, this, &AsrCaptureBackend::onCaptureEndPoll);

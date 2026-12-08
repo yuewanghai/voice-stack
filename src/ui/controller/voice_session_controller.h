@@ -1,23 +1,34 @@
 #ifndef VOICE_UI_VOICE_SESSION_CONTROLLER_H
 #define VOICE_UI_VOICE_SESSION_CONTROLLER_H
 
-#include "session_snapshot.h"
 #include "text_delivery.h"
 #include "ui_contract.h"
 #include "voice_backend.h"
 
-#include <QHash>
 #include <QObject>
-#include <QTimer>
-#include <QVector>
+#include <QString>
+
+#include <functional>
+
+class QThread;
 
 namespace voice::ui {
 
+class SessionCore;
+struct SessionUiState;
+namespace broker { class TargetBrokerServer; }
+class ThreadedTextDelivery;
+
 /**
- * 唯一持有 session 状态的对象。
+ * QML/GUI 线程侧代理。
  *
- * 它不碰 Qt 控件，不直接调 C ABI；ASR/capture 由 VoiceBackend 实现，
- * 文本交付由 TextDelivery 实现。HUD/QML 只读属性、调 invokable。
+ * 真正的会话状态机在 SessionCore，可整体运行在控制线程。本类只做三件事：
+ * 1. 把 QML invokable/按键事件投递到控制线程；
+ * 2. 把 SessionCore 的 uiStateChanged 镜像成 QML 属性；
+ * 3. 把交付事件转发给 QML。
+ *
+ * 它不持有会话状态，不跑定时器，不解析快照。这样 GUI 阻塞不会拖住
+ * press→begin 的控制路径。
  */
 class VoiceSessionController : public QObject {
     Q_OBJECT
@@ -39,6 +50,14 @@ public:
                                     TextDelivery *delivery,
                                     QObject *parent = nullptr);
     ~VoiceSessionController() override;
+
+    /**
+     * 启动独立控制线程，并把 SessionCore、VoiceBackend、交付适配器迁过去。
+     * 必须在 initialize() 之前调用。默认不启动，测试可直接同步使用。
+     */
+    bool startControlThread();
+    /** 在 startControlThread 前绑定 broker；press/release 将直接在控制线程进入 Core。 */
+    void attachBrokerServer(broker::TargetBrokerServer *server);
 
     bool initialize();
     void shutdown();
@@ -76,10 +95,8 @@ public slots:
     Q_INVOKABLE void copyCurrentText();
     Q_INVOKABLE void dismissError();
     Q_INVOKABLE void onHotkeyPressedForTest() { onHotkeyPressed(); }
-    // 测试用：缩短/恢复 Arming 看门狗，默认 8 s。
     void setArmingTimeoutMs(int ms);
-    // 测试/对比用：关闭 Finalizing 预开采集，只保留按键排队。
-    void setPrearmEnabled(bool enabled) { m_prearmEnabled = enabled; }
+    void setPrearmEnabled(bool enabled);
 
 signals:
     void stateChanged();
@@ -92,115 +109,29 @@ signals:
     void targetChanged();
     void deliveryEvent(const QString &outcome, const QString &detail);
 
-private slots:
-    void onSnapshotJson(const QString &json);
-    void onBackendError(int code, const QString &detail);
-    void onUiTick();
-    void onLeaseTick();
-    void onFinalizeTimeout();
-    void onResumeTimeout();
-    void onArmingTimeout();
-    void onCancelTimeout();
-
 private:
-    void setState(SessionState state);
-    void clearSessionText();
-    void clearError();
-    void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
-    // 统一失败收口：停表、取消后端、清 sessionActive，再进入 Error。
-    void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
-    // 进入 Cancelling，等后端 idle 或 2 s 兜底后再允许下一次 begin。
-    void beginCancelTransition();
-    void cancelForFocusLoss();
-    void resetTimingState();
-    void finishCancel();
-    void startSession(bool overlap = false);
-    void beginSplit(qint64 eventMonoMs);
-    void discardRapidSession();
-    void applySnapshot(const SnapshotFrame &frame);
-    void finishSession();
-    void deliverFinal();
-    void handleDelivery(const DeliveryResult &result);
-    void onDeferredFinal(int slot, const QString &text);
-    void pumpDeferred();
-    void clearDeferred();
-    void invalidateTarget();
+    void applyCoreState(const SessionUiState &state);
+    void syncFromCore();
+    bool isControlThreadRunning() const;
+    void invokeOnCore(const std::function<void()> &fn);
 
+    SessionCore *m_core = nullptr;
+    ThreadedTextDelivery *m_deliveryAdapter = nullptr;
+    QThread *m_thread = nullptr;
     VoiceBackend *m_backend = nullptr;
     TextDelivery *m_delivery = nullptr;
+    broker::TargetBrokerServer *m_brokerServer = nullptr;
 
     SessionState m_state = SessionState::Disabled;
     QString m_partialText;
     QString m_finalText;
     int m_level = 0;
     int m_elapsedMs = 0;
-
+    UiError m_error;
     QString m_deliveryOutcome = QStringLiteral("None");
     QString m_deliveryDetail;
     DeliveryResult m_lastDelivery;
-
-    UiError m_error;
     TargetTicket m_target;
-    // 本会话开始时绑定的目标。Finalizing 期间下一次按下可能更新 m_target，
-    // 旧 final 必须仍交付到旧目标，不能串到新窗口。
-    TargetTicket m_sessionTarget;
-
-    QTimer m_uiTimer;
-    QTimer m_leaseTimer;
-    QTimer m_finalizeTimer;
-    // release 后的 G 观察窗；不是额外 tail，只是取消 pending end 的门限。
-    QTimer m_resumeTimer;
-    // start 已接受但迟迟没有 streaming 时，避免 Arming 挂到 300 s 墙钟上限。
-    QTimer m_armingTimer;
-    // Cancelling 的兜底：后端没回 idle 时也要放行下一次 begin。
-    QTimer m_cancelTimer;
-
-    // Finalizing/Cancelling 收到下一段按下后，等旧会话收尾或交付完成再开新会话。
-    void settleAndMaybeRestart();
-    void clearRestartPending();
-
-    SnapshotTextAccumulator m_snapshotText;
-    bool m_finished = false;    // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
-    bool m_sessionActive = false;
-    // Cancelling 期间用户又按了 F8：等 idle 后直接开新会话，而不是把这次按键丢掉。
-    bool m_restartPending = false;
-    // Finalizing 里按下又松开：如果按住超过阈值，旧 final 后仍要启动这一段，
-    // 用预开采集 ring 里的音频补一次 start→stop，不能把用户说的话丢掉。
-    bool m_restartReleased = false;
-    qint64 m_restartPressedMonoMs = 0;
-    // 物理热键当前是否按住；Cancelling 里如果已经松开，就不能在 idle 后凭空开会话。
-    bool m_keyDown = false;
-    // Finalizing 期间是否预开采集（默认开）。关闭只用于 A/B 对比。
-    bool m_prearmEnabled = true;
-    // 一次交付请求已经发出、还没拿到结果；防止双击“重试”重复 commit。
-    bool m_deliveryInFlight = false;
-
-    // release 后 tail 内是否还允许取消收尾；只在 G 内为 true。
-    bool m_tailGraceActive = false;
-    // 普通 end 已经发出，tail 正在跑。
-    bool m_endStarted = false;
-    // 切分路径：旧段在 press_w 收尾，新段 rapid 接管。
-    bool m_splitPending = false;
-    bool m_splitReleased = false;
-    qint64 m_splitPressedMonoMs = 0;
-    // 当前会话是否是 rapid 新会话；短按丢弃只对它生效。
-    bool m_rapidSession = false;
-    // 切分回退：等旧 final 后仍要以 rapid(pre=0/tail=0) 开新段。
-    bool m_rapidPendingStart = false;
-    bool m_shortDiscard = false;
-    qint64 m_releaseEventMonoMs = 0;
-    qint64 m_sessionPressMonoMs = 0;
-    qint64 m_currentPressMonoMs = 0;
-    int m_resumeWindowMs = 0;
-
-    // 旧会话切走后，它的 final 会在新会话进行中才到达；按槽位映射回旧 target。
-    struct DeferredItem {
-        TargetTicket target;
-        QString text;
-    };
-    QHash<int, TargetTicket> m_deferredTargets;
-    QVector<DeferredItem> m_deferredQueue;
-    bool m_deferredDeliveryInFlight = false;
 };
 
 } // namespace voice::ui

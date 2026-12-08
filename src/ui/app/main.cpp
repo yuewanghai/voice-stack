@@ -101,6 +101,13 @@ int main(int argc, char *argv[])
     }
 
     VoiceSessionController controller(backend.get(), delivery.get());
+    if (brokerServer) {
+        controller.attachBrokerServer(brokerServer.get());
+    }
+    if (!controller.startControlThread()) {
+        qCritical("voice-ui: cannot start control thread");
+        return 5;
+    }
     if (parser.isSet(noPrearmOption)) {
         controller.setPrearmEnabled(false);
     }
@@ -109,21 +116,6 @@ int main(int argc, char *argv[])
     }
     if (!useBroker) {
         controller.setMockTarget(QStringLiteral("mock-editor"), false, 60000);
-    } else {
-        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::pressReceived,
-                         &controller, [&controller](const TargetTicket &ticket,
-                                                    quint64 eventMonoMs) {
-                             controller.setTargetTicket(ticket);
-                             controller.onHotkeyPressedAt(eventMonoMs);
-                         });
-        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::releaseReceived,
-                         &controller, &VoiceSessionController::onHotkeyReleasedAt);
-        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::focusOutReceived,
-                         &controller, [&controller](const QString &ticketId) {
-                             controller.onFocusOut(ticketId);
-                         });
-        QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::brokerDisconnected,
-                         &controller, &VoiceSessionController::onBrokerDisconnected);
     }
 
     QQuickView view;

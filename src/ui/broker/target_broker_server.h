@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <atomic>
 #include <QObject>
 #include <QString>
 
@@ -29,7 +30,7 @@ public:
     void stop();
 
     QString socketPath() const;
-    bool isConnected() const { return m_connected; }
+    bool isConnected() const { return m_connected.load(); }
 
     /** 向 addon 发 commit 请求；返回 false 表示当前不可用。 */
     bool sendCommit(const QString &requestId,
@@ -60,7 +61,7 @@ private:
     QLocalServer *m_server = nullptr;
     QLocalSocket *m_socket = nullptr;
     QByteArray m_buffer;
-    bool m_connected = false;
+    std::atomic<bool> m_connected{false};
 };
 
 } // namespace voice::ui::broker

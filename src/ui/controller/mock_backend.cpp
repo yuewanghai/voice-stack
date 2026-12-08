@@ -20,6 +20,9 @@ const char *kPartials[] = {
 MockBackend::MockBackend(QObject *parent)
     : VoiceBackend(parent)
 {
+    m_streamTimer.setParent(this);
+    m_partialTimer.setParent(this);
+    m_finishTimer.setParent(this);
     m_streamTimer.setSingleShot(true);
     m_finishTimer.setSingleShot(true);
     m_partialTimer.setInterval(420);
