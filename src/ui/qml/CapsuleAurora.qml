@@ -171,14 +171,12 @@ Item {
                 model: 14
                 Rectangle {
                     property real lit: Math.max(0, Math.min(1, root.level * 1.4 - index))
+                    property color baseColor: root.spectrumColor(index, 14)
                     width: 2
                     radius: 1
                     height: 3 + Math.abs(Math.sin(index * 0.82 + 0.3)) * 12 + lit * 3
                     color: lit > 0
-                           ? {
-                               var c = root.spectrumColor(index, 14)
-                               return Qt.rgba(c.r, c.g, c.b, 0.30 + 0.70 * lit)
-                             }
+                           ? Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.30 + 0.70 * lit)
                            : "#DFE6F5"
                     anchors.verticalCenter: parent.verticalCenter
                 }

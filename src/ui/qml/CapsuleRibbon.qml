@@ -115,14 +115,12 @@ Item {
                 model: 22
                 Rectangle {
                     property real lit: Math.max(0, Math.min(1, root.level * 2.2 - index))
+                    property color baseColor: root.waveColor(index, 22)
                     width: 2
                     radius: 1
                     height: 3 + Math.abs(Math.sin(index * 0.62)) * 14 + lit * 2
                     color: lit > 0
-                           ? {
-                               var c = root.waveColor(index, 22)
-                               return Qt.rgba(c.r, c.g, c.b, 0.30 + 0.70 * lit)
-                             }
+                           ? Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.30 + 0.70 * lit)
                            : "#DDE7F5"
                     anchors.bottom: parent.bottom
                 }
