@@ -52,7 +52,10 @@ void TargetBrokerServer::stop()
     if (m_server) {
         m_server->close();
     }
-    QLocalServer::removeServer(socketPath());
+    // 不要在这里 unlink socket：systemd 重启时，旧实例的析构可能晚于新实例
+    // listen；旧实例 removeServer() 会删掉新实例的 socket 路径，留下
+    // "LISTEN 但文件不存在" 的状态，addon 之后无法建立新连接。
+    // 清理陈旧文件由下一次 start() 在 listen 前完成。
 }
 
 QString TargetBrokerServer::socketPath() const
