@@ -43,7 +43,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </style></head><body>
 <header class="hero">
   <h1>真人语料测试：云端语音输入法时延与质量基线</h1>
-  <div class="sub">本机 OpenLess 200 条真人录音；55 条有效样本逐条实时复测。首字 P50 245.4 ms、P90 311.9 ms；p256 相对 p0 的收益明确；UI 上屏墙钟仍待测。</div>
+  <div class="sub">本机 OpenLess 200 条真人录音；55 条有效样本逐条实时复测。首字 P50 245.4 ms、P90 311.9 ms；245.4 ms 不含 WS 握手，其中 54.1 ms 是每次按键的 run-task。p256 相对 p0 的收益明确；UI 上屏墙钟仍待测。</div>
   <div class="tags"><span class="tag">真人语料</span><span class="tag">Qwen ASR</span><span class="tag">p256</span><span class="tag">2026-12-08</span></div>
 </header>
 <main class="wrap"><section class="card">
@@ -110,7 +110,7 @@ ASR：<code>qwen-audio-3.1-asr-flash-message</code> 流式接口<br>
 <p>两个关键换算先说清楚：</p>
 <ul>
 <li>产品里“松手→final”约等于 <code>收尾 + 256 ms tail</code>。按本次 P50 197.0 ms 算，约 <strong>453 ms</strong>；P90 约 <strong>541 ms</strong>。这不是实测 UI 值，是按现行 tail 配置的换算。</li>
-<li>本测每条都新建 WS，<code>按键→task-started</code> P50 54.1 ms。产品常连时这一段通常更短，所以不要把 245.4 ms 直接当成产品首字上限。</li>
+<li>本测每条都新建 WS，但计时从 <code>connect()</code> 返回之后才开始，<strong>245.4 ms 不含 WS 握手</strong>。<code>按键→task-started</code> P50 54.1 ms 是每次按键的 <code>run-task</code>→<code>task-started</code> 应用层会话启动，不是 TLS/WS 握手。产品启动时的 prewarm 只预热连接、不发 <code>run-task</code>（<code>abi_v4.rs</code> 的 prewarm 注释明确写了这一点），所以这 54.1 ms 不会因常连而消失。</li>
 </ul>
 <h2 id="2">2. 语料基本面</h2>
 <p>这 200 条不是 200 条干净句子，里面混了大量短片段、误触和近静音录音。先看分布，再看时延，才不会被异常样本带偏。</p>
@@ -604,7 +604,7 @@ ASR：<code>qwen-audio-3.1-asr-flash-message</code> 流式接口<br>
 <h2 id="8">8. 结论与优先级</h2>
 <ol>
 <li><strong>p256 保留为默认</strong>。55 条 fresh 首字 P50 245.4 ms、P90 311.9 ms，92.7% ≤500 ms；相对 p0 的质量收益明确。</li>
-<li><strong>首字指标要分两层看</strong>：245.4 ms 含逐条新建 WS 的 54.1 ms task 启动；产品常连应单独测，预计更低，但不能拿基准数直接对外承诺。</li>
+<li><strong>首字指标要分两层看</strong>：245.4 ms 不含 WS 握手；其中 54.1 ms 是每次按键的 <code>run-task</code>→<code>task-started</code>。产品 prewarm 只建链、不预建 task，这部分仍要付；真正要优化首字，应评估能否预建 ASR task，而不是继续优化握手。</li>
 <li><strong>收尾要按产品 tail 换算</strong>：服务端 finalize P50 197.0 ms，加 256 ms tail 约 453 ms；这个数还需要 UI 端实测确认。</li>
 <li><strong>长前静音是首字长尾的主因</strong>。4 条 &gt;500 ms 里至少 2 条与 0.96–1.4 s 的句首低能量段有关；是否把 pre-roll 提到 384 ms，应做独立 A/B，不要和默认配置混在一起。</li>
 <li><strong>识别质量暂时只能作为相对基线</strong>。没有人工标注，CER 2.48% 不能升级为“准确率”；下一步应抽 100–200 条做人工逐字标注，至少覆盖专名、数字、中英混排。</li>
