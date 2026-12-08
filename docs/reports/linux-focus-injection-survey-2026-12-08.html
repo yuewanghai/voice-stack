@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux 语音输入“非标准应用焦点”方案调研</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --ink: #1f2328;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --warn: #b45309;
+    --ok: #047857;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 40px 28px 72px; }
+  header { margin-bottom: 28px; }
+  h1 { font-size: 30px; line-height: 1.35; margin: 0 0 10px; letter-spacing: -0.02em; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .lead {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin: 22px 0 30px;
+  }
+  h2 { font-size: 22px; margin: 38px 0 14px; letter-spacing: -0.01em; }
+  h3 { font-size: 17px; margin: 24px 0 10px; }
+  p { margin: 10px 0; }
+  ul, ol { margin: 10px 0 10px 22px; padding: 0; }
+  li { margin: 7px 0; }
+  strong { font-weight: 650; }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 14px 18px;
+    border-radius: 0 10px 10px 0;
+    margin: 16px 0;
+  }
+  .warn {
+    border-left-color: var(--warn);
+    background: #fffbeb;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    margin: 16px 0 24px;
+    font-size: 14.5px;
+  }
+  th, td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+  th { background: #f3f4f6; font-weight: 650; color: #111827; }
+  tr:last-child td { border-bottom: none; }
+  code {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    font-size: 13px;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 18px;
+    border-radius: 12px;
+    overflow: auto;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: var(--ok);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .badge.warn { background: #fffbeb; color: var(--warn); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 16px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .stat b { display: block; font-size: 20px; margin-bottom: 4px; }
+  .stat span { color: var(--muted); font-size: 13.5px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 18px; }
+  @media (max-width: 760px) {
+    main { padding: 24px 16px 48px; }
+    h1 { font-size: 24px; }
+    .grid { grid-template-columns: 1fr; }
+    table { display: block; overflow-x: auto; white-space: nowrap; }
+    th, td { min-width: 170px; }
+  }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Linux 语音输入“非标准应用焦点”方案调研</h1>
+  <div class="meta">2026-12-08 · 公开开源项目对照 · 重点：OpenLess · 结论面向当前 vs300 架构</div>
+</header>
+
+<div class="lead">
+  <p><strong>一句话结论：</strong>公开项目里没有成熟的全量 FocusProvider。主流做法是把“触发”和“交付”拆开：触发层尽量不依赖输入法，交付层先走 Fcitx5/IBus <code>commitString</code>，失败后落剪贴板。最低成本、最高性价比的路径是<strong>先做自动剪贴板兜底，再把全局触发器从 Fcitx5 addon 里解耦</strong>；不是先做 AT-SPI 焦点获取。</p>
+</div>
+
+<div class="grid">
+  <div class="stat"><b>0</b><span>公开项目中看到的完整 FocusProvider 落地</span></div>
+  <div class="stat"><b>1</b><span>共同兜底：剪贴板</span></div>
+  <div class="stat"><b>2</b><span>推荐阶段：P0 剪贴板兜底 → P1 全局触发</span></div>
+</div>
+
+<h2>1. 结论先行</h2>
+<ul>
+  <li><strong>没有看到成熟项目实现完整的 FocusProvider 链。</strong>公开项目的主流做法不是“拿到任意应用的输入框焦点”，而是“触发层独立 + 交付层降级”。</li>
+  <li><strong>Fcitx5/IBus 的 <code>commitString</code> 仍是质量最高的主路径，但只覆盖接入输入法的应用。</strong>fcitx5-vinput、fcitx5-voice-input、NexTalk 都受同一限制。</li>
+  <li><strong>剪贴板兜底是行业共同做法。</strong>OpenLess、LexiSharp、Vocalinux、Dabri、Blurt 都把剪贴板作为“插入被阻止/没有目标”的通用兜底。</li>
+  <li><strong>模拟键盘能扩大覆盖，但不是默认路径。</strong>xdotool、wtype、ydotool、dotool/uinput 会引入 Wayland 权限、布局、粘贴键和目标正确性问题。</li>
+  <li><strong>最低成本、最高性价比：触发与交付解耦 + 自动剪贴板兜底。</strong>焦点 Provider 和 Wayland portal 放到后面。</li>
+</ul>
+
+<h2>2. 公开项目对照</h2>
+<table>
+  <thead>
+    <tr><th>项目</th><th>触发方式</th><th>文本交付</th><th>无焦点/非标准应用时</th><th>可借鉴点</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>OpenLess</strong></td>
+      <td>平台全局热键；Linux 是原生 <code>linux/egui</code> 宿主，不走 Tauri/WebKitGTK</td>
+      <td>Linux 用 <code>linux/fcitx5-plugin</code> 的 Fcitx5 addon 做插入</td>
+      <td>产品文档明确：插入被阻止时自动复制到剪贴板，避免内容丢失</td>
+      <td><strong>触发层与插入层分离</strong>；剪贴板兜底是产品级行为</td>
+    </tr>
+    <tr>
+      <td><strong>LexiSharp</strong></td>
+      <td>全局热键</td>
+      <td>Fcitx DBus <code>CommitString</code></td>
+      <td>DBus 不可用时自动回退剪贴板；Wayland 依赖 <code>wl-clipboard</code> 和 <code>/dev/uinput</code> 权限</td>
+      <td>有 <code>dbus_fallback_to_clipboard</code>、<code>dbus_timeout_ms</code> 这类显式降级配置</td>
+    </tr>
+    <tr>
+      <td><strong>Vocalinux</strong></td>
+      <td>默认按住 Right Alt，push-to-talk</td>
+      <td>xdotool、IBus、wtype、ydotool 或剪贴板</td>
+      <td>按桌面环境选择注入后端；Wayland 原生输入走 RemoteDesktop portal；最后有剪贴板兜底</td>
+      <td><strong>按桌面/会话选择后端</strong>，不假设一个注入器通吃</td>
+    </tr>
+    <tr>
+      <td><strong>fcitx5-vinput</strong></td>
+      <td>Fcitx5 触发键，支持按住/点按</td>
+      <td>Fcitx5 输入上下文提交</td>
+      <td>只覆盖接入 Fcitx5 的应用；没有独立焦点 Provider</td>
+      <td>触发、ASR、LLM 都在 addon 内，覆盖有限但路径最短</td>
+    </tr>
+    <tr>
+      <td><strong>fcitx5-voice-input</strong></td>
+      <td>Fcitx5 addon，VAD 自动分段</td>
+      <td>Fcitx5 提交</td>
+      <td>同样只覆盖接入 Fcitx5 的应用</td>
+      <td>流式 ASR + VAD 的工程组织可参考</td>
+    </tr>
+    <tr>
+      <td><strong>whisper-input</strong></td>
+      <td>evdev 全局键盘监听</td>
+      <td><code>xclip</code> 写剪贴板，<code>xdotool</code> 模拟 <code>Shift+Insert</code> 粘贴</td>
+      <td>不依赖 Fcitx5 焦点；但仅 X11，Wayland 未支持</td>
+      <td><strong>底层触发 + 剪贴板/粘贴</strong>的最小实现</td>
+    </tr>
+    <tr>
+      <td><strong>Blurt</strong></td>
+      <td>GNOME Shell 扩展</td>
+      <td>写入 PRIMARY selection 或剪贴板</td>
+      <td>不做直接插入，用户自己中键/粘贴</td>
+      <td>彻底绕开焦点问题，但多一步用户操作</td>
+    </tr>
+    <tr>
+      <td><strong>VoxInput</strong></td>
+      <td>全局触发</td>
+      <td><code>dotool</code> 模拟键盘输入</td>
+      <td>理论上任何应用/窗口系统都能打字</td>
+      <td>覆盖广，但布局、快捷键冲突、目标正确性风险高</td>
+    </tr>
+    <tr>
+      <td><strong>Dabri</strong></td>
+      <td>全局快捷键</td>
+      <td>桌面特定输入法 + 剪贴板兜底</td>
+      <td>与 Vocalinux 类似，按桌面选择注入方式</td>
+      <td>多后端 + clipboard fallback 的另一佐证</td>
+    </tr>
+    <tr>
+      <td><strong>NexTalk</strong></td>
+      <td>Fcitx5 Unix domain socket</td>
+      <td>Fcitx5 系统级注入</td>
+      <td>避开 ydotool，但仍是 Fcitx5 支持的应用路径</td>
+      <td>说明“走 socket”不等于“拿到任意焦点”</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>2.1 OpenLess 的关键信息</h3>
+<ul>
+  <li>README 的仓库布局写明：<code>linux/fcitx5-plugin</code> 是 “Fcitx5 addon used by the Linux host for text insertion”，Linux 宿主是原生 <code>linux/egui</code>，不编译 Tauri/WebKitGTK。</li>
+  <li>产品页/README 反复写明：插入被阻止时，文本会复制到剪贴板；流式插入失败时回退为一次性粘贴。这说明兜底是<strong>宿主层产品行为</strong>，不是 addon 内部的焦点猜测。</li>
+  <li>由此可推断其结构是：<strong>全局触发在 Linux 宿主，Fcitx5 只负责“能提交时的提交”</strong>。这和“让 Fcitx5 addon 同时负责触发和交付”是两种架构。前者天然能在非 Fcitx5 应用里开始录音，后者不能。</li>
+</ul>
+<div class="callout warn">
+  <p><strong>证据边界：</strong>OpenLess 的 <code>linux/fcitx5-plugin</code> 源码未能通过公开 raw 路径取得，以上只到 README/架构说明层面；不对其内部是否处理 no-context 做实现级断言。</p>
+</div>
+
+<h3>2.2 共同模式</h3>
+<ol>
+  <li><strong>触发层独立：</strong>全局热键/evdev/X11 grab 负责“开始/结束”，不依赖目标应用是否接入输入法。</li>
+  <li><strong>协议层优先：</strong>目标应用有 Fcitx5/IBus 上下文时，<code>commitString</code> 是最干净、最像“原生输入”的路径。</li>
+  <li><strong>剪贴板兜底：</strong>没有上下文、提交失败、焦点丢失时，复制到剪贴板，至少保证用户说的话不丢。</li>
+  <li><strong>模拟键盘是覆盖补充：</strong>需要处理终端 <code>Ctrl+Shift+V</code>、Emacs <code>Ctrl+Y</code>、键盘布局、Wayland 权限和目标窗口判断。</li>
+  <li><strong>焦点 Provider 不是主流落地形态：</strong>AT-SPI 只能覆盖部分 GTK/Qt/Chromium 应用，且要求 accessibility 开启；Wayland 没有跨应用全局焦点 API；libei/portal 仍在版本碎片化阶段。</li>
+</ol>
+
+<h2>3. 我们当前方案的实际状态</h2>
+<h3>3.1 代码事实</h3>
+<ul>
+  <li><code>src/ui/fcitx5/voice_broker_addon.cpp</code> 的 <code>onKeyEvent()</code> 在 <code>!context || !context-&gt;hasFocus()</code> 时直接 <code>return</code>。这意味着：应用不走 Fcitx5、或 Fcitx5 没拿到焦点时，<strong>连 <code>press</code> 都不会产生</strong>，会话根本不会开始。</li>
+  <li><code>ticketJson()</code> 的 <code>app_id</code> 固定为 <code>"fcitx5-input-context"</code>，不是真实应用标识。后续即使想做“按应用选择粘贴键”，当前 ticket 也不够。</li>
+  <li><code>src/ui/broker/broker_text_delivery.cpp</code> 的 <code>deliver()</code> 只走 broker；ticket 无效或 broker 未连接时返回 <code>TargetUnavailable</code>，类注释明确“不自动改投剪贴板或 AT-SPI”。</li>
+  <li><code>src/ui/controller/session_core.cpp</code> 的 <code>handleDelivery()</code> 收到 <code>TargetUnavailable</code> 后进入 Error，错误动作是 <code>Copy</code>，需要用户显式点“复制”；<code>copyCurrentText()</code> 只由 UI 调用。</li>
+  <li><code>src/ui/include/text_delivery.h</code> 写了目标形态 <code>ProtocolSink → AtspiSink → CompositorSink → ClipboardSink</code>，但当前实际只有 <code>ProtocolSink</code>；<code>src/ui/README.md:120</code> 把 AT-SPI/libei/剪贴板 sink 列为未实现。</li>
+</ul>
+
+<h3>3.2 判断</h3>
+<div class="callout">
+  <p>当前方案只解决了：<strong>目标应用接入 Fcitx5、F8 按下时 Fcitx5 有焦点、broker 连接正常、commit 在 800 ms 内返回</strong>。</p>
+  <p>它<strong>没有解决</strong>“应用不走标准协议、Fcitx5 获取不到焦点”的问题。而且问题比“交付失败”更靠前：addon 在无上下文时不会发 <code>press</code>，所以不是“文本送不进去”，而是<strong>“会话不会开始”</strong>。</p>
+</div>
+
+<h2>4. 成本与收益</h2>
+<p>以下“改造量”是工程量级估计，不是承诺工期；按当前仓库的 Qt/C++ UI + Fcitx5 addon 结构估算。</p>
+<table>
+  <thead>
+    <tr><th>方案</th><th>覆盖范围</th><th>改造量</th><th>主要风险/成本</th><th>性价比判断</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>A. 自动剪贴板兜底</strong></td>
+      <td>会话已开始、但 commit 失败/目标失效</td>
+      <td>低，约 0.5–1 天</td>
+      <td>覆盖剪贴板；用户仍要按一次粘贴；敏感输入框必须禁止自动复制</td>
+      <td><span class="badge">先做</span> 立刻消除“文本丢失”</td>
+    </tr>
+    <tr>
+      <td><strong>B. 触发与交付解耦（全局触发器）</strong></td>
+      <td>任意应用都能开始会话；有 Fcitx5 上下文则 commit，否则剪贴板</td>
+      <td>中，约 3–5 天</td>
+      <td>与 Fcitx5 热键重复触发；evdev 需要 input 组权限；Wayland/X11 后端差异；热键冲突</td>
+      <td><strong>最高性价比的第二阶段</strong></td>
+    </tr>
+    <tr>
+      <td><strong>C. 剪贴板 + 自动粘贴</strong></td>
+      <td>任意应用，且能判断目标/粘贴键</td>
+      <td>中，约 2–4 天</td>
+      <td>终端 <code>Ctrl+Shift+V</code>、Emacs <code>Ctrl+Y</code>、布局/输入法切换、焦点被抢</td>
+      <td>可选，不建议默认开启</td>
+    </tr>
+    <tr>
+      <td><strong>D. AT-SPI FocusProvider</strong></td>
+      <td>仅部分 GTK/Qt/Chromium 应用</td>
+      <td>高，约 2–3 周</td>
+      <td>accessibility 未开启、Electron/游戏/终端覆盖差；Wayland 无全局焦点</td>
+      <td>现在不做</td>
+    </tr>
+    <tr>
+      <td><strong>E. Wayland portal/libei</strong></td>
+      <td>现代合成器</td>
+      <td>高，依赖外部版本</td>
+      <td>GNOME 合并未完成、KDE 版本门槛、文本注入能力不统一</td>
+      <td>观察，不阻塞当前版本</td>
+    </tr>
+    <tr>
+      <td><strong>F. uinput/dotool 模拟键盘</strong></td>
+      <td>理论上任意应用</td>
+      <td>中，约 3–5 天</td>
+      <td><code>/dev/uinput</code> 权限、键盘布局、快捷键冲突、安全边界</td>
+      <td>作为最后兜底，不做默认</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>4.1 为什么 A 的收益被低估</h3>
+<p>A 不能解决“无 Fcitx5 上下文”的应用，但它能解决当前最常见的失败：<strong>会话已经开始，commit 却因为 ticket 过期、焦点切换、broker 断开而失败</strong>。这类失败在现有代码里会进 Error 并让用户点“复制”；改成自动复制后，用户至少不会丢失整段话。</p>
+
+<h3>4.2 为什么 B 是“最低成本覆盖非标准应用”的关键</h3>
+<p>B 把“触发”从 Fcitx5 addon 里拿出来：</p>
+<ul>
+  <li>全局触发器只负责 <code>press/release</code>，不假设目标应用支持输入法；</li>
+  <li>会话开始时尝试从 Fcitx5 addon 取 ticket；</li>
+  <li>有 ticket 且 commit 成功 → 原生插入；</li>
+  <li>无 ticket / commit 失败 → 自动剪贴板；</li>
+  <li>可选再做自动粘贴，但默认让用户按 <code>Ctrl+V</code>。</li>
+</ul>
+<p>这比 AT-SPI FocusProvider 便宜得多，也不依赖应用是否实现 accessibility。代价是权限模型和双源仲裁：Fcitx5 与全局触发器可能同时收到同一个 F8，需要去重和“单一 source 持有会话”。</p>
+
+<h3>4.3 为什么现在不做 D/E</h3>
+<ul>
+  <li><strong>AT-SPI：</strong>只能告诉你“某个无障碍树里的控件有焦点”，不等于“这个控件能接收文本”；终端、游戏、自绘 UI、Electron 的覆盖都不稳定。投入大，收益窄。</li>
+  <li><strong>Wayland portal/libei：</strong>方向正确，但版本碎片化严重；把产品可用性绑在合成器版本上，维护成本高于收益。当前应先做与合成器无关的剪贴板兜底。</li>
+</ul>
+
+<h2>5. 推荐路径</h2>
+<h3>P0：自动剪贴板兜底（先做，0.5–1 天）</h3>
+<ol>
+  <li>在交付层引入最小 <code>DeliveryRouter</code>：<code>ProtocolSink → ClipboardSink</code>。</li>
+  <li>仅在以下条件自动复制：<code>TargetUnavailable</code>；<code>result.autoCopyAllowed == true</code>；非 <code>SensitiveBlocked</code>、非 <code>OutcomeUnknown</code>。</li>
+  <li>UI 给出明确反馈：“已复制，按 Ctrl+V 粘贴”，保留“重试/复制”动作作为手动路径。</li>
+  <li>补测试：ticket 无效、broker 未连接、commit 超时、敏感输入框、剪贴板不可用。</li>
+</ol>
+<div class="callout warn">
+  <p><strong>边界：</strong>这一步不解决“无 Fcitx5 上下文连 press 都没有”的应用，只解决“会话已开始但交付失败”。</p>
+</div>
+
+<h3>P1：触发与交付解耦（第二阶段，3–5 天）</h3>
+<ol>
+  <li>增加独立全局触发器（优先 evdev；X11 可用 XGrabKey 作为低成本后端），只产生 <code>press/release</code>。</li>
+  <li>会话启动时并行尝试获取 Fcitx5 ticket；拿不到就标记 <code>target=none</code>。</li>
+  <li>交付时按 <code>ProtocolSink → ClipboardSink</code> 路由；<code>target=none</code> 直接走剪贴板。</li>
+  <li>双源仲裁：同一物理按键在 150–250 ms 内只接受一个 source；Fcitx5 与全局触发器二选一持有会话。</li>
+  <li>验收：VS Code、Chrome、终端、Qt/GTK 应用、一个非 Fcitx5 应用；统计“会话开始成功率、协议插入率、剪贴板兜底率、用户额外操作次数”。</li>
+</ol>
+
+<h3>P2：可选自动粘贴（不默认开启）</h3>
+<ul>
+  <li>在能可靠判断目标应用和粘贴键时，才用 <code>wtype</code>/<code>ydotool</code>/portal 自动粘贴；</li>
+  <li>终端、Emacs、非拉丁布局必须走应用特定键位或直接退回手动粘贴；</li>
+  <li>默认策略仍是“复制 + 用户粘贴”，避免抢焦点和误粘贴。</li>
+</ul>
+
+<h3>不建议现在做</h3>
+<ul>
+  <li>全量 AT-SPI FocusProvider；</li>
+  <li>以 libei/portal 作为唯一交付路径；</li>
+  <li>把 uinput 模拟键盘作为默认注入方式。</li>
+</ul>
+
+<h2>6. 验收指标</h2>
+<table>
+  <thead><tr><th>指标</th><th>目标</th></tr></thead>
+  <tbody>
+    <tr><td>非 Fcitx5 应用会话开始成功率</td><td>≥ 95%（有全局触发器后）</td></tr>
+    <tr><td>协议插入成功率（Fcitx5 应用）</td><td>不低于当前基线</td></tr>
+    <tr><td>交付失败时文本保留率</td><td>100%（剪贴板可用时）</td></tr>
+    <tr><td>剪贴板兜底后用户额外操作</td><td>1 次粘贴（可接受）；自动粘贴另做 A/B</td></tr>
+    <tr><td>敏感输入框自动复制</td><td>0 次</td></tr>
+    <tr><td>双源重复触发</td><td>0 次/100 次按压</td></tr>
+  </tbody>
+</table>
+
+<h2>7. 架构示意</h2>
+<pre><code>flowchart LR
+    K[物理按键 F8] --> G{触发源}
+    G -->|Fcitx5 有焦点| A[Fcitx5 addon]
+    G -->|全局触发器| E[Global Hotkey]
+    A --> T[Target Ticket]
+    E --> S[Session Core]
+    T --> S
+    S --> D{交付路由}
+    D -->|ticket 有效且 commit 成功| P[ProtocolSink / commitString]
+    D -->|无 ticket / 失败 / 超时| C[ClipboardSink]
+    C --> U[用户 Ctrl+V 或可选自动粘贴]
+    D -->|敏感输入框| X[拒绝自动写入/复制]</code></pre>
+
+<h2>8. 参考链接</h2>
+<ul>
+  <li>OpenLess 仓库：<a href="https://github.com/Open-Less/openless">https://github.com/Open-Less/openless</a></li>
+  <li>OpenLess 全平台构建说明：<a href="https://raw.githubusercontent.com/Open-Less/openless/master/openless-all/README.md">raw README</a></li>
+  <li>OpenLess 产品介绍（含剪贴板兜底）：<a href="https://platform.beeknoee.com/github/Open-Less/openless">platform.beeknoee.com</a></li>
+  <li>LexiSharp：<a href="https://github.com/flyhunterl/LexiSharp-Linux">https://github.com/flyhunterl/LexiSharp-Linux</a></li>
+  <li>Vocalinux：<a href="https://github.com/VocaHQ/vocalinux">https://github.com/VocaHQ/vocalinux</a></li>
+  <li>Vocalinux README：<a href="https://raw.githubusercontent.com/VocaHQ/vocalinux/main/README.md">raw README</a></li>
+  <li>fcitx5-vinput：<a href="https://github.com/xifan2333/fcitx5-vinput">https://github.com/xifan2333/fcitx5-vinput</a></li>
+  <li>fcitx5-voice-input：<a href="https://github.com/devcxl/fcitx5-voice-input">https://github.com/devcxl/fcitx5-voice-input</a></li>
+  <li>whisper-input：<a href="https://github.com/pkulijing/whisper-input">https://github.com/pkulijing/whisper-input</a></li>
+  <li>whisper-input PyPI（evdev + xclip/xdotool）：<a href="https://pypi.org/project/whisper-input/0.7.0/">https://pypi.org/project/whisper-input/0.7.0/</a></li>
+  <li>Blurt：<a href="https://github.com/QuantiusBenignus/blurt">https://github.com/QuantiusBenignus/blurt</a></li>
+  <li>VoxInput：<a href="https://github.com/silenttectoni/VoxInput">https://github.com/silenttectoni/VoxInput</a></li>
+  <li>Dabri：<a href="https://github.com/AshBuk/dabri">https://github.com/AshBuk/dabri</a></li>
+  <li>Linux 注入方式综述：<a href="https://voiceboard.online/best-dictation-linux/">https://voiceboard.online/best-dictation-linux/</a></li>
+</ul>
+
+<h2>9. 本仓库代码位置</h2>
+<ul>
+  <li><code>src/ui/fcitx5/voice_broker_addon.cpp</code>：<code>onKeyEvent()</code> 无焦点直接返回；<code>ticketJson()</code> 固定 <code>app_id</code>。</li>
+  <li><code>src/ui/broker/broker_text_delivery.cpp</code>：只走 broker，无自动剪贴板 fallback。</li>
+  <li><code>src/ui/controller/session_core.cpp</code>：<code>handleDelivery()</code> 对 <code>TargetUnavailable</code> 只进 Error + Copy。</li>
+  <li><code>src/ui/include/text_delivery.h</code>：目标形态是 <code>ProtocolSink → AtspiSink → CompositorSink → ClipboardSink</code>，当前只实现 ProtocolSink。</li>
+  <li><code>src/ui/README.md:120</code>：AT-SPI/libei/剪贴板 sink 未实现。</li>
+</ul>
+
+<footer>
+  报告基于公开资料与本仓库代码；工程量为量级估计，落地前应以实际代码评审和真机验收为准。
+</footer>
+</main>
+</body>
+</html>

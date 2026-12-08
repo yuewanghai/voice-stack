@@ -34,6 +34,11 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#ifdef VOICE_HAVE_X11
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#endif
+
 namespace {
 
 using fcitx::AddonInstance;
@@ -98,6 +103,11 @@ public:
     ~VoiceBrokerAddon() override
     {
         disconnectFromUi();
+#ifdef VOICE_HAVE_X11
+        if (m_display) {
+            XCloseDisplay(m_display);
+        }
+#endif
     }
 
 private:
@@ -125,6 +135,8 @@ private:
         addr.sun_family = AF_UNIX;
         std::memcpy(addr.sun_path, nativePath.constData(), nativePath.size());
         if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
+            FCITX_WARN() << "voicebroker: connect failed" << path.toStdString()
+                         << std::strerror(errno);
             ::close(fd);
             scheduleReconnect();
             return;
@@ -170,6 +182,7 @@ private:
             0,
             [this](EventSourceTime *, uint64_t) {
                 m_reconnectTimer.reset();
+                FCITX_INFO() << "voicebroker: reconnect timer";
                 connectToUi();
                 return false;
             });
@@ -486,8 +499,11 @@ private:
         m_keyHeld = true;
         m_pressed = true;
         m_pressEventMonoMs = eventMs;
+        refreshTargetIdentity();
         ensureTicket();
-        FCITX_INFO() << "voicebroker: F8 press";
+        FCITX_INFO() << "voicebroker: F8 press"
+                     << "pid=" << m_targetPid
+                     << "window=" << m_targetWindowId.toStdString();
 
         QJsonObject press;
         press.insert(QStringLiteral("type"), QStringLiteral("press"));
@@ -584,6 +600,57 @@ private:
             });
     }
 
+    void refreshTargetIdentity()
+    {
+        m_targetPid = 0;
+        m_targetWindowId.clear();
+#ifdef VOICE_HAVE_X11
+        if (!m_display) {
+            m_display = XOpenDisplay(nullptr);
+        }
+        if (!m_display) {
+            return;
+        }
+        Display *display = m_display;
+
+        Window root = DefaultRootWindow(display);
+        Atom activeAtom = XInternAtom(display, "_NET_ACTIVE_WINDOW", True);
+        Atom pidAtom = XInternAtom(display, "_NET_WM_PID", True);
+        unsigned char *data = nullptr;
+        unsigned long items = 0;
+        unsigned long remaining = 0;
+        int format = 0;
+        Atom type = None;
+
+        if (activeAtom != None
+            && XGetWindowProperty(display, root, activeAtom, 0, 1, False,
+                                  XA_WINDOW, &type, &format, &items, &remaining,
+                                  &data) == Success
+            && data && items == 1) {
+            Window window = *reinterpret_cast<Window *>(data);
+            XFree(data);
+            data = nullptr;
+
+            XWindowAttributes attributes{};
+            if (window != None && XGetWindowAttributes(display, window, &attributes)) {
+                m_targetWindowId = QString::number(static_cast<qulonglong>(window));
+
+                if (pidAtom != None
+                    && XGetWindowProperty(display, window, pidAtom, 0, 1, False,
+                                          XA_CARDINAL, &type, &format, &items,
+                                          &remaining, &data) == Success
+                    && data && items == 1) {
+                    m_targetPid = static_cast<qint64>(
+                        *reinterpret_cast<unsigned long *>(data));
+                }
+            }
+        }
+        if (data) {
+            XFree(data);
+        }
+#endif
+    }
+
     void ensureTicket()
     {
         if (!m_ticketId.isEmpty()) {
@@ -601,8 +668,8 @@ private:
         ticket.insert(QStringLiteral("app_id"),
                       context ? QString::fromStdString(context->program())
                               : QStringLiteral("fcitx5-input-context"));
-        ticket.insert(QStringLiteral("pid"), 0.0);
-        ticket.insert(QStringLiteral("window_id"), QString());
+        ticket.insert(QStringLiteral("pid"), static_cast<double>(m_targetPid));
+        ticket.insert(QStringLiteral("window_id"), m_targetWindowId);
         ticket.insert(QStringLiteral("focus_epoch"), static_cast<double>(m_focusEpoch));
         ticket.insert(QStringLiteral("sensitive"),
                       context
@@ -621,6 +688,11 @@ private:
     quint64 m_focusEpoch = 0;
     QString m_ticketId;
     QDateTime m_ticketCreatedAt;
+    qint64 m_targetPid = 0;
+    QString m_targetWindowId;
+#ifdef VOICE_HAVE_X11
+    Display *m_display = nullptr;
+#endif
 
     int m_fd = -1;
     bool m_connected = false;

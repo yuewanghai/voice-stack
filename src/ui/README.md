@@ -84,13 +84,21 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 ### 安装 addon（本机测试）
 
 ```bash
-cmake --install build/ui --prefix "$HOME/.local"
-FCITX_ADDON_DIRS="$HOME/.local/lib/fcitx5:/usr/lib/x86_64-linux-gnu/fcitx5" \
-FCITX_DATA_DIRS="$HOME/.local/share/fcitx5:/usr/share/fcitx5" \
-DISPLAY=:0 fcitx5 -r -D
+./tools/install_fcitx_addon.sh
 ```
 
-Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker: connected to voice-stack UI`。F8 是默认热键；UI 不在线时 F8 原样放行，避免变成死键。
+Fcitx5 不会自动搜索 `$HOME/.local/lib/fcitx5`。脚本会提示需要的 `FCITX_ADDON_DIRS`；手工启动等价于：
+
+```bash
+export FCITX_ADDON_DIRS="/usr/lib/x86_64-linux-gnu/fcitx5:$HOME/.local/lib/fcitx5"
+fcitx5-remote -e
+sleep 2
+fcitx5 -r -d
+```
+
+`FCITX_ADDON_DIRS` 必须同时包含系统 addon 库目录和用户目录；只写用户目录会导致 `dbus`、`clipboard` 等系统 addon 加载失败。重启要用 `-r/--replace`；普通 `fcitx5 -d` 在已有实例仍占用 DBus 名时会卸载全部 addon。
+
+Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker: connected to voice-stack UI`。F8 是默认热键；UI 不在线时 F8 原样放行，避免变成死键。X11 下 addon 在按下 F8 时从 `_NET_ACTIVE_WINDOW` / `_NET_WM_PID` 取真实 `window_id` 和 `pid`，写入 ticket；Wayland 下这两个字段仍为空，AT-SPI/Compositor 会按设计降级。
 
 ## 胶囊主题
 
@@ -117,4 +125,4 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 因设置页未实现，暂显示“知道了”。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
 
-未实现：AT-SPI/libei/剪贴板 sink、Workbench、每会话 nonce、真实 `app_id`、设置页、Wayland 验证、真实云端端到端验收。产品级验收前必须补齐；详见 `docs/modules/ui.md`。
+未实现：AT-SPI 真实桌面验收、Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、设置页、每会话 nonce。X11 的 `pid`/`window_id` 已接通；AT-SPI 仍是可选后端，默认关闭。详见 `docs/modules/ui.md`。

@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux 语音输入目标交付架构</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #1f2328;
+  --muted: #667085;
+  --line: #e4e7ec;
+  --accent: #2457d6;
+  --accent-soft: #eff4ff;
+  --warn: #b54708;
+  --warn-soft: #fffaeb;
+  --ok: #027a48;
+  --ok-soft: #ecfdf3;
+  --radius: 12px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+main { max-width: 1180px; margin: 0 auto; padding: 36px 26px 72px; }
+h1 { font-size: 31px; line-height: 1.3; letter-spacing: -0.02em; margin: 0 0 8px; }
+h2 { font-size: 23px; line-height: 1.4; margin: 42px 0 14px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 26px 0 10px; color: #111827; }
+h4 { font-size: 16px; margin: 18px 0 8px; }
+p { margin: 10px 0; }
+ul, ol { margin: 10px 0 10px 24px; padding: 0; }
+li { margin: 7px 0; }
+strong { font-weight: 650; }
+code {
+  background: #f2f4f7;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  word-break: break-word;
+}
+pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 18px 20px;
+  border-radius: var(--radius);
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.6;
+  border: 1px solid #0b1220;
+}
+pre code { background: transparent; color: inherit; padding: 0; font-size: 13px; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin: 16px 0 24px;
+  font-size: 14px;
+}
+th, td { padding: 11px 13px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+th { background: #f9fafb; font-weight: 650; color: #101828; }
+tr:last-child td { border-bottom: none; }
+blockquote {
+  margin: 16px 0;
+  padding: 13px 17px;
+  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
+  color: #243b6b;
+  border-radius: 0 10px 10px 0;
+}
+blockquote p { margin: 0; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+hr { border: none; border-top: 1px solid var(--line); margin: 30px 0; }
+.lead {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  margin: 18px 0 8px;
+}
+.meta { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+.note {
+  background: var(--warn-soft);
+  border: 1px solid #fedf89;
+  color: #7a2e0e;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 14px 0;
+  font-size: 14.5px;
+}
+.ok {
+  background: var(--ok-soft);
+  border: 1px solid #abefc6;
+  color: #05603a;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin: 14px 0;
+  font-size: 14.5px;
+}
+.mermaid-wrap {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin: 18px 0;
+  overflow: auto;
+}
+.mermaid-wrap .caption { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+.mermaid { min-width: 680px; }
+footer { margin-top: 40px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+@media (max-width: 760px) {
+  main { padding: 22px 14px 46px; }
+  h1 { font-size: 24px; }
+  h2 { font-size: 19px; }
+  table { display: block; overflow-x: auto; white-space: nowrap; }
+  th, td { min-width: 160px; }
+  .mermaid { min-width: 560px; }
+}
+</style>
+</head>
+<body>
+<main>
+<div class="lead">
+  <div class="meta">2026-12-08 · vs300 架构设计 · 目标交付与降级方案</div>
+</div>
+<h1 id="linux">Linux 语音输入目标交付架构：可降级、可观测、可回滚的完整方案</h1>
+<p>日期：2026-12-08<br>
+适用：vs300 当前 Qt/C++ UI + Fcitx5 addon + broker 架构<br>
+目标：在“应用不走标准输入法协议、Fcitx5 拿不到焦点、Wayland/X11 差异、终端/密码框/焦点切换”等情况下，做到<strong>文本不丢、不误写、不污染新窗口、失败可解释</strong>。</p>
+<blockquote>
+<p>没有“完美”的 Linux 文本注入方案。Wayland 没有统一的全局焦点 API，应用工具包和输入法支持差异很大，CJK 模拟键盘也不可靠。本方案追求的是：<strong>任何一条路径失败时都能安全降级，而不是假设一条路径通吃。</strong></p>
+</blockquote>
+<h2 id="1">1. 设计目标与非目标</h2>
+<h3 id="11">1.1 目标</h3>
+<ol>
+<li><strong>触发不依赖目标应用</strong>：非 Fcitx5 应用也能开始录音。</li>
+<li><strong>交付分层降级</strong>：协议提交优先；不可用时依次尝试 AT-SPI、合成器注入、剪贴板。</li>
+<li><strong>目标锁定在按下瞬间</strong>：松键后不追新焦点，避免把文字写进用户后来切换的窗口。</li>
+<li><strong>失败不丢文本</strong>：交付失败时至少进剪贴板；剪贴板不可用时保留在 UI 内存并提供手动复制。</li>
+<li><strong>敏感输入框零自动写入、零自动复制</strong>。</li>
+<li><strong>结果未知不重复写入</strong>：commit 超时后不再尝试其他插入方式，只复制并提示检查。</li>
+<li><strong>可观测</strong>：每次交付记录“触发源、目标类型、sink、降级原因、耗时”，不记录正文。</li>
+<li><strong>可回滚</strong>：新路径全部走 feature flag，失败可退回当前 Fcitx5-only 路径。</li>
+</ol>
+<h3 id="12">1.2 非目标</h3>
+<ul>
+<li>不做全量 AT-SPI FocusProvider；AT-SPI 只作为可选目标提供者和 Unicode 插入 sink。</li>
+<li>不把 libei/portal 作为唯一交付路径；它只是 Wayland 的可选增强。</li>
+<li>不默认自动粘贴；默认“复制 + 用户 Ctrl+V”。</li>
+<li>不追求“任意应用、任意语言、任意布局都能模拟键盘输入”；CJK 模拟键盘需逐应用验证。</li>
+</ul>
+<h2 id="2">2. 总体架构</h2>
+<pre><code class="language-mermaid">flowchart TB
+    subgraph Trigger[触发层]
+        F[Fcitx5 addon&lt;br/&gt;仅在有 InputContext 时]
+        P[Portal GlobalShortcuts&lt;br/&gt;Wayland 可选]
+        X[X11 XGrabKey&lt;br/&gt;X11]
+        E[evdev&lt;br/&gt;最终兜底]
+    end
+
+    F --&gt; AR[TriggerArbiter&lt;br/&gt;去重/单源持有/事件时间]
+    P --&gt; AR
+    X --&gt; AR
+    E --&gt; AR
+
+    AR --&gt; SC[SessionCore&lt;br/&gt;控制线程]
+    SC --&gt; TL[TargetLeaseStore&lt;br/&gt;按下时锁目标]
+    TL --&gt; TP[TargetProvider&lt;br/&gt;Fcitx5 / X11 / AT-SPI / Null]
+    SC --&gt; DR[DeliveryRouter&lt;br/&gt;控制/IO 线程]
+    DR --&gt; S1[ProtocolSink&lt;br/&gt;Fcitx5 commitString]
+    DR --&gt; S2[AtspiSink&lt;br/&gt;EditableText insert]
+    DR --&gt; S3[CompositorSink&lt;br/&gt;portal/libei/wtype/ydotool]
+    DR --&gt; S4[ClipboardSink&lt;br/&gt;QClipboard + 可选 PasteBackend]
+    S4 --&gt; UI[胶囊/Toast&lt;br/&gt;已复制/已插入/已阻止]
+    S1 --&gt; B[Broker]
+    B --&gt; F
+</code></pre>
+<h3 id="21">2.1 核心原则</h3>
+<ol>
+<li><strong>触发层与交付层解耦</strong>：Fcitx5 不再是唯一触发入口。</li>
+<li><strong>目标租约与文本分离</strong>：文本在松键后继续 finalize，目标租约在按下时已经锁定。</li>
+<li><strong>降级只对“确定失败”继续</strong>：超时/结果未知不继续尝试其他插入方式，避免重复写入。</li>
+<li><strong>剪贴板是最后一道保险，不是第一选择</strong>：能原生插入时仍走原生插入。</li>
+<li><strong>目标身份优先于应用身份</strong>：只认 <code>app_id</code> 不够，至少要有窗口/控件级标识；否则不自动粘贴。</li>
+</ol>
+<h2 id="3">3. 核心契约</h2>
+<h3 id="31-targetticket">3.1 TargetTicket 扩展</h3>
+<p>当前 <code>TargetTicket</code> 只有 <code>ticketId/appId/focusEpoch/sensitive</code>。建议保留兼容字段，新增可选字段：</p>
+<pre><code class="language-cpp">enum class TargetKind {
+    None,
+    Fcitx5InputContext,
+    X11Window,
+    AtspiAccessible,
+    WaylandSurface,
+};
+
+enum class TargetCapability {
+    CommitString,
+    AtspiEditableText,
+    CompositorText,
+    ClipboardOnly,
+};
+
+struct TargetTicket {
+    QString ticketId;          // Fcitx5 租约；非 Fcitx5 可为空
+    QString appId;             // 真实 program/WM_CLASS，不再固定字符串
+    QString windowId;          // X11 window / Wayland surface id（可空）
+    qint64 pid = 0;
+    QString accessibleId;      // AT-SPI 对象标识（可空）
+    TargetKind kind = TargetKind::None;
+    QFlags&lt;TargetCapability&gt; capabilities;
+    QString pasteProfile;      // terminal/emacs/default/manual
+    quint64 focusEpoch = 0;
+    bool sensitive = false;
+    bool editable = false;
+    QDateTime createdAt;
+    QDateTime expiresAt;
+};
+</code></pre>
+<p>兼容策略：</p>
+<ul>
+<li>JSON 编码只增加可选字段；旧 addon 不传时，<code>kind</code> 回退 <code>Fcitx5InputContext</code>，<code>appId</code> 回退旧值。</li>
+<li><code>ticketId</code> 为空不再等于“无效”；非 Fcitx5 目标允许无 ticket，但只能走 AT-SPI/剪贴板，不能走协议提交。</li>
+<li><code>isValid()</code> 拆成 <code>hasProtocolLease()</code> 和 <code>isTargetAlive()</code>，避免把“无 ticket”误判成“无目标”。</li>
+</ul>
+<h3 id="32-targetlease">3.2 TargetLease</h3>
+<pre><code class="language-cpp">struct TargetLease {
+    QString leaseId;
+    TargetTicket ticket;
+    TriggerSource source;      // Fcitx5/Portal/X11/evdev
+    qint64 capturedAtMonoMs;
+    bool stale = false;
+    QString staleReason;       // focus_changed/target_closed/broker_down
+};
+</code></pre>
+<ul>
+<li><strong>按下时捕获</strong>：<code>SessionCore::onHotkeyPressedAt()</code> 里 acquire，不在松键后重新取焦点。</li>
+<li><strong>松键后验证</strong>：<code>validate()</code> 检查目标是否仍存活、是否仍聚焦、是否仍可编辑。</li>
+<li><strong>失效不取消会话</strong>：焦点切走只标 <code>stale</code>，继续 ASR；final 时直接走剪贴板。这样不会因为用户切窗口而丢掉整段话。</li>
+</ul>
+<h3 id="33-deliveryresult">3.3 DeliveryResult 扩展</h3>
+<p>保留现有 <code>DeliveryOutcome</code>，新增“原因”维度，避免 UI 只能看到 <code>TargetUnavailable</code>：</p>
+<pre><code class="language-cpp">enum class DeliveryReason {
+    None,
+    NoTarget,
+    FocusChanged,
+    TargetClosed,
+    BrokerDown,
+    CommitTimeout,
+    Sensitive,
+    ReadOnly,
+    CompositionActive,
+    ClipboardUnavailable,
+    PermissionDenied,
+    SinkUnsupported,
+};
+</code></pre>
+<p>UI 继续使用 <code>Inserted / CopiedFallback / SensitiveBlocked / TargetUnavailable / Unsupported / OutcomeUnknown</code>，详情里带 <code>reason</code>。</p>
+<h2 id="4">4. 触发层</h2>
+<h3 id="41">4.1 触发源优先级</h3>
+<table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>触发源</th>
+<th>适用</th>
+<th>权限/代价</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Fcitx5 addon</td>
+<td>应用接入 Fcitx5 且有焦点</td>
+<td>无额外权限</td>
+<td>目标质量最高，直接拿 InputContext</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Portal GlobalShortcuts</td>
+<td>Wayland 且桌面支持</td>
+<td>用户授权一次</td>
+<td>隐私最好，不读全键盘</td>
+</tr>
+<tr>
+<td>3</td>
+<td>X11 XGrabKey</td>
+<td>X11</td>
+<td>无 root</td>
+<td>只抓指定组合键，冲突时失败</td>
+</tr>
+<tr>
+<td>4</td>
+<td>evdev</td>
+<td>Wayland/X11 兜底</td>
+<td><code>input</code> 组权限</td>
+<td>读全键盘，隐私成本最高；只做最后兜底</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42-triggerarbiter">4.2 TriggerArbiter</h3>
+<pre><code class="language-cpp">struct TriggerEvent {
+    TriggerSource source;
+    Phase phase;             // Press / Release
+    quint64 eventMonoMs;
+    QString physicalKey;     // 归一化后的键名
+};
+</code></pre>
+<p>规则：</p>
+<ol>
+<li><strong>单源持有</strong>：一次会话只允许一个 source 持有；其它 source 的 press/release 忽略。</li>
+<li><strong>时间去重</strong>：同一物理键在 150–250 ms 内只接受第一个 press；release 只接受 owner 的 release。</li>
+<li><strong>优先级选择</strong>：同一按键同时到达时，Fcitx5 &gt; Portal &gt; X11 &gt; evdev；因为 Fcitx5 的目标质量最高。</li>
+<li><strong>owner 失联</strong>：owner 在 release 后 300 ms 未到，允许次优 source 接管 release，避免会话卡在 Recording。</li>
+<li><strong>事件时间</strong>：全部用 <code>CLOCK_MONOTONIC</code> 的 <code>eventMonoMs</code>，不用 UI 处理时刻；现有链路已经这么做，继续保留。</li>
+</ol>
+<h3 id="43">4.3 无权限时的降级</h3>
+<ul>
+<li>没有 <code>input</code> 组权限：禁用 evdev，提示“全局触发不可用，可继续使用 Fcitx5 内触发”；不崩溃、不反复弹窗。</li>
+<li>Portal 不可用：跳过，尝试 X11/evdev。</li>
+<li>X11 grab 失败（快捷键被 WM 占用）：提示换键，或退到 evdev。</li>
+<li>所有全局触发都不可用：保留 Fcitx5-only 模式；UI 明确显示当前覆盖范围。</li>
+</ul>
+<h2 id="5">5. 目标获取</h2>
+<h3 id="51">5.1 目标提供者</h3>
+<pre><code class="language-cpp">class TargetProvider {
+public:
+    virtual TargetLease acquire(const TriggerContext &amp;ctx) = 0;
+    virtual bool validate(const TargetLease &amp;lease) = 0;
+};
+</code></pre>
+<p>实现：</p>
+<ol>
+<li><strong>Fcitx5TicketProvider</strong>：从 broker 的最近 ticket 取；<code>app_id</code> 用 <code>InputContext::program()</code>，空时回退 <code>fcitx5-input-context</code>；读 <code>PasswordOrSensitive</code>、preedit 状态。</li>
+<li><strong>X11TargetProvider</strong>：<code>XGetInputFocus</code> + <code>_NET_WM_PID</code> + <code>WM_CLASS</code>；记录 window id、pid、app class。</li>
+<li><strong>AtspiTargetProvider</strong>：读 <code>AtspiAccessible</code> 焦点对象；记录 accessible id、role、<code>EDITABLE</code>、<code>READ_ONLY</code>、<code>PASSWORD_TEXT</code>。</li>
+<li><strong>NullTargetProvider</strong>：Wayland 无焦点 API、或所有 provider 都失败时使用；只允许剪贴板。</li>
+</ol>
+<h3 id="52">5.2 目标验证</h3>
+<table>
+<thead>
+<tr>
+<th>目标类型</th>
+<th>验证条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fcitx5</td>
+<td><code>focusEpoch</code> 未变、InputContext 仍聚焦、<code>ticket</code> 未过期、未进入密码态</td>
+</tr>
+<tr>
+<td>X11</td>
+<td>active window id 与捕获时一致、pid 仍存活、窗口未销毁</td>
+</tr>
+<tr>
+<td>AT-SPI</td>
+<td>焦点 accessible 与捕获时一致、仍 <code>EDITABLE</code>、非 <code>READ_ONLY</code>、非 <code>PASSWORD_TEXT</code></td>
+</tr>
+<tr>
+<td>Wayland surface</td>
+<td>无全局验证能力；只能依赖 AT-SPI 或直接剪贴板</td>
+</tr>
+</tbody>
+</table>
+<p>验证失败：<code>lease.stale = true</code>，final 时不再尝试任何插入，直接剪贴板；提示“目标窗口已切换，已复制，未写入新窗口”。</p>
+<h2 id="6">6. 交付路由</h2>
+<h3 id="61-sink">6.1 Sink 顺序</h3>
+<pre><code class="language-text">SensitiveGuard
+  → ProtocolSink (Fcitx5 commitString)
+  → AtspiSink (EditableText insert)
+  → CompositorSink (portal/libei/wtype/ydotool)
+  → ClipboardSink
+</code></pre>
+<p>顺序理由：</p>
+<ul>
+<li><strong>ProtocolSink</strong> 最像原生输入，光标/撤销/输入法状态最干净。</li>
+<li><strong>AtspiSink</strong> 直接插入 Unicode，不依赖键盘布局；但覆盖有限、可能卡住。</li>
+<li><strong>CompositorSink</strong> 覆盖更广，但 CJK/布局/权限问题多。</li>
+<li><strong>ClipboardSink</strong> 最通用，作为最终保险。</li>
+</ul>
+<h3 id="62">6.2 不是“无脑顺序重试”</h3>
+<p>这是本方案最关键的安全规则：</p>
+<table>
+<thead>
+<tr>
+<th>上一个结果</th>
+<th>是否继续下一个 sink</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Inserted</code></td>
+<td>停止</td>
+<td>已成功</td>
+</tr>
+<tr>
+<td><code>TargetUnavailable</code> / <code>Unsupported</code></td>
+<td>可以继续</td>
+<td>确定没有写入</td>
+</tr>
+<tr>
+<td><code>SensitiveBlocked</code></td>
+<td>停止</td>
+<td>安全策略</td>
+</tr>
+<tr>
+<td><code>OutcomeUnknown</code>（超时/连接断）</td>
+<td><strong>停止插入，只复制</strong></td>
+<td>可能已经写入，继续插入会重复</td>
+</tr>
+<tr>
+<td><code>ClipboardUnavailable</code></td>
+<td>停止，保留 UI 文本</td>
+<td>没有安全落点</td>
+</tr>
+</tbody>
+</table>
+<p>因此 <code>ProtocolSink</code> 800 ms 超时后，不再尝试 AT-SPI/Compositor；只调用 <code>ClipboardSink.copy()</code>，并提示“提交结果未知，已复制，请检查是否已插入”。这能避免最糟的“双份文本”。</p>
+<h3 id="63-deliveryrouter">6.3 DeliveryRouter 伪代码</h3>
+<pre><code class="language-cpp">DeliveryResult DeliveryRouter::deliver(const QString &amp;text, const TargetLease &amp;lease)
+{
+    if (lease.ticket.sensitive) {
+        return result(SensitiveBlocked, DeliveryReason::Sensitive);
+    }
+    if (!lease.isTargetAlive()) {
+        return clipboardOnly(text, lease.staleReason);
+    }
+
+    QVector&lt;DeliverySink*&gt; plan = buildPlan(lease);
+    for (DeliverySink *sink : plan) {
+        if (!sink-&gt;canAttempt(lease)) continue;
+
+        DeliveryAttempt a = sink-&gt;insert(text, lease, deadlineFor(sink));
+        if (a.outcome == Inserted) return a.result;
+        if (a.outcome == SensitiveBlocked) return a.result;
+        if (a.outcome == OutcomeUnknown) {
+            // 可能已写入，绝不继续插入
+            return clipboardOnly(text, a.reason, /*warn=*/true);
+        }
+        // TargetUnavailable / Unsupported 才继续
+    }
+    return clipboardOnly(text, DeliveryReason::NoTarget);
+}
+</code></pre>
+<h2 id="7">7. 降级矩阵</h2>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>触发</th>
+<th>目标</th>
+<th>交付</th>
+<th>用户可见结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fcitx5 应用，焦点正常</td>
+<td>Fcitx5</td>
+<td>InputContext</td>
+<td>ProtocolSink</td>
+<td>直接上屏</td>
+</tr>
+<tr>
+<td>Fcitx5 应用，松键前焦点切走</td>
+<td>Fcitx5</td>
+<td>旧 lease 失效</td>
+<td>ClipboardSink</td>
+<td>“已复制，未写入新窗口”</td>
+</tr>
+<tr>
+<td>非 Fcitx5，X11，标准输入框</td>
+<td>X11/evdev</td>
+<td>X11 window</td>
+<td>AT-SPI（可编辑）→ Clipboard</td>
+<td>能插入则插入；否则复制</td>
+</tr>
+<tr>
+<td>非 Fcitx5，Wayland，标准输入框</td>
+<td>Portal/evdev</td>
+<td>AT-SPI 或无</td>
+<td>AT-SPI → Clipboard</td>
+<td>多数情况复制 + 手动粘贴</td>
+</tr>
+<tr>
+<td>非 Fcitx5，Wayland，无 AT-SPI</td>
+<td>Portal/evdev</td>
+<td>Null</td>
+<td>Clipboard</td>
+<td>“已复制，按 Ctrl+V”</td>
+</tr>
+<tr>
+<td>终端</td>
+<td>任意</td>
+<td>终端 window</td>
+<td>Clipboard + 终端 profile</td>
+<td>默认手动；自动粘贴用 <code>Ctrl+Shift+V</code></td>
+</tr>
+<tr>
+<td>Emacs</td>
+<td>任意</td>
+<td>Emacs window</td>
+<td>Clipboard + <code>Ctrl+Y</code> profile</td>
+<td>默认手动；自动粘贴需验证</td>
+</tr>
+<tr>
+<td>Vim/Neovim</td>
+<td>任意</td>
+<td>终端/窗口</td>
+<td>Clipboard only</td>
+<td>手动 <code>"+p</code>，不自动</td>
+</tr>
+<tr>
+<td>密码框</td>
+<td>任意</td>
+<td>Fcitx5/AT-SPI 检测</td>
+<td>停止</td>
+<td>“检测到密码框，已阻止”</td>
+</tr>
+<tr>
+<td>只读输入框</td>
+<td>任意</td>
+<td>AT-SPI <code>READ_ONLY</code></td>
+<td>Clipboard</td>
+<td>“只读，已复制”</td>
+</tr>
+<tr>
+<td>输入法组合中</td>
+<td>Fcitx5</td>
+<td>preedit 非空</td>
+<td>等待 200 ms → Clipboard</td>
+<td>不打断组合；必要时复制</td>
+</tr>
+<tr>
+<td>Broker 断开</td>
+<td>任意</td>
+<td>Fcitx5 lease 失效</td>
+<td>Clipboard</td>
+<td>“连接中断，已复制”</td>
+</tr>
+<tr>
+<td>commit 800 ms 超时</td>
+<td>Fcitx5</td>
+<td>结果未知</td>
+<td>Clipboard only</td>
+<td>“结果未知，已复制，请检查”</td>
+</tr>
+<tr>
+<td>剪贴板不可用</td>
+<td>任意</td>
+<td>无</td>
+<td>保留 UI 内存 + 手动复制</td>
+<td>“剪贴板不可用，文本仍保留”</td>
+</tr>
+<tr>
+<td>应用退出</td>
+<td>任意</td>
+<td>target closed</td>
+<td>Clipboard</td>
+<td>“目标已关闭，已复制”</td>
+</tr>
+<tr>
+<td>锁屏</td>
+<td>任意</td>
+<td>不可用</td>
+<td>取消会话</td>
+<td>不写入、不复制</td>
+</tr>
+<tr>
+<td>快速重按</td>
+<td>任意</td>
+<td>多会话</td>
+<td>代际过滤</td>
+<td>旧回调不写新会话</td>
+</tr>
+<tr>
+<td>同一应用多窗口</td>
+<td>任意</td>
+<td>window id 不同</td>
+<td>只写捕获窗口</td>
+<td>不串窗口</td>
+</tr>
+<tr>
+<td>CJK 文本</td>
+<td>任意</td>
+<td>模拟键盘</td>
+<td>默认 Clipboard</td>
+<td>避免布局/编码导致乱码</td>
+</tr>
+<tr>
+<td>无全局触发权限</td>
+<td>Fcitx5</td>
+<td>Fcitx5 only</td>
+<td>Fcitx5 协议 → Clipboard</td>
+<td>覆盖范围提示</td>
+</tr>
+</tbody>
+</table>
+<h2 id="8">8. 特殊场景细化</h2>
+<h3 id="81">8.1 焦点切换</h3>
+<ul>
+<li><strong>按下瞬间锁目标</strong>；松键后不跟随焦点。</li>
+<li>如果用户在 finalize 期间切走：旧 lease <code>stale</code>，不写入新窗口，直接剪贴板。</li>
+<li>如果用户切回原窗口：重新验证 active target 与 lease 一致，才可以协议提交；否则仍剪贴板。</li>
+<li>不再用 <code>onFocusOut</code> 直接 <code>cancel()</code>；改为 <code>markTargetStale()</code>。这是对当前行为的关键修正。</li>
+</ul>
+<h3 id="82-broker">8.2 Broker 断开/重连</h3>
+<ul>
+<li>断开时标记 <code>protocolAvailable=false</code>，不取消会话。</li>
+<li>final 时直接 <code>ClipboardSink</code>；重连后新会话再走协议。</li>
+<li>旧 <code>commit</code> 回调如果晚到，用 <code>deliveryId</code> 丢弃，不改变已定的结果。</li>
+</ul>
+<h3 id="83-commit">8.3 Commit 超时</h3>
+<ul>
+<li>800 ms 超时即 <code>OutcomeUnknown</code>。</li>
+<li>不重试 commit；不尝试 AT-SPI/Compositor；只复制。</li>
+<li>UI 文案必须说明“可能已插入”，避免用户重复粘贴造成双份。</li>
+</ul>
+<h3 id="84">8.4 剪贴板</h3>
+<ul>
+<li><code>ClipboardSink</code> 必须在 GUI 线程执行（Qt <code>QClipboard</code> 限制）。</li>
+<li>控制线程通过 <code>ClipboardBridge</code> 排队，不直接用 <code>QGuiApplication::clipboard()</code>。</li>
+<li>复制成功：<code>CopiedFallback</code>；复制失败：保留 <code>text</code> 在 <code>SessionCore</code>/历史中，UI 提供“重试复制”。</li>
+<li>不自动恢复旧剪贴板：不可靠，且可能覆盖用户刚复制的内容。</li>
+<li>可选“敏感剪贴板标记”：非敏感文本可设置 <code>x-kde-passwordManagerHint</code> 为 <code>secret</code>，减少剪贴板管理器收录；敏感文本直接不复制。</li>
+</ul>
+<h3 id="85-emacsvim">8.5 终端/Emacs/Vim</h3>
+<ul>
+<li>不做“统一 Ctrl+V”。维护 <code>PasteProfile</code>：</li>
+<li><code>default</code>: <code>Ctrl+V</code></li>
+<li><code>terminal</code>: <code>Ctrl+Shift+V</code></li>
+<li><code>emacs</code>: <code>Ctrl+Y</code></li>
+<li><code>vim</code>: 不自动，提示手动 <code>"+p</code></li>
+<li><code>unknown</code>: 不自动，只复制</li>
+<li>自动粘贴只在 <code>lease</code> 仍有效、active window 一致、profile 明确时执行；执行前再校验一次窗口 id。</li>
+<li>CJK 文本默认不自动粘贴；自动粘贴作为实验特性，按应用白名单逐项验证。</li>
+</ul>
+<h3 id="86">8.6 输入法组合中</h3>
+<ul>
+<li>Fcitx5 <code>InputContext</code> preedit 非空时，<code>commitString</code> 可能污染组合。</li>
+<li>策略：等待 200 ms 让组合结束；仍非空则不走协议，直接剪贴板并提示。</li>
+<li>不在用户组合拼音时强行 <code>reset()</code>，避免丢失用户正在输入的内容。</li>
+</ul>
+<h3 id="87">8.7 敏感输入框</h3>
+<ul>
+<li>Fcitx5 <code>CapabilityFlag::PasswordOrSensitive</code>。</li>
+<li>AT-SPI <code>PASSWORD_TEXT</code> 角色。</li>
+<li>命中后：不自动写入、不自动复制、不加入历史；会话结束即丢弃正文。</li>
+<li>如产品确需“手动复制”，放在设置里显式开启，并且每次弹确认；默认关闭。</li>
+</ul>
+<h3 id="88">8.8 目标身份不足</h3>
+<ul>
+<li>只有 <code>app_id</code>、没有 window/accessible/input-context 时，<strong>不自动粘贴</strong>，只复制。</li>
+<li>避免“同一个应用多个窗口”把文字粘到错误窗口。</li>
+<li><code>app_id</code> 必须来自真实 program/WM_CLASS，不能再用固定字符串。</li>
+</ul>
+<h2 id="9">9. 线程、时序与幂等</h2>
+<h3 id="91">9.1 线程归属</h3>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>线程</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>evdev/X11/Portal 触发</td>
+<td>专用 trigger 线程</td>
+<td>低延迟、不阻塞 UI</td>
+</tr>
+<tr>
+<td>TriggerArbiter</td>
+<td>控制线程</td>
+<td>单源状态</td>
+</tr>
+<tr>
+<td>SessionCore</td>
+<td>控制线程</td>
+<td>会话状态唯一持有者</td>
+</tr>
+<tr>
+<td>ProtocolSink</td>
+<td>控制线程 + broker 异步</td>
+<td>现有 broker 已是异步</td>
+</tr>
+<tr>
+<td>AtspiSink</td>
+<td>专用 IO 线程</td>
+<td>AT-SPI 可能阻塞，必须超时</td>
+</tr>
+<tr>
+<td>CompositorSink</td>
+<td>专用 IO 线程</td>
+<td>外部命令/portal 可能阻塞</td>
+</tr>
+<tr>
+<td>ClipboardSink</td>
+<td>GUI 线程（bridge 排队）</td>
+<td>Qt 限制</td>
+</tr>
+<tr>
+<td>胶囊/Toast</td>
+<td>GUI 线程</td>
+<td>只读快照</td>
+</tr>
+</tbody>
+</table>
+<h3 id="92">9.2 时序预算</h3>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>预算</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>press → SessionCore begin</td>
+<td>≤ 5 ms（控制线程）</td>
+</tr>
+<tr>
+<td>final text → 首个 sink</td>
+<td>≤ 10 ms</td>
+</tr>
+<tr>
+<td>Protocol commit</td>
+<td>800 ms 上限</td>
+</tr>
+<tr>
+<td>AT-SPI insert</td>
+<td>300 ms 上限</td>
+</tr>
+<tr>
+<td>Compositor insert</td>
+<td>500 ms 上限</td>
+</tr>
+<tr>
+<td>Clipboard copy</td>
+<td>50 ms 上限</td>
+</tr>
+<tr>
+<td>总交付预算</td>
+<td>1.5 s 内必须出结果</td>
+</tr>
+</tbody>
+</table>
+<h3 id="93">9.3 幂等</h3>
+<ul>
+<li>每次交付带 <code>deliveryId</code>；旧 <code>deliveryId</code> 的回调只记录，不改变当前会话。</li>
+<li><code>ProtocolSink</code> 的 commit 不能幂等，因此超时后绝不重试。</li>
+<li><code>AtspiSink</code> 插入前记录 <code>accessibleId</code> + <code>focusEpoch</code>；插入后不重试。</li>
+<li><code>ClipboardSink.copy</code> 可重试；复制前比较当前剪贴板文本，避免重复覆盖相同内容。</li>
+</ul>
+<h2 id="10">10. 安全与隐私</h2>
+<ol>
+<li><strong>evdev 只做最后兜底</strong>：读全键盘的隐私成本高；优先 Portal GlobalShortcuts 或 X11 grab。</li>
+<li><strong>不记录正文</strong>：日志只记录 <code>text_len</code>、<code>app_id</code>、<code>sink</code>、<code>reason</code>、耗时。</li>
+<li><strong>敏感框零自动复制</strong>：避免密码进入剪贴板历史。</li>
+<li><strong>剪贴板提示</strong>：复制后 UI 明确提示“已复制”，让用户知道内容进入剪贴板。</li>
+<li><strong>不默认自动粘贴</strong>：减少误粘到错误窗口的风险。</li>
+<li><strong>权限最小化</strong>：evdev 进程不联网、不持久化按键、只过滤配置的热键；如可行，用单独小 daemon。</li>
+<li><strong>不滥用 uinput</strong>：模拟键盘只作为可选 sink，不作为默认。</li>
+</ol>
+<h2 id="11_1">11. 可观测性</h2>
+<h3 id="111">11.1 事件</h3>
+<pre><code class="language-text">session_trigger { source, event_ms }
+target_acquired { kind, app_id, window_id, pid, sensitive, editable }
+target_stale { reason }
+delivery_attempt { sink, outcome, reason, latency_ms, text_len }
+delivery_final { outcome, reason, total_ms }
+trigger_duplicate { sources, delta_ms }
+</code></pre>
+<h3 id="112">11.2 指标</h3>
+<ul>
+<li>会话开始成功率（按应用/桌面）。</li>
+<li>协议插入率、AT-SPI 插入率、剪贴板兜底率。</li>
+<li><code>OutcomeUnknown</code> 率。</li>
+<li>焦点切换导致的 stale 率。</li>
+<li>敏感框拦截数。</li>
+<li>双源重复触发数。</li>
+<li>用户额外操作次数（复制后是否粘贴，可用 UI 事件近似）。</li>
+</ul>
+<h3 id="113-feature-flags">11.3 Feature flags</h3>
+<pre><code class="language-text">delivery.auto_clipboard = true      // P0 默认开
+delivery.auto_paste = false         // 默认关
+delivery.atspi = false              // 灰度
+delivery.compositor = false         // 灰度
+trigger.global = false              // P1 灰度
+trigger.portal = false              // 灰度
+target.follow_focus = false         // 默认锁按下目标
+</code></pre>
+<h2 id="12_1">12. 实施阶段</h2>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>内容</th>
+<th>工程量级</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0</td>
+<td>契约扩展、TargetLease、DeliveryRouter、ClipboardSink、敏感/未知策略、测试</td>
+<td>2–3 人日</td>
+<td>低</td>
+</tr>
+<tr>
+<td>P1</td>
+<td>TriggerArbiter、X11/evdev 全局触发、NullTarget、双源去重</td>
+<td>5–8 人日</td>
+<td>中</td>
+</tr>
+<tr>
+<td>P2</td>
+<td>AT-SPI TargetProvider + AtspiSink、PasteProfile、终端/Emacs 适配</td>
+<td>5–8 人日</td>
+<td>中高</td>
+</tr>
+<tr>
+<td>P3</td>
+<td>Wayland Portal GlobalShortcuts、可选 libei/portal 注入</td>
+<td>10–15 人日</td>
+<td>高，版本依赖</td>
+</tr>
+<tr>
+<td>P4</td>
+<td>合成器特定焦点提供者（KDE/GNOME 扩展）</td>
+<td>按需</td>
+<td>高，维护成本大</td>
+</tr>
+</tbody>
+</table>
+<h3 id="p0">P0 交付物</h3>
+<ul>
+<li><code>DeliveryRouter</code> + <code>ClipboardSink</code>；</li>
+<li><code>TargetTicket</code> 可选字段 + JSON 兼容；</li>
+<li><code>SessionCore</code> 的 <code>TargetLease</code>/stale 语义；</li>
+<li><code>OutcomeUnknown</code> 只复制、不重试；</li>
+<li>单元/集成测试。</li>
+</ul>
+<h3 id="p1">P1 交付物</h3>
+<ul>
+<li><code>TriggerArbiter</code>；</li>
+<li>X11 XGrabKey + evdev 触发；</li>
+<li><code>NullTargetProvider</code>；</li>
+<li>非 Fcitx5 应用会话开始；</li>
+<li>双源仲裁测试。</li>
+</ul>
+<h3 id="p2">P2 交付物</h3>
+<ul>
+<li>AT-SPI 焦点 provider + 插入 sink；</li>
+<li><code>PasteProfile</code> 与终端/Emacs 适配；</li>
+<li>自动粘贴灰度；</li>
+<li>CJK 验证矩阵。</li>
+</ul>
+<h2 id="13">13. 测试矩阵</h2>
+<h3 id="131">13.1 应用矩阵</h3>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>例子</th>
+<th>重点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GTK</td>
+<td>gedit、GNOME Terminal</td>
+<td>Fcitx5/AT-SPI</td>
+</tr>
+<tr>
+<td>Qt</td>
+<td>Kate、QLineEdit 测试壳</td>
+<td>Fcitx5/AT-SPI</td>
+</tr>
+<tr>
+<td>Electron/Chromium</td>
+<td>Chrome、VS Code</td>
+<td>Fcitx5 是否可用；AT-SPI 稳定性</td>
+</tr>
+<tr>
+<td>终端</td>
+<td>GNOME Terminal、Konsole、Alacritty、kitty</td>
+<td>粘贴键、CJK</td>
+</tr>
+<tr>
+<td>编辑器</td>
+<td>Emacs、Vim/Neovim</td>
+<td><code>Ctrl+Y</code>/<code>"+p</code>，不自动</td>
+</tr>
+<tr>
+<td>Java/Swing</td>
+<td>任意 Swing 输入框</td>
+<td>Fcitx5/XIM、剪贴板</td>
+</tr>
+<tr>
+<td>游戏/自绘</td>
+<td>SDL、Unity</td>
+<td>无输入框，剪贴板</td>
+</tr>
+<tr>
+<td>密码管理器</td>
+<td>KeePassXC 等</td>
+<td>敏感拦截</td>
+</tr>
+</tbody>
+</table>
+<h3 id="132">13.2 环境矩阵</h3>
+<ul>
+<li>X11：GNOME/Xfce/KDE。</li>
+<li>Wayland：GNOME、KDE、Sway/Hyprland（wlroots）。</li>
+<li>XWayland 应用。</li>
+<li>Fcitx5 开/关；IBus 共存（至少不冲突）。</li>
+</ul>
+<h3 id="133">13.3 故障注入</h3>
+<ul>
+<li>kill broker；</li>
+<li>ticket 过期；</li>
+<li>finalize 期间切焦点；</li>
+<li>目标窗口关闭；</li>
+<li>commit 超时；</li>
+<li>AT-SPI 调用 hang；</li>
+<li>剪贴板被占用/不可用；</li>
+<li>同一按键双源同时到达；</li>
+<li>100 次快速重按；</li>
+<li>锁屏/解锁。</li>
+</ul>
+<h3 id="134">13.4 验收标准</h3>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>非 Fcitx5 应用会话开始成功率</td>
+<td>≥ 95%（有全局触发后）</td>
+</tr>
+<tr>
+<td>协议插入成功率</td>
+<td>不低于当前基线</td>
+</tr>
+<tr>
+<td>交付失败文本保留率</td>
+<td>100%（剪贴板可用）</td>
+</tr>
+<tr>
+<td>敏感框自动写入/复制</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>OutcomeUnknown</code> 后重复插入</td>
+<td>0</td>
+</tr>
+<tr>
+<td>双源重复触发</td>
+<td>0/100 次</td>
+</tr>
+<tr>
+<td>焦点切走后写入新窗口</td>
+<td>0</td>
+</tr>
+<tr>
+<td>同应用多窗口串写</td>
+<td>0</td>
+</tr>
+</tbody>
+</table>
+<h2 id="14">14. 代码落点</h2>
+<h3 id="_1">新增</h3>
+<pre><code class="language-text">src/ui/delivery/target_lease.h/.cpp
+src/ui/delivery/delivery_router.h/.cpp
+src/ui/delivery/clipboard_sink.h/.cpp
+src/ui/delivery/atspi_sink.h/.cpp
+src/ui/delivery/compositor_sink.h/.cpp
+src/ui/delivery/paste_profile.h/.cpp
+src/ui/trigger/trigger_source.h
+src/ui/trigger/trigger_arbiter.h/.cpp
+src/ui/trigger/evdev_source.h/.cpp
+src/ui/trigger/x11_source.h/.cpp
+src/ui/trigger/portal_source.h/.cpp
+src/ui/target/x11_target_provider.h/.cpp
+src/ui/target/atspi_target_provider.h/.cpp
+src/ui/target/null_target_provider.h/.cpp
+</code></pre>
+<h3 id="_2">修改</h3>
+<ul>
+<li><code>src/ui/include/ui_contract.h</code>：<code>TargetTicket</code> 可选字段；<code>DeliveryReason</code>。</li>
+<li><code>src/ui/broker/broker_protocol.cpp</code>：可选字段编解码；旧客户端兼容。</li>
+<li><code>src/ui/fcitx5/voice_broker_addon.cpp</code>：真实 <code>app_id</code>（<code>InputContext::program()</code>）；preedit/敏感状态；无焦点时不再假设“无事件”。</li>
+<li><code>src/ui/broker/broker_text_delivery.*</code>：保留为 <code>ProtocolSink</code> 适配器，不再作为唯一 <code>TextDelivery</code>。</li>
+<li><code>src/ui/controller/session_core.*</code>：<code>TargetLease</code>、stale 语义、<code>OutcomeUnknown</code> 只复制、<code>onFocusOut</code> 不再直接 cancel。</li>
+<li><code>src/ui/controller/voice_session_controller.*</code>：只做 GUI 代理，新增 <code>targetKind</code>、<code>deliveryReason</code> 只读属性。</li>
+<li><code>src/ui/qml/Capsule*.qml</code>：Toast 文案；不显示“Esc 取消”。</li>
+</ul>
+<h2 id="15">15. 风险与取舍</h2>
+<table>
+<thead>
+<tr>
+<th>风险</th>
+<th>概率</th>
+<th>影响</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>evdev 权限缺失</td>
+<td>中</td>
+<td>全局触发不可用</td>
+<td>降级 Fcitx5-only + 设置引导</td>
+</tr>
+<tr>
+<td>Portal 版本不支持</td>
+<td>中</td>
+<td>Wayland 触发不可用</td>
+<td>evdev 兜底；再退 Fcitx5-only</td>
+</tr>
+<tr>
+<td>AT-SPI 卡住</td>
+<td>中</td>
+<td>交付延迟</td>
+<td>专用线程 + 300 ms 超时；超时只复制</td>
+</tr>
+<tr>
+<td>CJK 模拟键盘乱码</td>
+<td>中高</td>
+<td>文本错误</td>
+<td>默认剪贴板；自动粘贴白名单</td>
+</tr>
+<tr>
+<td>双源重复触发</td>
+<td>中</td>
+<td>重复会话</td>
+<td>TriggerArbiter + 时间去重</td>
+</tr>
+<tr>
+<td>剪贴板管理器收录</td>
+<td>中</td>
+<td>隐私</td>
+<td>提示；敏感文本不复制；可选 secret hint</td>
+</tr>
+<tr>
+<td>目标身份误判</td>
+<td>低中</td>
+<td>粘错窗口</td>
+<td>只认 window/accessible；身份不足只复制</td>
+</tr>
+<tr>
+<td>commit 超时重复</td>
+<td>低</td>
+<td>双份文本</td>
+<td>Unknown 后停止插入，只复制</td>
+</tr>
+</tbody>
+</table>
+<h2 id="16">16. 最终建议</h2>
+<p><strong>先做 P0，再做 P1，P2 灰度，P3 观察。</strong><br>
+P0 解决“文本丢失”，P1 解决“非 Fcitx5 应用不能开始”，P2 解决“能直接插入但协议不通”的应用，P3 只作为 Wayland 增强。不要把 AT-SPI FocusProvider 或 libei 作为第一优先级；它们投入大、覆盖窄、版本依赖重。</p>
+<p>如果只能选一个“最低成本、最高性价比”的组合：<strong>P0 自动剪贴板兜底 + P1 触发与交付解耦</strong>。这两步完成后，非标准应用至少能做到“按下能录、松键有字、失败不丢”，已经覆盖绝大多数实际场景。</p>
+<footer>本方案为工程设计稿：没有“完美”的 Linux 注入路径；目标是在任何失败路径上安全降级，做到文本不丢、不误写、不污染新窗口。</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+<script>
+  if (window.mermaid) {
+    mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+    document.querySelectorAll('pre code.language-mermaid').forEach(function (code) {
+      const parent = code.closest('pre');
+      if (!parent) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'mermaid-wrap';
+      const cap = document.createElement('div');
+      cap.className = 'caption';
+      cap.textContent = 'Mermaid 架构图（同时保留源码，便于 AI 读取）';
+      const graph = document.createElement('div');
+      graph.className = 'mermaid';
+      graph.textContent = code.textContent;
+      wrap.appendChild(cap);
+      wrap.appendChild(graph);
+      parent.parentNode.insertBefore(wrap, parent);
+    });
+    mermaid.run({ querySelector: '.mermaid' }).catch(function () {});
+  }
+</script>
+</body>
+</html>

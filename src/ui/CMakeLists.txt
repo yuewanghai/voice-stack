@@ -112,6 +112,7 @@ add_test(NAME voice-ui-delivery-router-tests COMMAND voice-ui-delivery-router-te
 option(VOICE_UI_WITH_FCITX5_ADDON "Build the Fcitx5 target broker addon" ON)
 if(VOICE_UI_WITH_FCITX5_ADDON)
     find_package(Fcitx5Core REQUIRED)
+    find_package(X11 QUIET)
 
     add_library(voicebroker MODULE
         fcitx5/voice_broker_addon.cpp
@@ -128,6 +129,10 @@ if(VOICE_UI_WITH_FCITX5_ADDON)
         ${CMAKE_CURRENT_SOURCE_DIR}
     )
     target_link_libraries(voicebroker PRIVATE Fcitx5::Core Qt6::Core)
+    if(X11_FOUND)
+        target_link_libraries(voicebroker PRIVATE X11::X11)
+        target_compile_definitions(voicebroker PRIVATE VOICE_HAVE_X11=1)
+    endif()
     target_compile_features(voicebroker PRIVATE cxx_std_20)
     install(TARGETS voicebroker LIBRARY DESTINATION lib/fcitx5)
     install(FILES fcitx5/voicebroker.conf DESTINATION share/fcitx5/addon)
