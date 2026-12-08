@@ -184,6 +184,8 @@ private:
     qint64 m_splitPressedMonoMs = 0;
     // 当前会话是否是 rapid 新会话；短按丢弃只对它生效。
     bool m_rapidSession = false;
+    // 切分回退：等旧 final 后仍要以 rapid(pre=0/tail=0) 开新段。
+    bool m_rapidPendingStart = false;
     bool m_shortDiscard = false;
     qint64 m_releaseEventMonoMs = 0;
     qint64 m_sessionPressMonoMs = 0;

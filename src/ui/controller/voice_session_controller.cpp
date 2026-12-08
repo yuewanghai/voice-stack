@@ -259,7 +259,9 @@ void VoiceSessionController::startSession(bool overlap)
     m_restartPending = false;
     m_restartReleased = false;
     m_sessionActive = true;
-    m_rapidSession = overlapAllowed;
+    const bool rapidStart = overlapAllowed || m_rapidPendingStart;
+    m_rapidPendingStart = false;
+    m_rapidSession = rapidStart;
     m_sessionPressMonoMs = m_currentPressMonoMs != 0
         ? m_currentPressMonoMs : m_restartPressedMonoMs;
     m_tailGraceActive = false;
@@ -273,7 +275,7 @@ void VoiceSessionController::startSession(bool overlap)
     setState(SessionState::Arming);
     qInfo().noquote() << "voice-ui: evt start_session" << QDateTime::currentMSecsSinceEpoch();
 
-    const int rc = overlapAllowed ? m_backend->beginSessionRapid() : m_backend->beginSession();
+    const int rc = rapidStart ? m_backend->beginSessionRapid() : m_backend->beginSession();
     if (rc != 0) {
         // begin 失败时后端可能仍留着上一任务（例如 1003）；必须 cancel 收口，
         // 否则 UI 已报错、ASR 还占着麦克风，下一次按 F8 也恢复不了。
@@ -311,6 +313,7 @@ void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
             m_restartReleased = m_splitReleased;
             if (!m_splitReleased) {
                 m_restartPending = false;
+                m_rapidPendingStart = false;
                 if (m_backend) {
                     m_backend->discardPrearm();
                 }
@@ -651,6 +654,7 @@ void VoiceSessionController::beginSplit(qint64 eventMonoMs)
         m_restartPending = true;
         m_restartPressedMonoMs = eventMonoMs;
         m_restartReleased = false;
+        m_rapidPendingStart = true;
         if (m_prearmEnabled && m_backend) {
             m_backend->prearmSession();
         }
@@ -897,6 +901,7 @@ void VoiceSessionController::finishSession()
     m_finished = true;
     m_sessionActive = false;
     m_rapidSession = false;
+    m_rapidPendingStart = false;
     m_shortDiscard = false;
     m_tailGraceActive = false;
     m_endStarted = false;
