@@ -57,7 +57,9 @@
       "7e017368-27b1-48d9-a329-67afebcce217",
       "d1bbbf0f-e4c7-42e3-a7f1-33af9d47e0cb",
       "082bea74-a741-488e-a629-e9beba1852e7"
-    ]
+    ],
+    "source": "OpenLess history.json：zhipu glm-asr-2512 + deepseek-v4-flash；不是 vs300 生产数据",
+    "note": "rawTranscript=GLM 原始转写，finalText=DeepSeek polish 后文本；polishMs 非空 195/200"
   },
   "benchmark_existing": {
     "p0": {

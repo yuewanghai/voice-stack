@@ -132,37 +132,37 @@ ASR：`qwen-audio-3.1-asr-flash-message` 流式接口
 
 因此 **CER 2.48% 衡量的是“流式切点/分段相对完整转写的损失”，不是绝对识别准确率**。没有人工标注，就不能对外说“准确率 97.5%”。
 
-另一个必须单独看的指标是生产链路的 polish 改写：
+另一个必须单独看的是：**这 200 条历史不是 vs300 的，是 OpenLess 的**。
 
-- 200 条历史里，195 条 `inserted`，5 条 `failed/emptyTranscript`。
-- `rawTranscript`→`finalText` 的 CER 均值 **10.31%**，完全一致只有 **28.7%**。
-- 但这不是 ASR 错误。它是 LLM polish 在改词、删重复、调语序；最长的一例改写了 44.1%。
-- 195 条中 55 条的 final 长度比 raw 短 10% 以上，长度比 P50 0.953。
+- `history.json` 里的字段写得很清楚：`asrProvider=zhipu`、`asrModel=glm-asr-2512`、`llmProvider=deepseek`、`llmModel=deepseek-v4-flash`、`polishMs` 非空 195 条。
+- 因此 `rawTranscript` 是 GLM 的原始转写，`finalText` 是 DeepSeek polish 后的文本；`asrMs`、`polishMs` 也是 OpenLess 的耗时。
+- vs300 现在只接 Qwen ASR，没有接 LLM，也不写这份 `history.json`。所以 **10.31% 不是我们的 ASR 误差，28.7% 也不是我们的输出一致率**，它是 OpenLess 的“ASR + polish”链路数据。
 
-这组数据暴露的是 **polish 保真度**问题，不是识别率问题。建议后续单独统计“删除率、语义保持率、关键实体保持率”，不要继续用 raw→final CER 冒充 ASR 准确率。
+这也解释了为什么“只接 ASR”还会看到很大的 raw→final 差异：差异来自 OpenLess 的 DeepSeek 润色，不是你的模型。对 vs300 而言，输出就是 Qwen 的 raw final，没有这层改写风险；代价是标点、数字规范化、词典/风格包这些后处理也会一起没有，比较时要按同口径。
 
-## 6. 生产历史 200 条：真实使用侧
+## 6. OpenLess 200 条历史：外部对照，不是 vs300 生产数据
 
 | 指标 | P50 | P90 | P95 |
 |---|---:|---:|---:|
 | 录音时长 | 7.60 s | 23.50 s | — |
-| ASR 耗时 | 497.0 ms | 817.0 ms | 1052.5 ms |
-| polish 耗时 | 601.0 ms | 986.6 ms | 1108.6 ms |
+| GLM ASR 耗时 | 497.0 ms | 817.0 ms | 1052.5 ms |
+| DeepSeek polish 耗时 | 601.0 ms | 986.6 ms | 1108.6 ms |
 | ASR + polish | 1167.0 ms | 1688.0 ms | 1954.9 ms |
 | ASR 耗时 / 音频时长 | 0.10 | — | — |
 | polish 耗时 / 音频时长 | 0.10 | — | — |
 
-- 生产历史的录音更长（P50 7.6 s、P90 23.5 s），所以 ASR+polish 的绝对耗时比基准高；但两者合计只有音频时长的约 **0.2 倍**，服务端算力仍显著低于实时。
-- `asrMs`、`polishMs` 是服务端处理时间，不含网络 RTT、客户端 pre-roll、tail 和目标应用 commit，不能直接当用户感知时延。
+- 这组只能作为“另一个成熟产品的外部基线”，不能拿来证明 vs300 的服务端性能。它的 ASR 是智谱 GLM，润色是 DeepSeek；vs300 是 Qwen ASR 直出，两条流水线不同。
+- OpenLess 的录音更长（P50 7.6 s、P90 23.5 s），ASR+polish 绝对耗时比基准高；合计约为音频时长的 0.2 倍，说明它的“识别 + 润色”仍低于实时，但这只适用于 OpenLess。
 - 200 条里 195 条成功写入，5 条 `emptyTranscript`。这 5 条恰好都有音频保留；其中 4 条最大帧 RMS 只有 6.9–13.5，基本是静音；剩下 1 条只有 0.22 s、峰值 366 的短噪声。也就是说，**这 5 条不是“有话说但 ASR 失败”，而是“本来就没录到有效语句”**。
-- 但 `appName` 全为 null，历史里没有目标应用信息。`inserted` 只能证明文本交给了输入通道，不能证明落到了用户想要的那个窗口。
+- `appName` 全为 null，历史里没有目标应用信息。`inserted` 只能证明 OpenLess 把文本交给了输入通道，不能证明落到了用户想要的那个窗口。
 
 ## 7. 交付成功率与真正的空白
 
 | 环节 | 结果 | 可信度 |
 |---|---|---|
 | ASR 返回非空 | 55/55，0 报错 | 本次实测 |
-| 生产历史写入 | 195/200（97.5%） | 历史记录；5 条为静音 |
+| OpenLess 历史写入（外部） | 195/200（97.5%） | OpenLess 记录；5 条为静音；不是 vs300 |
+| vs300 自身历史/上屏 | 未采集 | 当前没有 vs300 的 history.json |
 | 目标应用上屏 | 未测 | 无 UI 时间戳、无 appName |
 | 弱网 / 重连 | 未测 | 只有单次连接 |
 | 8 h 长稳 | 未测 | 无内存/FD/线程曲线 |
@@ -182,14 +182,14 @@ ASR：`qwen-audio-3.1-asr-flash-message` 流式接口
 3. **收尾要按产品 tail 换算**：服务端 finalize P50 197.0 ms，加 256 ms tail 约 453 ms；这个数还需要 UI 端实测确认。
 4. **长前静音是首字长尾的主因**。4 条 >500 ms 里至少 2 条与 0.96–1.4 s 的句首低能量段有关；是否把 pre-roll 提到 384 ms，应做独立 A/B，不要和默认配置混在一起。
 5. **识别质量暂时只能作为相对基线**。没有人工标注，CER 2.48% 不能升级为“准确率”；下一步应抽 100–200 条做人工逐字标注，至少覆盖专名、数字、中英混排。
-6. **polish 保真度是比 ASR 更隐蔽的风险**。raw→final 只有 28.7% 完全一致、10.31% 字符改动，说明 polish 经常改写用户原话；应新增“删除率/语义保持率/实体保持率”，并抽检是否改变了用户意图。
+6. **不要把 OpenLess 的 polish 风险算到 vs300 头上**。10.31% / 28.7% 是 OpenLess 的 GLM→DeepSeek 链路，不是你的 Qwen ASR；vs300 直出 raw final，没有这层改写。真正要比较的是“Qwen raw final”与“OpenLess polished final”的标点、数字、专名和可读性差异。如果以后给 vs300 加 LLM，再单独建“删除率/语义保持率/实体保持率”指标。
 7. **下一轮测试顺序**：UI 墙钟 → 弱网矩阵（RTT 50/150/300 ms、1%/5% 丢包）→ 20 条人工标注 → 8 h 长稳。不要先扩并发，当前单链路数据还不足以解释并发下的尾延迟。
 
 ## 附：数据文件
 
 - [逐条录音质量与历史关联 CSV](real-corpus-recordings-2026-12-08.csv)
 - [55 条 p256 逐条明细 CSV](real-corpus-p256-per-file-2026-12-08.csv)
-- [200 条生产历史 CSV](real-corpus-history-2026-12-08.csv)
+- [OpenLess 200 条历史 CSV（外部对照）](real-corpus-history-2026-12-08.csv)
 - [配置对比 CSV](real-corpus-benchmark-variants-2026-12-08.csv)
 - [汇总 JSON](real-corpus-metrics-2026-12-08.json)
 
