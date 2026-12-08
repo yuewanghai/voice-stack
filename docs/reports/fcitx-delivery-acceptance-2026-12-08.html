@@ -52,7 +52,8 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 环境：Deepin 25 / X11 / Fcitx5 5.1.12 / Qt 6.8.0<br>
 范围：AT-SPI、Compositor、真实 TargetUnavailable、敏感输入框、系统级 addon 加载</p>
 <h2 id="_1">结论</h2>
-<p>除 GTK4 密码框外，已实现的交付路径均完成真实验收。AT-SPI、Compositor、剪贴板兜底和 Qt6 密码框阻断都有目标侧回读证据，不是只看 UI 日志。系统级 addon 的“无环境变量加载”机制已跑通，但当前系统目录里的 <code>libvoicebroker.so</code> 还是旧二进制，需要用 <code>--system</code> 脚本更新到本轮构建。</p>
+<p>除 GTK4 密码框外，已实现的交付路径均完成真实验收。AT-SPI、Compositor、剪贴板兜底和 Qt6 密码框阻断都有目标侧回读证据，不是只看 UI 日志。系统级 addon 已用 <code>--system</code> 更新到本轮构建，当前 Fcitx5 从 <code>/usr/lib/x86_64-linux-gnu/fcitx5</code> 加载该二进制，且不需要 <code>FCITX_ADDON_DIRS</code>。</p>
+<p>但系统级安装目前只覆盖 addon，没有安装或自启动 <code>voice-ui</code>。addon 连不上 UI 时会持续打印 <code>connect failed ... 拒绝连接</code>；这不是安装失败，而是 UI 没在监听。启动 <code>voice-ui --real --broker</code> 后连接恢复。</p>
 <h2 id="_2">验收矩阵</h2>
 <table>
 <thead>
@@ -95,8 +96,13 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>系统级 addon 无环境变量加载</td>
-<td>机制通过</td>
-<td>不带 <code>FCITX_ADDON_DIRS</code> 启动，<code>Loaded addon voicebroker</code> + <code>connected</code> + F8 <code>committed15chars</code></td>
+<td>通过</td>
+<td><code>/usr/lib</code> 中 <code>libvoicebroker.so</code> hash 与 <code>build/ui</code> 一致；Fcitx5 从系统目录映射该库，不带 <code>FCITX_ADDON_DIRS</code>，F8 <code>committed15chars</code></td>
+</tr>
+<tr>
+<td>系统级 UI 连接</td>
+<td>部分通过</td>
+<td>启动 <code>voice-ui --real --broker</code> 后 <code>voice-stack-ui-1000.sock</code> 为 <code>ESTAB</code>；未启动 UI 时 addon 报 <code>拒绝连接</code></td>
 </tr>
 <tr>
 <td>全量回归</td>
@@ -130,18 +136,24 @@ fcitx5 -r -d
 <li><code>/usr/lib/x86_64-linux-gnu/fcitx5/libvoicebroker.so</code></li>
 <li><code>/usr/share/fcitx5/addon/voicebroker.conf</code></li>
 </ul>
-<p>系统级安装后不需要 <code>FCITX_ADDON_DIRS</code>，所有用户可用。本次已用<strong>现有</strong>系统级 addon 验证加载和 F8 提交；但系统文件 sha256 为 <code>46debbf...</code>，本轮构建为 <code>786ce44...</code>，需要用 <code>--system</code> 更新，更新动作需要 root 授权，当前 agent shell 被 <code>NoNewPrivs</code> 限制，无法直接 sudo。</p>
+<p>系统级 addon 已由用户在本机终端执行 <code>--system</code> 安装，安装后系统文件 sha256 为 <code>786ce44...</code>，与 <code>build/ui/libvoicebroker.so</code> 一致；旧文件的备份按时间戳保留在同目录。</p>
+<p>安装后如果只重启 Fcitx5 而不启动 UI，addon 会反复报：</p>
+<pre><code class="language-text">voicebroker: connect failed /run/user/1000/voice-stack-ui-1000.sock 拒绝连接
+</code></pre>
+<p>这是正常的“对端未监听”，不是权限或安装失败。清掉旧 socket，启动 <code>voice-ui --real --broker</code> 后，<code>ss -x</code> 显示该 socket 为 <code>ESTAB</code>，addon 与 UI 恢复连接。</p>
+<p>当前安装脚本只覆盖 addon，不覆盖 UI 二进制、运行库和自启动。因此“所有用户可用”目前只对 addon 成立；要让每个用户登录后直接按 F8 可用，还需要把 <code>voice-ui</code> 和 <code>libqwen_asr</code>/<code>libqwen_capture</code> 一起安装，并提供 systemd user unit 或 XDG autostart。</p>
 <h2 id="_4">当前边界</h2>
 <ul>
 <li>Wayland/libei/Portal 注入未验收：当前是 X11 会话；Compositor 在 <code>XDG_SESSION_TYPE=wayland</code> 时直接不可用。</li>
 <li><code>voice-triggerd</code> 全局触发未实现。</li>
 <li>AT-SPI 依赖 <code>org.a11y.Bus</code>；当前桌面可用，但无可访问性总线的精简桌面需要降级。</li>
 <li>真实 <code>TargetUnavailable</code> 本次由 addon 环境开关强制触发，不是“目标窗口在 commit 前被销毁”的有机场景；链路本身是真实 addon → 真实 UI → 真实剪贴板。</li>
+<li>系统级安装只覆盖 addon；UI 未安装、未自启动。所有用户可用还缺 UI 打包和会话自启动。</li>
 <li>GTK4 密码框敏感缺口未修复，建议单独立项，优先评估 Fcitx5 GTK4 前端补丁或独立的敏感目标探测。</li>
 </ul>
 <h2 id="_5">建议下一步</h2>
 <ol>
-<li>用 <code>--system</code> 更新系统 addon，并检查 <code>sha256</code> 与 <code>build/ui/libvoicebroker.so</code> 一致。</li>
+<li>把 <code>voice-ui</code>、<code>libqwen_asr.so.4</code>、<code>libqwen_capture.so.2</code> 做成系统级安装包，补 systemd user unit 或 XDG autostart；否则每次登录都要手工起 UI。</li>
 <li>决定 GTK4 密码框缺口是否在本项目内修：可选“补 Fcitx5 GTK4 前端”或“接受为已知限制并在 UI 提示”。</li>
 <li>Wayland 验收需要真实 Wayland 会话；在此之前不要把 Wayland 标为已支持。</li>
 </ol>
