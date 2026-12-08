@@ -119,9 +119,11 @@ int main(int argc, char *argv[])
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::releaseReceived,
                          &controller, &VoiceSessionController::onHotkeyReleasedAt);
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::focusOutReceived,
-                         &controller, &VoiceSessionController::onFocusOut);
+                         &controller, [&controller](const QString &ticketId) {
+                             controller.onFocusOut(ticketId);
+                         });
         QObject::connect(brokerServer.get(), &broker::TargetBrokerServer::brokerDisconnected,
-                         &controller, &VoiceSessionController::onFocusOut);
+                         &controller, &VoiceSessionController::onBrokerDisconnected);
     }
 
     QQuickView view;

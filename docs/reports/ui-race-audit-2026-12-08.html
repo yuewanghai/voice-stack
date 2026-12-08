@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UI 交互与时序竞态审计</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>UI 交互与时序竞态审计</h1>
+  <div class="sub">vs300 · 2026-12-08 · 修复 6 项、保留 1 项交付语义</div>
+  <div class="tags"><span class="tag">UI</span><span class="tag">竞态</span><span class="tag">时序</span><span class="tag">回归</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="ui-2026-12-08">UI 交互与时序竞态审计（2026-12-08）</h1>
+<h2 id="_1">结论</h2>
+<p><code>vs300</code> 的下一层高风险确实在 UI 交互、逻辑控制和时序，而不在 ASR 识别链路本身。静态审计找到 6 个可复现或可推导的问题，已全部修复并补了对应回归；另外有一个交付边界（commit 已发出后的取消）保持现有语义，不做“撤回已写入文本”的假动作。</p>
+<p>修复后回归：UI contract <code>33 passed</code>，broker <code>7 passed</code>，capture Rust <code>13 + 8 passed</code>，<code>ctest 2/2 passed</code>。</p>
+<h2 id="_2">已修复问题</h2>
+<h3 id="1-g-ui-tail">1. G 定时器从 UI 处理时刻起算，会把 tail 拉长</h3>
+<p>原实现固定 <code>m_resumeTimer.start(G)</code>，再从 <code>onResumeTimeout()</code> 扣 <code>tail-G</code>。如果 addon 的 release 消息因 X11 自动重复去抖晚到 60 ms，实际 release→tail 结束会变成 <code>60 + 60 + 196 = 316 ms</code>，而不是设计声称的 256 ms。</p>
+<p>现在 <code>onHotkeyReleasedAt()</code> 用 addon 的物理 <code>event_mono</code> 计算“release 已经过去多久”：</p>
+<ul>
+<li><code>elapsed &lt; G</code>：只等 <code>G - elapsed</code>；</li>
+<li><code>elapsed &gt;= G</code>：不再启动 G，直接按 <code>tail - elapsed</code> 收尾；</li>
+<li>G 正常到期仍固定扣 <code>G</code>，避免定时器毫秒级抖动把 tail 算成 195/197 ms。</li>
+</ul>
+<p>回归用例：<code>delayedReleaseSkipsExpiredGrace</code> 用晚到 80 ms 的 release 验证不会再多等一个完整 G。</p>
+<h3 id="2">2. 取消/失败没有清瞬态标志，旧会话可能被下一次按键“复活”</h3>
+<p><code>beginCancelTransition()</code> 和 <code>failSession()</code> 原来只停 timer，不清 <code>m_tailGraceActive</code>、<code>m_endStarted</code>、<code>m_splitPending</code>、<code>m_rapidPendingStart</code>。如果 focus_out/取消发生在 G 窗口内，<code>onHotkeyPressedAt()</code> 会先命中 <code>m_tailGraceActive</code>，把 UI 拉回 Recording 并重启定时器，但后端已经被 cancel。</p>
+<p>现在统一用 <code>resetTimingState()</code> 清 G/end/split/resume 状态；显式取消和 focus_out 额外清 pending restart，而“用户在 Cancelling 期间主动再按”仍然保留 pending，等旧任务 idle 后重启。这个区别不能一刀切，否则会破坏 <code>pressDuringCancellingRestartsAfterIdle</code>。</p>
+<p>回归用例：<code>cancelDuringTailGraceDoesNotResume</code>。</p>
+<h3 id="3-cancelling-finishing">3. <code>Cancelling</code> 收到迟到的 <code>finishing</code> 会把已取消文本写回来</h3>
+<p><code>applySnapshot()</code> 的 <code>finishing</code> 分支只排除了 <code>Error</code>，没有排除 <code>Cancelling</code>。取消后到达的 <code>finishing</code> 仍会解析 <code>committed_tail</code>，把文本重新写进 <code>m_finalText</code>，随后 <code>idle</code> 可能触发交付。</p>
+<p>现在 <code>Cancelling</code> 是终端过渡态：只接受 <code>idle</code>/<code>failed</code> 来结束取消，<code>finishing</code>/<code>streaming</code>/level/text 一律丢弃。<code>onCancel()</code> 已经把文本清掉，就不能让旧快照再拼回来。</p>
+<p>回归用例：<code>cancelIgnoresLateFinishingSnapshot</code> 用 Mock 补了“cancel 后先到 finishing”的真实顺序。</p>
+<h3 id="4-focus_out-ticket">4. <code>focus_out</code> 不校验 ticket，旧窗口消息会取消新会话</h3>
+<p>broker 的 <code>focusOutReceived(ticketId)</code> 带了 ticket，但 <code>main.cpp</code> 原来直接连到无参 <code>onFocusOut()</code>，Controller 也不看 ticket。旧窗口的 focus_out 排队到新会话开始后才到达时，会清空新文本、使 target 失效并 cancel 新会话。</p>
+<p>现在：</p>
+<ul>
+<li><code>onFocusOut(ticketId)</code> 只在 ticket 仍匹配当前会话或当前 target 时才取消；</li>
+<li>旧 ticket 只清对应 deferred target/queue，不触碰新会话；</li>
+<li>broker 断开走独立的 <code>onBrokerDisconnected()</code>，仍然无条件取消；</li>
+<li><code>main.cpp</code> 和 broker 测试改为传 ticket 的连接方式。</li>
+</ul>
+<p>回归用例：<code>focusOutStaleTicketDoesNotCancelNewSession</code>。</p>
+<h3 id="5-rapid">5. 单句柄切分回退丢失 rapid 语义</h3>
+<p><code>beginSplit()</code> 在不能 overlap 时会设 <code>m_rapidPendingStart=true</code>，等旧 final 后再 start。但 <code>finishSession()</code> 原来无条件把它清成 false，结果本应 <code>pre=0/tail=0</code> 的第二段退回普通模式，短按丢弃规则也失效。</p>
+<p>现在 <code>finishSession()</code> 在 <code>m_restartPending &amp;&amp; m_rapidPendingStart</code> 时保留 rapid 意图，等 <code>startSession()</code> 消费。Mock 增加 <code>begin_session_rapid</code> 记录，回归用例 <code>splitFallbackKeepsRapidMode</code> 验证回退路径确实走 rapid begin。</p>
+<h3 id="6-toast">6. toast 长文本溢出</h3>
+<p><code>Main.qml</code> 的 toast 宽度上限 520，但 <code>Text</code> 没有 <code>wrapMode</code>/<code>elide</code>。错误详情较长时会画出卡片。现在最多两行、超出省略，高度随内容在 34–60 px 之间变化。</p>
+<h2 id="_3">未改的边界</h2>
+<ul>
+<li><strong>commit 已发出后的取消</strong>：<code>onCancel()</code> 仍然直接返回，不假装撤回已经写入目标框的文字。这是交付语义，不是 UI 状态问题。</li>
+<li><strong><code>endAndStopNow()</code> 在 UI 线程最多等 100 ms</strong>：仍是已知阻塞点，未改成异步。</li>
+<li><strong>物理 <code>press_w</code> 精确切分</strong>：仍是串行 flush 到当前写位置，不是按音频帧号精确切；需要 per-session cursor 才能彻底解决。</li>
+<li><strong>真机 F8/Fcitx5 逐段文本验收</strong>：本轮是 Mock/contract/broker 回归，没有在真实窗口里逐段核对文本。</li>
+</ul>
+<h2 id="_4">验证</h2>
+<pre><code class="language-text">voice-ui-tests       33 passed
+voice-ui-broker-tests 7 passed
+capture cargo test   13 + 8 passed
+ctest                 2/2 passed
+</code></pre>
+<p>新增/修改用例覆盖：</p>
+<ul>
+<li>晚到 release 不再额外等 G；</li>
+<li>Cancelling 内再按不会复活已 cancel 的后端；</li>
+<li>取消后迟到的 finishing 不交付；</li>
+<li>旧 ticket 的 focus_out 不取消新会话；</li>
+<li>单句柄切分回退仍走 rapid begin；</li>
+<li>toast 长文本不溢出（QML smoke run 无 binding loop/error）。</li>
+</ul>
+<h2 id="_5">下一步建议</h2>
+<ol>
+<li>把 <code>m_lastSeq</code> 的代际过滤扩展到 <code>AsrCaptureBackend::onHandleSnapshot()</code>，不只丢旧 idle，也丢旧 <code>finishing/streaming</code>。</li>
+<li>给 <code>focus_out</code> 的 deferred target 清理补 broker 级用例；Controller 级已覆盖，协议级还没有。</li>
+<li>在 <code>Finalizing</code> 暴露取消入口前，先给 QML 一个 <code>deliveryInFlight</code> 只读属性；否则按钮会出现但点了没反应。</li>
+<li>真机验收优先测三条：G 窗口内失焦再按、切分回退短段、旧窗口 focus_out 迟到。</li>
+</ol>
+</section></main></body></html>

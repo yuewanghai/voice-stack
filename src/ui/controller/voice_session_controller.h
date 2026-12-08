@@ -70,6 +70,8 @@ public slots:
     Q_INVOKABLE void onHotkeyReleasedAt(quint64 eventMonoMs);
     Q_INVOKABLE void onCancel();
     Q_INVOKABLE void onFocusOut();
+    Q_INVOKABLE void onFocusOut(const QString &ticketId);
+    Q_INVOKABLE void onBrokerDisconnected();
     Q_INVOKABLE void retryDelivery();
     Q_INVOKABLE void copyCurrentText();
     Q_INVOKABLE void dismissError();
@@ -109,6 +111,8 @@ private:
     void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
     // 进入 Cancelling，等后端 idle 或 2 s 兜底后再允许下一次 begin。
     void beginCancelTransition();
+    void cancelForFocusLoss();
+    void resetTimingState();
     void finishCancel();
     void startSession(bool overlap = false);
     void beginSplit(qint64 eventMonoMs);

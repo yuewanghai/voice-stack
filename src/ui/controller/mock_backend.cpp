@@ -46,6 +46,12 @@ void MockBackend::shutdown()
     m_prearmed = false;
 }
 
+int MockBackend::beginSessionRapid()
+{
+    logCall(QStringLiteral("begin_session_rapid"));
+    return beginSession();
+}
+
 int MockBackend::beginSession()
 {
     if (m_active) {
@@ -192,6 +198,14 @@ void MockBackend::publishFailure(int code, const QString &detail)
     m_finishTimer.stop();
     m_active = false;
     publish(QStringLiteral("failed"), QString(), QString(), 0, 0, code, detail);
+}
+
+void MockBackend::publishFinishing(const QString &finalText)
+{
+    m_streamTimer.stop();
+    m_partialTimer.stop();
+    m_finishTimer.stop();
+    publish(QStringLiteral("finishing"), QString(), finalText, 0, 0);
 }
 
 void MockBackend::publish(const QString &state,

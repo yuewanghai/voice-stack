@@ -30,6 +30,21 @@ constexpr int kPendingReleaseMinHoldMs = 20;
 constexpr int kRapidResumeWindowMs = 60;
 // rapid 新会话的最短有效按住时长；低于它的段没有可用信息，直接 cancel。
 constexpr int kRapidMinHoldMs = 64;
+
+// event_ms 来自 addon 的 CLOCK_MONOTONIC；UI 用 steady_clock，同为同一时钟。
+// 只有明显不合理的值才回退，避免测试用的合成时间把 G 窗口整段跳过。
+qint64 eventElapsedMs(quint64 eventMonoMs, qint64 fallback)
+{
+    if (eventMonoMs == 0) {
+        return fallback;
+    }
+    const qint64 now = static_cast<qint64>(monotonicMs());
+    const qint64 dt = now - static_cast<qint64>(eventMonoMs);
+    if (dt < 0 || dt > 5000) {
+        return fallback;
+    }
+    return dt;
+}
 } // namespace
 
 VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
@@ -103,7 +118,9 @@ void VoiceSessionController::shutdown()
     m_resumeTimer.stop();
     m_armingTimer.stop();
     m_cancelTimer.stop();
+    resetTimingState();
     m_sessionActive = false;
+    m_rapidPendingStart = false;
     m_restartPending = false;
     m_keyDown = false;
     clearDeferred();
@@ -365,16 +382,23 @@ void VoiceSessionController::onHotkeyReleasedAt(quint64 eventMonoMs)
     const int tail = m_backend ? m_backend->tailMs() : 256;
     m_releaseEventMonoMs = static_cast<qint64>(eventMonoMs);
     m_resumeWindowMs = qMin(kRapidResumeWindowMs, qMax(0, tail));
-    if (m_resumeWindowMs > 0) {
+    const qint64 elapsed = eventElapsedMs(eventMonoMs, 0);
+    if (m_resumeWindowMs > 0 && elapsed < m_resumeWindowMs) {
         m_tailGraceActive = true;
-        m_resumeTimer.start(m_resumeWindowMs);
-        qInfo().noquote() << "voice-ui: evt tail_grace" << m_resumeWindowMs
+        // 定时器只等“物理 release 之后还剩的 G”，不能把 broker/UI 的传输延迟
+        // 再加到 256 ms tail 上。
+        const int waitMs = static_cast<int>(m_resumeWindowMs - elapsed);
+        m_resumeTimer.start(waitMs);
+        qInfo().noquote() << "voice-ui: evt tail_grace" << waitMs
+                          << "elapsed" << elapsed
                           << "event_mono" << eventMonoMs;
         return;
     }
 
+    // release 消息到得太晚，G 窗口已经过去：直接按剩余 tail 收尾。
     m_endStarted = true;
-    const int rc = m_backend->endAndStopWithTail(0);
+    const int remaining = tail - static_cast<int>(qMin<qint64>(elapsed, tail));
+    const int rc = m_backend->endAndStopWithTail(remaining);
     if (rc != 0) {
         m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("endAndStop rc=%1").arg(rc), actionForErrorCode(rc));
@@ -400,6 +424,7 @@ void VoiceSessionController::onCancel()
     clearSessionText();
     clearError();
     invalidateTarget();
+    clearRestartPending();
     m_deliveryOutcome = QStringLiteral("None");
     m_deliveryDetail = QStringLiteral("已取消");
     emit deliveryUpdated();
@@ -408,6 +433,44 @@ void VoiceSessionController::onCancel()
 }
 
 void VoiceSessionController::onFocusOut()
+{
+    cancelForFocusLoss();
+}
+
+void VoiceSessionController::onFocusOut(const QString &ticketId)
+{
+    if (ticketId.isEmpty()) {
+        cancelForFocusLoss();
+        return;
+    }
+    // 旧 target 的 focus_out 可能在新会话开始后才到；只取消仍属于该 ticket 的会话。
+    const bool sessionMatch = m_sessionActive && m_sessionTarget.ticketId == ticketId;
+    const bool targetMatch = m_target.ticketId == ticketId;
+    if (!sessionMatch && !targetMatch) {
+        // 旧会话的 deferred target 只清对应项，不能误杀当前新会话。
+        QMutableHashIterator<int, TargetTicket> it(m_deferredTargets);
+        while (it.hasNext()) {
+            it.next();
+            if (it.value().ticketId == ticketId) {
+                it.remove();
+            }
+        }
+        for (int i = m_deferredQueue.size() - 1; i >= 0; --i) {
+            if (m_deferredQueue[i].target.ticketId == ticketId) {
+                m_deferredQueue.removeAt(i);
+            }
+        }
+        return;
+    }
+    cancelForFocusLoss();
+}
+
+void VoiceSessionController::onBrokerDisconnected()
+{
+    cancelForFocusLoss();
+}
+
+void VoiceSessionController::cancelForFocusLoss()
 {
     if (m_state != SessionState::Arming
         && m_state != SessionState::Recording
@@ -422,6 +485,7 @@ void VoiceSessionController::onFocusOut()
     clearSessionText();
     clearError();
     invalidateTarget();
+    clearRestartPending();
     m_deliveryOutcome = QStringLiteral("TargetUnavailable");
     m_deliveryDetail = QStringLiteral("目标窗口已切换，本次已取消");
     emit deliveryUpdated();
@@ -486,6 +550,15 @@ void VoiceSessionController::dismissError()
     beginCancelTransition();
 }
 
+void VoiceSessionController::resetTimingState()
+{
+    m_tailGraceActive = false;
+    m_endStarted = false;
+    m_splitPending = false;
+    m_splitReleased = false;
+    m_resumeTimer.stop();
+}
+
 void VoiceSessionController::beginCancelTransition()
 {
     if (m_state == SessionState::Cancelling) {
@@ -496,6 +569,10 @@ void VoiceSessionController::beginCancelTransition()
     m_finalizeTimer.stop();
     m_resumeTimer.stop();
     m_armingTimer.stop();
+    resetTimingState();
+    m_rapidSession = false;
+    m_rapidPendingStart = false;
+    m_shortDiscard = false;
     m_sessionActive = false;
     setState(SessionState::Cancelling);
     m_cancelTimer.start();
@@ -510,11 +587,10 @@ void VoiceSessionController::finishCancel()
         return;
     }
     m_cancelTimer.stop();
+    resetTimingState();
     m_rapidSession = false;
+    m_rapidPendingStart = false;
     m_shortDiscard = false;
-    m_tailGraceActive = false;
-    m_endStarted = false;
-    m_splitPending = false;
     setState(SessionState::Idle);
     settleAndMaybeRestart();
 }
@@ -611,10 +687,12 @@ void VoiceSessionController::onResumeTimeout()
     m_tailGraceActive = false;
     m_endStarted = true;
     const int tail = m_backend ? m_backend->tailMs() : 256;
+    // G 窗口的定时器本身有毫秒级抖动，不能把抖动算成 tail 已过时间；
+    // 正常路径固定扣除整个 G。只有 release 消息迟到、G 已被跳过时，
+    // onHotkeyReleasedAt 才按实际 elapsed 扣减。
     const int remaining = qMax(0, tail - m_resumeWindowMs);
     const int rc = m_backend->endAndStopWithTail(remaining);
-    qInfo().noquote() << "voice-ui: evt tail_grace_expire" << remaining
-                      << QDateTime::currentMSecsSinceEpoch();
+    qInfo().noquote() << "voice-ui: evt tail_grace_expire" << remaining;
     if (rc != 0) {
         m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("endAndStopWithTail rc=%1").arg(rc),
@@ -772,6 +850,10 @@ void VoiceSessionController::failSession(int code,
     m_finalizeTimer.stop();
     m_resumeTimer.stop();
     m_armingTimer.stop();
+    resetTimingState();
+    m_rapidSession = false;
+    m_rapidPendingStart = false;
+    m_shortDiscard = false;
     m_sessionActive = false;
     clearRestartPending();
     clearDeferred();
@@ -790,6 +872,16 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
             return;
         }
         m_lastSeq = seq;
+    }
+
+    const QString asrState = root.value(QStringLiteral("state")).toString();
+    // Cancelling 是终端过渡态：旧任务的 finishing/streaming 不能把它拉回
+    // Finalizing/Recording，更不能把已清掉的文本重新拼回来。
+    if (m_state == SessionState::Cancelling) {
+        if (asrState == QStringLiteral("idle") || asrState == QStringLiteral("failed")) {
+            finishCancel();
+        }
+        return;
     }
 
     const int level = root.value(QStringLiteral("level")).toInt(0);
@@ -835,7 +927,6 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
     const int errorCode = lastError.value(QStringLiteral("code")).toInt(0);
     const QString errorMessage = lastError.value(QStringLiteral("msg")).toString();
 
-    const QString asrState = root.value(QStringLiteral("state")).toString();
     if (asrState == QStringLiteral("starting")) {
         return;
     }
@@ -901,12 +992,12 @@ void VoiceSessionController::finishSession()
     m_finished = true;
     m_sessionActive = false;
     m_rapidSession = false;
-    m_rapidPendingStart = false;
+    // 单句柄切分的第二段要等旧 final 完成才 start；这里必须把 rapid 意图
+    // 带到 pending start，否则本以为 pre=0/tail=0 的新段会退回普通模式。
+    const bool keepRapidPending = m_restartPending && m_rapidPendingStart;
+    m_rapidPendingStart = keepRapidPending;
     m_shortDiscard = false;
-    m_tailGraceActive = false;
-    m_endStarted = false;
-    m_splitPending = false;
-    m_resumeTimer.stop();
+    resetTimingState();
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();

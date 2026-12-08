@@ -29,6 +29,7 @@ scope: <模块/范围>
 | `reports/pre-roll-multi-reader-2026-12-08.md` | current | pre-roll 与 multi-reader 离线验证：脚本、真实录音结果、ring/常开流成本与取舍 |
 | `reports/end-to-end-perf-2026-12-08.md` | current | 60 条真实录音端到端性能：首字、收尾、RTF、相对识别保持率，256/512/门控对照与历史基线 |
 | `reports/rapid-tail-window-2026-12-08.md` | current | tail 观察窗实现与回归：G 内续接、G 边界切分、rapid 短按丢弃、串行 flush 剩余风险 |
+| `reports/ui-race-audit-2026-12-08.md` | current | UI 交互与时序竞态：G 延迟补偿、取消/失焦竞态、迟到 finishing、旧 ticket focus_out 与切分回退 rapid 语义 |
 | `atlas/README.md` | current | Atlas V1 数据模型、层级视图、交互、构建校验与验收 |
 | `atlas/index.html` | current | 可交互 Architecture Atlas 单页 |
 | `atlas/atlas.yaml` | current | Atlas 唯一手写数据源 |

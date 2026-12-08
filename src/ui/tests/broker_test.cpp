@@ -66,9 +66,9 @@ void BrokerTest::init()
     connect(m_server, &TargetBrokerServer::releaseReceived, m_controller,
             &VoiceSessionController::onHotkeyReleasedAt);
     connect(m_server, &TargetBrokerServer::focusOutReceived, m_controller,
-            &VoiceSessionController::onFocusOut);
+            [this](const QString &ticketId) { m_controller->onFocusOut(ticketId); });
     connect(m_server, &TargetBrokerServer::brokerDisconnected, m_controller,
-            &VoiceSessionController::onFocusOut);
+            &VoiceSessionController::onBrokerDisconnected);
     m_rx.clear();
 }
 

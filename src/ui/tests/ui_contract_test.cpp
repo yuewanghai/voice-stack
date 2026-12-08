@@ -6,6 +6,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+
+#include <chrono>
 #include <QTimer>
 #include <QtTest>
 
@@ -174,8 +176,14 @@ private slots:
     void rapidShortPressIsDiscarded();
     void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
+    void focusOutStaleTicketDoesNotCancelNewSession();
+    void cancelDuringTailGraceDoesNotResume();
+    void cancelIgnoresLateFinishingSnapshot();
+    void delayedReleaseSkipsExpiredGrace();
+    void splitFallbackKeepsRapidMode();
 
 private:
+    static quint64 monoNow();
     void startRecording();
     void stopAndWaitFinal();
 
@@ -201,6 +209,12 @@ void UiContractTest::cleanup()
     m_controller = nullptr;
     m_delivery = nullptr;
     m_backend = nullptr;
+}
+
+quint64 UiContractTest::monoNow()
+{
+    return static_cast<quint64>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 void UiContractTest::startRecording()
@@ -661,6 +675,112 @@ void UiContractTest::doubleRetryWaitsForResult()
     m_delivery->completeNext();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
+}
+
+
+void UiContractTest::focusOutStaleTicketDoesNotCancelNewSession()
+{
+    startRecording();
+    const QString oldTicket = m_controller->targetTicket().ticketId;
+    QVERIFY(!oldTicket.isEmpty());
+    stopAndWaitFinal();
+
+    m_controller->setMockTarget(QStringLiteral("new-editor"), false, 60000);
+    const QString newTicket = m_controller->targetTicket().ticketId;
+    QVERIFY(newTicket != oldTicket);
+    startRecording();
+
+    // 旧 target 的 focus_out 晚到：不能取消当前新会话。
+    m_controller->onFocusOut(oldTicket);
+    QCOMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QVERIFY(m_backend->active());
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_cancel")), 0);
+
+    stopAndWaitFinal();
+    QCOMPARE(m_delivery->deliverCalls(), 2);
+}
+
+void UiContractTest::cancelDuringTailGraceDoesNotResume()
+{
+    const quint64 releaseAt = monoNow();
+    m_controller->onHotkeyPressedAt(releaseAt - 120);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onHotkeyReleasedAt(releaseAt);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    m_backend->setDeferCancel(true);
+    m_controller->onFocusOut();
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+
+    // G 窗口已经因为 focus_out 结束：这次按下必须排队等 cancel 完成，
+    // 不能把 UI 直接拉回 Recording 去续一个已经 cancel 的后端。
+    m_controller->onHotkeyPressedAt(releaseAt + 30);
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+    m_controller->onHotkeyReleasedAt(releaseAt + 31);
+
+    m_backend->completeCancel();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
+}
+
+void UiContractTest::cancelIgnoresLateFinishingSnapshot()
+{
+    m_backend->setDeferCancel(true);
+    startRecording();
+    m_controller->onCancel();
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+
+    // 真实 ASR 可能在 cancel 后再推一帧 finishing；它不能把已取消的文本
+    // 重新写回 finalText，也不能把状态拉回 Finalizing。
+    m_backend->publishFinishing(QStringLiteral("不应交付"));
+    QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
+    QCOMPARE(m_controller->finalText(), QString());
+
+    m_backend->completeCancel();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_delivery->deliverCalls(), 0);
+}
+
+void UiContractTest::delayedReleaseSkipsExpiredGrace()
+{
+    const quint64 releaseAt = monoNow() - 80;
+    m_controller->onHotkeyPressedAt(releaseAt - 400);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+
+    // release 消息晚到 80 ms：G=60 已经过去，不能再额外等一个完整 G。
+    m_controller->onHotkeyReleasedAt(releaseAt);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    bool sawTail = false;
+    for (const QString &call : m_backend->calls()) {
+        if (call.startsWith(QStringLiteral("capture_end_tail_"))) {
+            sawTail = true;
+            QVERIFY(call != QStringLiteral("capture_end_tail_196"));
+        }
+    }
+    QVERIFY(sawTail);
+
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_delivery->deliverCalls(), 1);
+}
+
+
+void UiContractTest::splitFallbackKeepsRapidMode()
+{
+    const quint64 releaseAt = monoNow();
+    m_controller->onHotkeyPressedAt(releaseAt - 100);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onHotkeyReleasedAt(releaseAt);
+    QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 单句柄后端不能 overlap：先 end_now，等旧 final 后再开 pre=0/tail=0 的 rapid 段。
+    QTest::qWait(80);
+    m_controller->onHotkeyPressedAt(releaseAt + 80);
+    // 按住 120 ms 才松手；新段真正 start 时这次 press 已结束，settle 会立刻补 stop。
+    m_controller->onHotkeyReleasedAt(releaseAt + 200);
+
+    QTRY_COMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QVERIFY(m_backend->calls().contains(QStringLiteral("begin_session_rapid")));
 }
 
 QTEST_GUILESS_MAIN(UiContractTest)

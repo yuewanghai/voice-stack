@@ -17,8 +17,8 @@ Item {
     Rectangle {
         id: toast
         objectName: "toast"
-        width: Math.min(520, toastText.implicitWidth + 32)
-        height: 34
+        width: Math.min(520, Math.max(240, toastText.implicitWidth + 32))
+        height: Math.min(60, Math.max(34, toastText.contentHeight + 16))
         radius: 8
         color: "#1F2329"
         opacity: 0
@@ -29,10 +29,15 @@ Item {
 
         Text {
             id: toastText
+            width: parent.width - 32
             anchors.centerIn: parent
             color: "#FFFFFF"
             font.pixelSize: 12
             text: ""
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
         }
 
         Behavior on opacity { NumberAnimation { duration: 160 } }

@@ -23,6 +23,7 @@ public:
     bool initialize(QString *error) override;
     void shutdown() override;
     int beginSession() override;
+    int beginSessionRapid() override;
     int prearmSession() override;
     void discardPrearm() override;
     int endAndStop() override;
@@ -45,6 +46,8 @@ public:
     int cancelPending() const { return m_cancelPending; }
     // 回放一次 ASR failed 快照；用于验证 1014 等错误后的重试路径。
     void publishFailure(int code, const QString &detail = QString());
+    // 回放一帧带 finalText 的 finishing；用于验证取消后迟到的收尾快照。
+    void publishFinishing(const QString &finalText = QString());
 
 private:
     void logCall(const QString &call);
