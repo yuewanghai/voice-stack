@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SessionCore 控制线程迁移</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#fff;--soft:#f6f8fa;--accent:#0969da}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC",sans-serif}
+main{max-width:980px;margin:0 auto;padding:56px 28px 80px}
+h1{font-size:30px;line-height:1.25;margin:0 0 8px} .sub{color:var(--muted);margin-bottom:36px}
+h2{font-size:21px;margin:44px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:28px 0 10px}
+p{margin:10px 0} ul,ol{margin:10px 0 10px 22px} li{margin:5px 0}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14px} th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top} th{background:var(--soft);font-weight:600} td.num{text-align:right;font-variant-numeric:tabular-nums}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:16px;overflow:auto;font-size:13px;line-height:1.55}
+.note{border-left:3px solid var(--accent);background:#f0f7ff;padding:12px 16px;margin:18px 0;color:#24292f}
+code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:.92em}
+</style></head><body><main>
+<h1>SessionCore 控制线程迁移与状态所有权拆分</h1>
+<div class="sub">2026-12-08 · 分支 feature/slot-pool · 提交 ba17e14、4864790</div>
+<div class="note"><strong>结论：</strong>线程迁移的收益等于绕过的 GUI 阻塞时长，不是固定 58 ms。无阻塞时控制线程多约 25 µs；GUI 阻塞 16/50 ms 时，GUI 线程对象被拖到 16.102/50.102 ms，控制线程对象仍在 40 µs 级。真实 ASR 的 press1 仍约 330 ms，press2 约 60 ms，说明云端启动成本没有被线程迁移改变。</div>
+<h2>1. 线程与状态所有权</h2>
+<pre>Addon (Fcitx5)
+  │ QLocalSocket
+  ▼
+TargetBrokerServer（control thread）
+  ▼
+SessionCore（control thread，session 状态唯一写权限）
+  ├─ DeferredDeliveryQueue（旧会话 deferred final 队列）
+  ├─ VoiceBackend / capture / ASR（control thread）
+  └─ SessionUiState queued signal → VoiceSessionController（GUI proxy）→ QML HUD
+
+DeferredDeliveryQueue → ThreadedTextDelivery（control → GUI 边界）
+  → BrokerTextDelivery（GUI thread，QClipboard/QLocalSocket）
+  → TargetBrokerServer.sendCommit（BlockingQueuedConnection 回 server 线程）</pre>
+<p>拆分原则：<code>SessionCore</code> 保留状态机、定时器、错误收口和 target 所有权；<code>DeferredDeliveryQueue</code> 只拥有“待交付文本 + 旧 target + 是否有在途交付”，不决定 UI 进 Idle 还是 Error；<code>VoiceSessionController</code> 退化为 GUI 代理；<code>TargetBrokerServer</code> 迁到控制线程，避免 GUI 在按键到达前阻塞时吃掉入口收益。</p>
+<h2>2. GUI 阻塞对照</h2>
+<table><thead><tr><th>场景</th><th>GUI 线程对象 P50</th><th>GUI P95 / max</th><th>控制线程对象 P50</th><th>控制线程 P95 / max</th></tr></thead><tbody>
+<tr><td>无阻塞</td><td class="num">16.8–19.6 µs</td><td>—</td><td class="num">41.5–44.2 µs</td><td>—</td></tr>
+<tr><td>GUI 阻塞 16 ms</td><td class="num">16.102 ms</td><td class="num">16.159 / 16.261 ms</td><td class="num">40.7 µs</td><td class="num">110.5 / 172.5 µs</td></tr>
+<tr><td>GUI 阻塞 50 ms</td><td class="num">50.102 ms</td><td class="num">50.161 / 50.188 ms</td><td class="num">36.4 µs</td><td class="num">107.9 / 164.9 µs</td></tr>
+</tbody></table>
+<p>收益等于绕过的阻塞时长。无阻塞时，跨线程排队反而多约 25 µs；产品里的 press2→Recording 58 ms 主要是采集/ASR 启动，不是 GUI 队列。</p>
+<h2>3. 真实 ASR 快速重按</h2>
+<table><thead><tr><th>阶段</th><th>press1→Recording 中位</th><th>press2→Recording 中位</th><th>lost</th></tr></thead><tbody>
+<tr><td>迁移前</td><td class="num">324 ms</td><td class="num">58 ms</td><td class="num">0</td></tr>
+<tr><td>broker 入口迁移后</td><td class="num">330 ms</td><td class="num">60 ms</td><td class="num">0</td></tr>
+<tr><td>deferred 队列拆分后</td><td class="num">331 ms</td><td class="num">63 ms</td><td class="num">0</td></tr>
+</tbody></table>
+<p>两次改动差异在 2–5 ms 内，属于同一量级运行噪声，未出现状态链中断。press1 的 300+ ms 是真实云端 session 建立成本，press2 的 60 ms 级是热备槽接管成本。</p>
+<h2>4. 测试与风险</h2>
+<p>UI 测试 5/5 通过；控制线程新增 <code>brokerPressBypassesGuiBlock</code>（GUI 阻塞 60 ms 时 broker press 仍在 25 ms 内进入 begin）；队列测试覆盖同步交付不重发、缺 target 拒绝、按 ticket 删除、clearPending 保留在途标志。</p>
+<ul>
+<li><code>TargetBrokerServer::start()</code> 仍在 GUI 执行，连接建立后迁移；真实 addon 多次重连需长跑。</li>
+<li><code>sendCommit</code> 从 GUI 阻塞回 server 线程；控制线程长操作时 GUI 会被短暂阻塞，需 P99 采样。</li>
+<li>GUI 阻塞现在只影响显示与属性镜像，不影响 broker 入口和 Core 按键处理。</li>
+</ul>
+<h2>5. 下一步</h2>
+<ol><li>broker 重连与 <code>moveToThread</code> 长跑。</li><li>把当前交付在途与 last result 拆到交付服务，Core 只保留结果决策。</li><li><code>sendCommit</code> 阻塞过桥做 P99 采样。</li><li>补 GUI 长帧下 QML 状态镜像延迟，区分控制路径与显示路径。</li></ol>
+</main></body></html>
