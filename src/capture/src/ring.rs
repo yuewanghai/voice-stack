@@ -310,6 +310,15 @@ impl Ring {
         }
         let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
         if onset < epoch {
+            // reset 与生产者写 onset 之间的窗口：生产者可能把旧 epoch 的起点
+            // 抢在新 epoch 发布之后写入。这里把无效值清回 MAX，让下一次 write
+            // 重新扫描；否则 voice_onset 会永久停在旧值，provisional 再也提交不了。
+            let _ = self.voice_onset.0.compare_exchange(
+                onset,
+                u64::MAX,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
             return None;
         }
         Some((onset - epoch) * 1000 / SAMPLE_RATE)
@@ -326,6 +335,12 @@ impl Ring {
         }
         let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
         if onset < epoch {
+            let _ = self.voice_onset.0.compare_exchange(
+                onset,
+                u64::MAX,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
             return None;
         }
         let w = self.w.0.load(Ordering::Acquire);
@@ -963,6 +978,29 @@ mod tests {
         ring.write(&vec![0i16; 1_600]);
         assert!(ring.voice_onset_ms().is_none(), "reset 后的静音不能触发");
         assert!(ring.seek_voice_onset(0).is_none(), "无能量时读指针不应移动");
+    }
+
+    #[test]
+    fn stale_onset_is_cleared_and_rescanned() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; 1_600]);
+        ring.reset_voice_marker();
+        // 模拟 reset 与生产者发布之间的窗口：旧 epoch 的 onset 落在新 epoch 之前。
+        ring.voice_onset.0.store(1_500, Ordering::Release);
+        assert!(ring.voice_onset_ms().is_none());
+        assert_eq!(
+            ring.voice_onset.0.load(Ordering::Acquire),
+            u64::MAX,
+            "无效 onset 必须被清回 MAX，否则后续写入永远不再扫描"
+        );
+
+        ring.write(&vec![0i16; 800]);
+        let mut speech = vec![0i16; 800];
+        for (i, x) in speech.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { 800 } else { -800 };
+        }
+        ring.write(&speech);
+        assert_eq!(ring.voice_onset_ms(), Some(50), "清回 MAX 后必须重新命中");
     }
 
     #[test]

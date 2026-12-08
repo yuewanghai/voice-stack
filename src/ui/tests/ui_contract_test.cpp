@@ -1,5 +1,6 @@
 #include "mock_backend.h"
 #include "mock_text_delivery.h"
+#include "session_snapshot.h"
 #include "voice_session_controller.h"
 
 #include <QJsonArray>
@@ -156,6 +157,7 @@ class ProvisionalBackend : public VoiceBackend {
 public:
     QStringList calls;
     int onset = -1;
+    QList<int> commitRcs;
     bool active = false;
 
     bool initialize(QString *error) override { if (error) error->clear(); return true; }
@@ -169,6 +171,12 @@ public:
     int commitProvisional() override
     {
         calls << QStringLiteral("commit_provisional");
+        if (!commitRcs.isEmpty()) {
+            const int rc = commitRcs.takeFirst();
+            if (rc != 0) {
+                return rc;
+            }
+        }
         active = true;
         return 0;
     }
@@ -242,6 +250,9 @@ private slots:
     void splitFallbackKeepsRapidMode();
     void provisionalNoVoiceSkipsRunTask();
     void provisionalVoiceCommitsFromOnset();
+    void provisionalBusyAtCommitRetries();
+    void provisionalBusyAtReleaseFinishesAfterCommit();
+    void snapshotCarriesHostSessionId();
     void staleReleaseDoesNotEndNewProvisional();
 
 private:
@@ -899,6 +910,60 @@ void UiContractTest::provisionalNoVoiceSkipsRunTask()
     QVERIFY(backend.calls.contains(QStringLiteral("discard_provisional")));
     QVERIFY(!backend.calls.contains(QStringLiteral("begin_session")));
     QVERIFY(!backend.calls.contains(QStringLiteral("commit_provisional")));
+}
+
+void UiContractTest::provisionalBusyAtCommitRetries()
+{
+    ProvisionalBackend backend;
+    backend.onset = 12;
+    backend.commitRcs << 1003;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_VERIFY(backend.calls.count(QStringLiteral("commit_provisional")) >= 1);
+    QTest::qWait(30);
+    QVERIFY2(controller.state() != QStringLiteral("Error"),
+             "1003 是 retryable，不能升级为 Error");
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.count(QStringLiteral("commit_provisional")) >= 2);
+    QVERIFY(!backend.calls.contains(QStringLiteral("discard_provisional")));
+
+    controller.onHotkeyReleasedAt(900);
+    QTRY_VERIFY(backend.calls.contains(QStringLiteral("end_and_stop")));
+}
+
+void UiContractTest::provisionalBusyAtReleaseFinishesAfterCommit()
+{
+    ProvisionalBackend backend;
+    backend.onset = 12;
+    backend.commitRcs << 1003 << 1003 << 0;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    controller.onHotkeyReleasedAt(650);
+    QCOMPARE(controller.state(), QStringLiteral("Arming"));
+    QTRY_VERIFY(backend.calls.count(QStringLiteral("commit_provisional")) >= 3);
+    QTRY_VERIFY(backend.calls.contains(QStringLiteral("end_and_stop")));
+    QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+    QVERIFY(!backend.calls.contains(QStringLiteral("discard_provisional")));
+}
+
+void UiContractTest::snapshotCarriesHostSessionId()
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("v"), 1);
+    root.insert(QStringLiteral("seq"), 7);
+    root.insert(QStringLiteral("session_id"), 99);
+    root.insert(QStringLiteral("state"), QStringLiteral("idle"));
+    const SnapshotFrame frame = decodeSnapshot(root);
+    QVERIFY(frame.valid);
+    QCOMPARE(frame.sessionId, static_cast<quint64>(99));
 }
 
 void UiContractTest::staleReleaseDoesNotEndNewProvisional()

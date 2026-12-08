@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QString>
 #include <QVector>
+#include <QtGlobal>
 
 namespace voice::ui {
 
@@ -22,6 +23,8 @@ struct CommittedSentence {
 struct SnapshotFrame {
     bool valid = false;
     int seq = -1;
+    // 宿主 start 命令分配的会话号；ASR 原样回传，用于丢弃迟到旧帧。
+    quint64 sessionId = 0;
     QString state;
     // ASR 只在状态变化帧和心跳帧里带 level；纯文本帧没有这个字段。
     // 解析时必须区分“没有 level”和“level=0”，否则文本帧会把电平清零。

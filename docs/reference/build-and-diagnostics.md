@@ -123,15 +123,23 @@ journalctl --user -u voice-stack-ui.service -o cat \
 | `provisional_begin` | 进入 provisional；`slot`、`previous_slot`、采集是否已开 |
 | `provisional_commit` | 首个能量帧命中，后端已裁到 `onset_ms` 并 `dispatch(start)` |
 | `provisional_commit_ui` | 控制器看到提交成功；`at=tick/release`、`onset_ms`、按住时长 |
-| `provisional_commit_busy` | 提交撞上 1003，下一拍重试；不升级为 UI Error |
+| `provisional_commit_busy` | 提交撞上 1003 的可重试拒绝；下一拍重试，超过 2 s 窗口才升级为 Error |
+| `provisional_release_busy` | 松手时 commit 仍忙；记住物理松手时间，提交成功后补走收尾 |
 | `provisional_discard` | 整个按压窗口没有有效能量；`reason=no_voice` 或热备 `route_back` |
 | `stale_release` | 旧段 release 晚到，事件时间早于本次 press；被丢弃，不结束新段 |
+| `snapshot_drop_stale_session` | 槽位已分配给新会话，迟到快照的 `session_id` 不匹配，整帧丢弃 |
 
-能量检测在 capture 写入路径按 5 ms 帧完成，命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在按下点先 reset 一次，`beginProvisional` 接管时不再 reset，避免丢掉等待旧 final 期间说的第二段开头。
+能量检测在 capture 写入路径按 5 ms 帧完成，命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在每次物理按下点 reset 一次；若上一次 prearm 还没被认领又来了第三下，也会重新推进 marker，不能沿用上一段的语音起点。`beginProvisional` 接管 prearm 时不再 reset，避免丢掉等待旧 final 期间说的第二段开头；provisional 租约存续期间 `prearmSession` 直接返回，不抢 marker。
+
+`commitProvisional` 的 1003 约定为**可重试拒绝**：后端不做 teardown，保持 `m_provisional`、`defer_consume=1`；读位置只会重复裁到同一 onset，UI 每 10 ms 重试，超过 2 s 仍不可提交才进入 Error。其他非 0 返回码才执行停采集、清 provisional、恢复 defer 的收尾。这样不会再出现“后端已经 teardown、UI 还在轮询”的状态分叉。松手时若正好撞上 1003，控制器记录 `provisional_release_busy`，等 tick 提交成功后用原物理松手时间补走 tail/stop，不会停在 Recording。
+
+每次 `dispatch(start)` 由宿主分配单调 `session_id` 并写入 start 命令；ASR 在快照里原样回传。`AsrCaptureBackend::deliverSnapshot` 在入口比对槽位当前会话号，旧任务的 `finishing`/`committed_tail` 即使晚到也会被整帧丢弃。`SnapshotFrame` 同样解析该字段，便于后续在控制器侧做二层代际校验。
+
+`reset_voice_marker` 与生产者的 `voice_onset` 发布之间存在一个极窄窗口：旧的 onset 可能落在新 epoch 之前。`voice_onset_ms()` / `seek_voice_onset()` 现在会把这种无效值 CAS 回 `u64::MAX`，让下一次写入重新扫描；否则该轮 provisional 会永久读不到能量起点。
 
 provisional 期间 `qwen_capture_set_defer_consume(1)` 暂停 drain 消费，但 ring 继续写、读指针不动，也不会触发“begin 后无成功 feed”的采集看门狗。提交时先裁到 onset，dispatch 成功后再置回 0；丢弃时先置回 0 再 route/end。这样长按数秒后才开口也不会被采集层误判为设备掉线。
 
-验证口径：空按 450 ms 只出现 `provisional_begin` → `provisional_discard`，不得出现 `task_dispatch cmd=start`；注入有效测试音后必须出现 `provisional_commit` 与 `task_dispatch cmd=start`。`provisional_discard` 的 `route_back` 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。
+验证口径：空按 450 ms 只出现 `provisional_begin` → `provisional_discard`，不得出现 `task_dispatch cmd=start`；注入有效测试音后必须出现 `provisional_commit` 与 `task_dispatch cmd=start`。`provisional_discard` 的 `route_back` 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。本轮回归：capture 23 unit + 8 integration、ASR 97 passed/3 ignored、UI `ctest` 12/12；新增用例覆盖 1003 首拍重试、松手时 1003、快照会话号解码与 ring marker 自愈。
 
 ## 7. 安全
 

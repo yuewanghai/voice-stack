@@ -41,7 +41,7 @@ QByteArray compact(const QJsonObject &obj)
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
-QByteArray startCommand()
+QByteArray startCommand(quint64 sessionId)
 {
     QJsonObject task;
     task.insert(QStringLiteral("name"), QStringLiteral("ui-session"));
@@ -49,6 +49,7 @@ QByteArray startCommand()
     QJsonObject cmd;
     cmd.insert(QStringLiteral("cmd"), QStringLiteral("start"));
     cmd.insert(QStringLiteral("task"), task);
+    cmd.insert(QStringLiteral("session_id"), static_cast<double>(sessionId));
     cmd.insert(QStringLiteral("lease_ms"), 3000);
     return compact(cmd);
 }
@@ -360,7 +361,9 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid)
             m_endSlot = -1;
             m_captureEndTimer.stop();
         }
-        const QByteArray start = startCommand();
+        const quint64 sessionId = m_nextSessionId++;
+        m_slotSessionId[nextSlot] = sessionId;
+        const QByteArray start = startCommand(sessionId);
         qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
         rc = dispatchSlot(nextSlot, start);
         qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
@@ -410,7 +413,9 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid)
         m_endSlot = -1;
         m_captureEndTimer.stop();
     }
-    const QByteArray start = startCommand();
+    const quint64 sessionId = m_nextSessionId++;
+    m_slotSessionId[slot] = sessionId;
+    const QByteArray start = startCommand(sessionId);
     qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
     rc = dispatchSlot(slot, start);
     qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
@@ -435,7 +440,18 @@ int AsrCaptureBackend::prearmSession()
     if (!m_asr[0] || !m_capture || m_active) {
         return 0;
     }
+    // provisional 正在等能量/提交时，prearm 不能重置本轮 marker；它由
+    // beginProvisional 的租约独占。
+    if (m_provisional) {
+        return 0;
+    }
     if (m_prearmed || m_captureRecording) {
+        // 上一次 prearm 还没被认领，又来了新的物理按下（例如旧 final 未回、
+        // 第二段待提交时按第三下）。这里必须把能量零点推进到本次按下点，
+        // 否则新段会从上一段的语音起点开始，带进别人的音频。
+        qwen_capture_mark_preroll_floor(m_capture);
+        qwen_capture_reset_voice_marker(m_capture);
+        m_prearmMarkerArmed = true;
         m_prearmed = true;
         return 0;
     }
@@ -486,6 +502,9 @@ int AsrCaptureBackend::beginProvisional()
         m_activeSlot = slot;
         resetSlotText(slot);
     }
+    // provisional 在按下时就分配会话号；真正 run-task 可能晚到数百毫秒。
+    // 期间到达的旧槽快照会因 session_id 不匹配被丢弃。
+    m_slotSessionId[slot] = m_nextSessionId++;
 
     int rc = 0;
     const bool adoptPrearm = previous < 0 && m_prearmed && m_captureRecording;
@@ -570,7 +589,10 @@ int AsrCaptureBackend::commitProvisional()
         m_endSlot = -1;
         m_captureEndTimer.stop();
     }
-    const QByteArray start = startCommand();
+    const quint64 sessionId = m_slotSessionId[slot] != 0
+        ? m_slotSessionId[slot] : m_nextSessionId++;
+    m_slotSessionId[slot] = sessionId;
+    const QByteArray start = startCommand(sessionId);
     qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
     const int rc = dispatchSlot(slot, start);
     qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
@@ -580,7 +602,14 @@ int AsrCaptureBackend::commitProvisional()
             {QStringLiteral("slot"), slot},
             {QStringLiteral("rc"), rc},
             {QStringLiteral("onset_ms"), onset},
+            {QStringLiteral("retryable"), rc == QWEN_ASR_ERR_INVALID_STATE},
         });
+        // 1003 = 当前不可提交（旧任务刚在收尾）。这是**可重试拒绝**：
+        // 不做 teardown，继续保持 provisional、defer=1；读位置只会重复裁到同一 onset。
+        // 其他错误才真正收尾；否则 UI 还在轮询而后端已经不再 provisional。
+        if (rc == QWEN_ASR_ERR_INVALID_STATE) {
+            return rc;
+        }
         // 任务没启动成功，采集也要停干净，避免 drain 继续往未启动的任务喂帧。
         qwen_capture_mark_preroll_floor(m_capture);
         qwen_capture_end_async_ex(m_capture, 0);
@@ -1257,6 +1286,22 @@ void AsrCaptureBackend::drainSnapshot(int slot)
 
 void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
 {
+    if (slot < 0 || slot >= kSlotCount) {
+        return;
+    }
+    const quint64 sessionId = static_cast<quint64>(
+        root.value(QStringLiteral("session_id")).toDouble(0));
+    if (m_slotSessionId[slot] != 0 && sessionId != m_slotSessionId[slot]) {
+        // 槽位已经分配给新任务，但队列里还有旧任务的 finishing/committed_tail。
+        // 整帧丢弃，不能拿旧文本或旧状态驱动新会话。
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("got"), static_cast<double>(sessionId)},
+            {QStringLiteral("want"), static_cast<double>(m_slotSessionId[slot])},
+        });
+        return;
+    }
     const QString state = root.value(QStringLiteral("state")).toString();
     const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
 

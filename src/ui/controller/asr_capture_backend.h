@@ -138,6 +138,12 @@ private:
 
     int findReadySlot() const;
     void prewarmIdleSlots();
+
+    // 宿主会话号：每次 dispatch(start) 前分配，start 成功后绑定到槽位。
+    // 快照里的 session_id 与槽位当前值不一致时整帧丢弃，避免旧任务收尾帧
+    // 在槽位复用后污染新会话。
+    quint64 m_nextSessionId = 1;
+    quint64 m_slotSessionId[kSlotCount] = {0, 0, 0};
 };
 
 } // namespace voice::ui

@@ -31,6 +31,8 @@ constexpr int kPendingReleaseMinHoldMs = 20;
 constexpr int kRapidResumeWindowMs = 60;
 // rapid 新会话的最短有效按住时长；低于它的段没有可用信息，直接 cancel。
 constexpr int kRapidMinHoldMs = 64;
+// provisional commit 撞 1003 的最长重试窗口；覆盖旧任务 final 收尾的常见尾长。
+constexpr int kProvisionalRetryWindowMs = 2000;
 
 // event_ms 来自 addon 的 CLOCK_MONOTONIC；UI 用 steady_clock，同为同一时钟。
 // 只有明显不合理的值才回退，避免测试用的合成时间把 G 窗口整段跳过。
@@ -402,6 +404,9 @@ void SessionCore::startSession(bool overlap)
     m_provisionalActive = false;
     m_provisionalHadVoice = false;
     m_provisionalOnsetMs = -1;
+    m_provisionalRetryStartMonoMs = 0;
+    m_provisionalReleasePending = false;
+    m_provisionalReleaseMonoMs = 0;
     const bool provisional = m_backend && m_backend->supportsProvisional();
     int rc = 0;
     if (provisional) {
@@ -483,6 +488,20 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
             return;
         }
         if (m_state == SessionState::Error) {
+            return;
+        }
+        if (m_provisionalActive) {
+            // 1003 重试中：记住物理松手时间，tick 提交成功后补走收尾。
+            m_provisionalReleasePending = true;
+            m_provisionalReleaseMonoMs = static_cast<qint64>(eventMonoMs);
+            m_uiTimer.stop();
+            m_leaseTimer.stop();
+            m_armingTimer.stop();
+            probeEvent(QJsonObject{
+                {QStringLiteral("evt"), QStringLiteral("provisional_release_busy")},
+                {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+                {QStringLiteral("release_mono"), static_cast<double>(eventMonoMs)},
+            });
             return;
         }
     }
@@ -727,6 +746,9 @@ void SessionCore::resetTimingState()
     m_resumeTimer.stop();
     m_provisionalTimer.stop();
     m_provisionalActive = false;
+    m_provisionalRetryStartMonoMs = 0;
+    m_provisionalReleasePending = false;
+    m_provisionalReleaseMonoMs = 0;
 }
 
 void SessionCore::beginCancelTransition()
@@ -856,6 +878,7 @@ void SessionCore::onProvisionalTick()
     if (rc == 0) {
         m_provisionalActive = false;
         m_provisionalTimer.stop();
+        m_provisionalRetryStartMonoMs = 0;
         m_armingTimer.start();
         setState(SessionState::Recording);
         probeEvent(QJsonObject{
@@ -865,20 +888,43 @@ void SessionCore::onProvisionalTick()
             {QStringLiteral("hold_ms"),
              static_cast<double>(monotonicMs() - static_cast<quint64>(m_sessionPressMonoMs))},
         });
+        // release 时 commit 正忙：提交成功后立刻补走松手收尾，不能停在 Recording。
+        if (m_provisionalReleasePending) {
+            m_provisionalReleasePending = false;
+            onHotkeyReleasedAt(static_cast<quint64>(m_provisionalReleaseMonoMs));
+        }
         return;
     }
-    // 1003 是“当前不可提交”，可能刚好撞上旧任务收尾；下一拍再试，别把 UI 打进 Error。
+    // 1003 是“当前不可提交”，可能刚好撞上旧任务收尾；后端在此返回前不做任何
+    // 收尾，保持 provisional/ring/defer 原样。下一拍重试；超过窗口才升级 Error。
     if (rc == 1003) {
+        const qint64 now = static_cast<qint64>(monotonicMs());
+        if (m_provisionalRetryStartMonoMs == 0) {
+            m_provisionalRetryStartMonoMs = now;
+        }
+        if (now - m_provisionalRetryStartMonoMs >= kProvisionalRetryWindowMs) {
+            m_provisionalActive = false;
+            m_provisionalTimer.stop();
+            m_provisionalRetryStartMonoMs = 0;
+            m_provisionalReleasePending = false;
+            failSession(rc, errorUserText(rc),
+                        QStringLiteral("commitProvisional rc=%1 after retry window").arg(rc),
+                        actionForErrorCode(rc));
+            return;
+        }
         probeEvent(QJsonObject{
             {QStringLiteral("evt"), QStringLiteral("provisional_commit_busy")},
             {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
             {QStringLiteral("rc"), rc},
             {QStringLiteral("onset_ms"), onset},
+            {QStringLiteral("retry_ms"), static_cast<double>(now - m_provisionalRetryStartMonoMs)},
         });
         return;
     }
     m_provisionalActive = false;
     m_provisionalTimer.stop();
+    m_provisionalRetryStartMonoMs = 0;
+    m_provisionalReleasePending = false;
     failSession(rc, errorUserText(rc),
                 QStringLiteral("commitProvisional rc=%1").arg(rc),
                 actionForErrorCode(rc));
@@ -898,9 +944,25 @@ bool SessionCore::commitProvisionalIfNeeded()
         return false;
     }
     const int rc = m_backend->commitProvisional();
+    if (rc == 1003) {
+        // 后端保持 provisional 不变；release 时不能直接判死，交给 tick 继续重试。
+        if (m_provisionalRetryStartMonoMs == 0) {
+            m_provisionalRetryStartMonoMs = static_cast<qint64>(monotonicMs());
+        }
+        m_provisionalTimer.start();
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("provisional_commit_busy")},
+            {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("onset_ms"), m_provisionalOnsetMs},
+            {QStringLiteral("at"), QStringLiteral("release")},
+        });
+        return true;
+    }
     if (rc != 0) {
         m_provisionalActive = false;
         m_provisionalTimer.stop();
+        m_provisionalRetryStartMonoMs = 0;
         failSession(rc, errorUserText(rc),
                     QStringLiteral("commitProvisional rc=%1").arg(rc),
                     actionForErrorCode(rc));
@@ -908,6 +970,7 @@ bool SessionCore::commitProvisionalIfNeeded()
     }
     m_provisionalActive = false;
     m_provisionalTimer.stop();
+    m_provisionalRetryStartMonoMs = 0;
     m_armingTimer.start();
     setState(SessionState::Recording);
     probeEvent(QJsonObject{
@@ -926,6 +989,9 @@ void SessionCore::discardProvisionalSession()
     }
     m_provisionalActive = false;
     m_provisionalTimer.stop();
+    m_provisionalRetryStartMonoMs = 0;
+    m_provisionalReleasePending = false;
+    m_provisionalReleaseMonoMs = 0;
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_armingTimer.stop();

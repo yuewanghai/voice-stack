@@ -12,6 +12,8 @@ SnapshotFrame decodeSnapshot(const QJsonObject &root)
     SnapshotFrame frame;
     frame.valid = true;
     frame.seq = root.value(QStringLiteral("seq")).toInt(-1);
+    frame.sessionId = static_cast<quint64>(
+        root.value(QStringLiteral("session_id")).toDouble(0));
     frame.state = root.value(QStringLiteral("state")).toString();
     if (root.contains(QStringLiteral("level"))) {
         frame.hasLevel = true;

@@ -90,6 +90,9 @@ struct SnapState {
     state_seq: u64,
     seq: u64,
     task: String,
+    /// 宿主（voice-ui）为本次任务分配的单调会话号；0 表示 prewarm 等无任务帧。
+    /// 快照回传后由宿主按槽位比对，迟到旧帧不会污染新会话。
+    session_id: u64,
     committed_total: u64,
     /// 最近 ≤4 句，按时间正序。
     tail: Vec<(u64, String)>,
@@ -106,6 +109,7 @@ impl Default for SnapState {
             state_seq: 0,
             seq: 0,
             task: String::new(),
+            session_id: 0,
             committed_total: 0,
             tail: Vec::new(),
             composing: None,
@@ -173,11 +177,12 @@ impl Sink {
         self.level_value.store(level, Ordering::Release);
     }
 
-    fn begin_task(&self, task: &str) {
+    fn begin_task(&self, task: &str, session_id: u64) {
         let mut g = self.snap.lock().unwrap();
         g.state = State::Starting;
         g.state_seq += 1;
         g.task = task.to_string();
+        g.session_id = session_id;
         g.committed_total = 0;
         g.tail.clear();
         g.composing = None;
@@ -345,10 +350,11 @@ fn build_snapshot(g: &SnapState, with_level: bool) -> String {
     });
 
     let mut head = format!(
-        "{{\"v\":1,\"seq\":{},\"task\":\"{}\",\"state\":\"{}\",\"state_seq\":{},\
+        "{{\"v\":1,\"seq\":{},\"task\":\"{}\",\"session_id\":{},\"state\":\"{}\",\"state_seq\":{},\
 \"committed_total\":{},\"ended_seq\":{}",
         g.seq,
         json_escape(&g.task),
+        g.session_id,
         g.state.as_str(),
         g.state_seq,
         g.committed_total,
@@ -1322,6 +1328,10 @@ pub extern "C" fn qwen_asr_dispatch(h: *mut qwen_asr, json: *const c_char, len: 
                     .and_then(|n| n.as_str())
                     .unwrap_or("default")
                     .to_string();
+                let session_id = v
+                    .get("session_id")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0);
                 let lease_ms = match v.get("lease_ms").and_then(|x| x.as_u64()) {
                     Some(ms) if (500..=10_000).contains(&ms) => ms,
                     Some(_) => return ERR_INVALID_CONFIG,
@@ -1350,7 +1360,7 @@ pub extern "C" fn qwen_asr_dispatch(h: *mut qwen_asr, json: *const c_char, len: 
                 }
                 inner.state = State::Starting;
                 h.watch.on_start();
-                h.sink.begin_task(&task);
+                h.sink.begin_task(&task, session_id);
                 OK
             }
             "stop" => {
@@ -1647,16 +1657,30 @@ mod watchdog_tests {
     }
 
     #[test]
+    fn snapshot_carries_host_session_id() {
+        let s = sink_for_test(4);
+        s.begin_task("t", 42);
+        let json = {
+            let g = s.snap.lock().unwrap();
+            build_snapshot(&g, false)
+        };
+        assert!(
+            json.contains("\"session_id\":42"),
+            "快照必须回传宿主会话号，UI 才能丢弃迟到旧帧: {json}"
+        );
+    }
+
+    #[test]
     fn commit_tail_is_configurable_and_capped() {
         let s = sink_for_test(1);
-        s.begin_task("t");
+        s.begin_task("t", 1);
         for i in 1..=4 {
             s.on_final(i, format!("句{i}"));
         }
         assert_eq!(s.snap.lock().unwrap().tail.len(), 1, "commit_tail=1 只保最后一句");
 
         let s = sink_for_test(4);
-        s.begin_task("t");
+        s.begin_task("t", 1);
         for i in 1..=6 {
             s.on_final(i, format!("句{i}"));
         }
