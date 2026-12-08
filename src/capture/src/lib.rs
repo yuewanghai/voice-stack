@@ -509,6 +509,21 @@ impl Capture {
     }
 }
 
+/// 定位 pre-roll；如果窗口内全是静音，就退化为 0。
+///
+/// 用户先按键、后开口时，256 ms 窗口里没有任何语音；把这 256 ms 静音
+/// 送上去会让首字多等约 155 ms（实测 586→742 ms）。全静音直接不发，
+/// 有语音则保持原窗口不变，避免裁剪首音节。
+fn seek_preroll_gated(s: &Capture, preroll: u64) {
+    s.ring.seek_preroll(preroll);
+    if s.ring.available() > 0 && !s.ring.has_voice(320, 300) {
+        s.ring.clear();
+    }
+    s.counters
+        .preroll_ms
+        .store(s.ring.available() / 16, Ordering::Relaxed);
+}
+
 /// `begin` 需要 `Arc<Capture>` 以便交给 drain 线程，所以它是自由函数而不是方法。
 fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int {
     let s: &Capture = arc;
@@ -570,10 +585,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
                 // 不清 ring：pre-roll 本来就要把按下前（或上一段尾巴附近）的
                 // 音频带上。清掉会让“pending 段 start→stop”变成空会话。
                 let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
-                s.ring.seek_preroll(preroll);
-                s.counters
-                    .preroll_ms
-                    .store(s.ring.available() / 16, Ordering::Relaxed);
+                seek_preroll_gated(s, preroll);
                 s.state.store(1, Ordering::Release);
                 return OK;
             }
@@ -601,10 +613,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
         s.feed_generation.fetch_add(1, Ordering::AcqRel);
         s.recording.store(true, Ordering::Release);
         let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
-        s.ring.seek_preroll(preroll);
-        s.counters
-            .preroll_ms
-            .store(s.ring.available() / 16, Ordering::Relaxed);
+        seek_preroll_gated(s, preroll);
         s.state.store(1, Ordering::Release);
         return start_drain_thread(arc);
     }
@@ -660,10 +669,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
 
     // 4. 定位 pre-roll（只前不退；冷启动能捞多少捞多少）。
     let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
-    s.ring.seek_preroll(preroll);
-    s.counters
-        .preroll_ms
-        .store(s.ring.available() / 16, Ordering::Relaxed);
+    seek_preroll_gated(s, preroll);
 
     s.state.store(1, Ordering::Release);
     *s.backend.lock().unwrap_or_else(|e| e.into_inner()) = Some(backend);

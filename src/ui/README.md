@@ -75,7 +75,7 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 ```
 
 - `beginSession` 先 `capture_begin` 再 `dispatch(start)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
-- 采集流首次 `begin` 后保持常开：`end` 只停喂、收 tail，不关 PipeWire、不清 ring；下一次 `begin` 直接复用并 `seek_preroll`。默认 `preroll_ms=256`；512 仍可显式配置，但实测会把“按键前已开口 200 ms”场景的首字拖到约 500 ms。
+- 采集流首次 `begin` 后保持常开：`end` 只停喂、收 tail，不关 PipeWire、不清 ring；下一次 `begin` 直接复用并 `seek_preroll`。默认 `preroll_ms=256`；512 仍可显式配置，但实测会把“按键前已开口 200 ms”场景的首字拖到约 500 ms。begin 时若 pre-roll 窗口全静音，采集层会直接退化为 0。
 - 快速重按走 `beginSessionRapid()` → `qwen_capture_begin_ex(..., 0, 0)`：新会话 pre-roll/tail 都为 0，按 release/press 截断；普通会话仍用全局 tail。
 - 锁屏隐私边界已提供 `qwen_capture_mark_preroll_floor`，UI 尚未接系统锁屏信号。
 - `--real` 只替换 ASR/capture；文本交付由 `--broker` 决定。两者都开才是“真实 ASR + 真实 commit”。

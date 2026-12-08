@@ -218,6 +218,43 @@ impl Ring {
         self.r.0.store(new_r, Ordering::Release);
     }
 
+    /// 当前可读窗口里是否有超过 `threshold` 的 20 ms 帧（RMS，S16 绝对值）。
+    ///
+    /// 只读不推进。用于 begin 时判断 pre-roll 是否全是静音：全静音就没有必要
+    /// 把 256 ms 的空白送进 ASR，直接退化为 0。阈值取 300（约 -41 dBFS），
+    /// 宁可漏判（退化成无 pre-roll），也不要把噪声当语音。
+    pub fn has_voice(&self, frame_samples: usize, threshold: i16) -> bool {
+        let w = self.w.0.load(Ordering::Acquire);
+        let r = self.r.0.load(Ordering::Acquire);
+        let n = w.saturating_sub(r) as usize;
+        if n == 0 {
+            return false;
+        }
+        let mut buf = vec![0i16; n];
+        let start = r as usize & self.mask;
+        // SAFETY: 读区间 [r, r+n) 落在 [r, w) 内，与生产者写入区间不重叠。
+        unsafe {
+            let src = &*self.buf.get();
+            let first = (self.cap - start).min(n);
+            buf[..first].copy_from_slice(&src[start..start + first]);
+            if n > first {
+                buf[first..].copy_from_slice(&src[..n - first]);
+            }
+        }
+        let frame = frame_samples.max(1);
+        for chunk in buf.chunks(frame) {
+            if chunk.len() < frame / 2 {
+                break;
+            }
+            let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
+            let rms = (sum / chunk.len() as f64).sqrt();
+            if rms >= threshold as f64 {
+                return true;
+            }
+        }
+        false
+    }
+
     /// 定位 pre-roll：把读指针拉到"最近 `preroll` 个样本"的起点。
     ///
     /// 规则：
@@ -325,6 +362,20 @@ mod tests {
         ring.peek(&mut out);
         assert_eq!(out[0], 36, "最旧的 0..36 被覆盖，起点应为 36");
         assert_eq!(out[63], 99);
+    }
+
+    #[test]
+    fn has_voice_detects_silence_and_speech() {
+        let ring = Ring::new(1024);
+        ring.write(&vec![0i16; 320]);
+        assert!(!ring.has_voice(320, 300), "全静音不应判为有语音");
+
+        let mut speech = vec![0i16; 320];
+        for (i, x) in speech.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { 800 } else { -800 };
+        }
+        ring.write(&speech);
+        assert!(ring.has_voice(320, 300), "周期信号应判为有语音");
     }
 
     #[test]

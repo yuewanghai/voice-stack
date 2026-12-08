@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>采集与 ASR 端到端性能实测</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>采集与 ASR 端到端性能实测</h1>
+  <div class="sub">2026-12-08 · 60 条真实录音 · pre-roll 256/512/门控对照</div>
+  <div class="tags"><span class="tag">性能</span><span class="tag">pre-roll</span><span class="tag">ASR</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="52-asr-2026-12-08">5.2 采集与 ASR 端到端性能实测（2026-12-08）</h1>
+<h2 id="1">1. 这次测的是什么</h2>
+<p>用本机 200 条真实录音（16 kHz / mono / s16）分层抽 60 条，走真实的 DashScope duplex 协议，逐条比较四种 pre-roll 配置。目标不是跑分，而是回答三个问题：</p>
+<ol>
+<li>5.2 的“流常开 + 复用 + per-session trim”到底有没有把首字降下来；</li>
+<li>生产默认 <code>preroll_ms</code> 应该是 256 还是 512；</li>
+<li>“保留 512 窗口、只截掉前导静音”的门控方案值不值得落地。</li>
+</ol>
+<p><strong>口径</strong>：连接预建（等价 prewarm 槽），但 <code>run-task</code> 在“按下”时刻才发；按下前已存在于 ring 的音频在 <code>task-started</code> 后突发发送，按下后的音频按 20 ms 实时节奏喂。首字因此包含 <code>run-task → task-started</code> 的真实成本，也不是把整段录音当离线文件。</p>
+<p><strong>参考文本</strong>：同一模型对完整音频的转写。下文的 CER / 完全一致率衡量的是“管线截断或切点造成的内容损失”，不是人工标注的绝对识别率。</p>
+<p><strong>语料</strong>：60 条，时长 1.55–13.84 s，中位 2.8 s；55 条有非空完整转写，5 条完整转写为空，统计时单独丢弃。全部无 ASR 报错。</p>
+<h2 id="2-200-ms">2. 主场景：语音比按键早 200 ms</h2>
+<p>这是 pre-roll 最典型要救的场景：按下时已经开口约 200 ms。</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">首字 P50</th>
+<th style="text-align: right;">首字 P90</th>
+<th style="text-align: right;">≤500 ms</th>
+<th style="text-align: right;">收尾 P50</th>
+<th style="text-align: right;">CER 均值</th>
+<th style="text-align: right;">完全一致率</th>
+<th style="text-align: right;">首 4 字命中</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>无 pre-roll <code>p0</code></td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">355.6 ms</td>
+<td style="text-align: right;">596.9 ms</td>
+<td style="text-align: right;">74.5%</td>
+<td style="text-align: right;">200.9 ms</td>
+<td style="text-align: right;">10.61%</td>
+<td style="text-align: right;">50.9%</td>
+<td style="text-align: right;">54.5%</td>
+</tr>
+<tr>
+<td><code>p256</code></td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;"><strong>242.0 ms</strong></td>
+<td style="text-align: right;"><strong>303.3 ms</strong></td>
+<td style="text-align: right;"><strong>92.7%</strong></td>
+<td style="text-align: right;">191.1 ms</td>
+<td style="text-align: right;"><strong>2.53%</strong></td>
+<td style="text-align: right;"><strong>89.1%</strong></td>
+<td style="text-align: right;">94.5%</td>
+</tr>
+<tr>
+<td><code>p512</code></td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">498.7 ms</td>
+<td style="text-align: right;">540.9 ms</td>
+<td style="text-align: right;">56.4%</td>
+<td style="text-align: right;">197.5 ms</td>
+<td style="text-align: right;">3.32%</td>
+<td style="text-align: right;">81.8%</td>
+<td style="text-align: right;">96.4%</td>
+</tr>
+<tr>
+<td><code>p512g</code> 窄门控（仅留 40 ms 上下文）</td>
+<td style="text-align: right;">55</td>
+<td style="text-align: right;">227.2 ms</td>
+<td style="text-align: right;">259.7 ms</td>
+<td style="text-align: right;">94.5%</td>
+<td style="text-align: right;">199.3 ms</td>
+<td style="text-align: right;">4.34%</td>
+<td style="text-align: right;">80.0%</td>
+<td style="text-align: right;">90.9%</td>
+</tr>
+</tbody>
+</table>
+<p>结论很清楚：</p>
+<ul>
+<li><strong>256 ms 是这一档的最优解。</strong> 比无 pre-roll 首字快 113.6 ms（−31.9%），完全一致率从 50.9% 提到 89.1%，CER 从 10.61% 降到 2.53%。</li>
+<li><strong>512 ms 不是“更稳”，而是更慢。</strong> 首字比 256 晚 256.7 ms，几乎正好等于多出来的窗口；完全一致率反而低 7.3 个百分点。多出的 256 ms 在这个场景里主要是前导静音，对识别没有帮助。</li>
+<li><strong>窄门控把首字压到 227 ms，但裁掉了首音节。</strong> 完全一致率只有 80.0%，比固定 256 低 9.1 个百分点。40 ms 的前置上下文不够，ASR 需要一个能量基线。</li>
+<li><strong>512 的首 4 字命中率略高（96.4% vs 94.5%），但整句完全一致率更低。</strong> 它能把开头四个字接上，后续更容易漂移；这不是“识别更好”的证据。</li>
+</ul>
+<h2 id="3-400-ms">3. 边界场景一：语音比按键早 400 ms</h2>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">首字 P50</th>
+<th style="text-align: right;">首字 P90</th>
+<th style="text-align: right;">≤500 ms</th>
+<th style="text-align: right;">收尾 P50</th>
+<th style="text-align: right;">CER 均值</th>
+<th style="text-align: right;">完全一致率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p0</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">355.6 ms</td>
+<td style="text-align: right;">541.2 ms</td>
+<td style="text-align: right;">68.4%</td>
+<td style="text-align: right;">195.9 ms</td>
+<td style="text-align: right;">18.12%</td>
+<td style="text-align: right;">10.5%</td>
+</tr>
+<tr>
+<td><code>p256</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">135.0 ms</td>
+<td style="text-align: right;">164.8 ms</td>
+<td style="text-align: right;">100%</td>
+<td style="text-align: right;">211.2 ms</td>
+<td style="text-align: right;">1.16%</td>
+<td style="text-align: right;">89.5%</td>
+</tr>
+<tr>
+<td><code>p512</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">161.2 ms</td>
+<td style="text-align: right;">181.2 ms</td>
+<td style="text-align: right;">94.7%</td>
+<td style="text-align: right;">209.6 ms</td>
+<td style="text-align: right;">1.45%</td>
+<td style="text-align: right;">84.2%</td>
+</tr>
+<tr>
+<td><code>p512g</code> 窄门控</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">134.9 ms</td>
+<td style="text-align: right;">150.5 ms</td>
+<td style="text-align: right;">94.7%</td>
+<td style="text-align: right;">241.9 ms</td>
+<td style="text-align: right;">0.50%</td>
+<td style="text-align: right;">89.5%</td>
+</tr>
+</tbody>
+</table>
+<p>这一档里 256 和 512 都能覆盖开头，因为 256 ms 窗口里已经全是持续语音，没有前导静音；首字都降到 135–161 ms。<strong>512 仍然没有识别优势</strong>：完全一致率 84.2%，低于 256 的 89.5%。窄门控与 256 打平，但收尾慢了 30 ms，且实现复杂度更高。</p>
+<p>这说明“512 只有在语音起点早于 256 ms 时才有价值”这个假设，至少在 400 ms 这一档没有成立。窗口更长会改变 ASR 的切点和分段，收益不是单调的。</p>
+<h2 id="4-200-ms">4. 边界场景二：先按键、后说话 200 ms</h2>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">首字 P50</th>
+<th style="text-align: right;">首字 P90</th>
+<th style="text-align: right;">≤500 ms</th>
+<th style="text-align: right;">收尾 P50</th>
+<th style="text-align: right;">CER 均值</th>
+<th style="text-align: right;">完全一致率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p0</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">586.1 ms</td>
+<td style="text-align: right;">599.0 ms</td>
+<td style="text-align: right;">5.3%</td>
+<td style="text-align: right;">208.2 ms</td>
+<td style="text-align: right;">0.35%</td>
+<td style="text-align: right;">94.7%</td>
+</tr>
+<tr>
+<td><code>p256</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">741.5 ms</td>
+<td style="text-align: right;">763.6 ms</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">212.9 ms</td>
+<td style="text-align: right;">0.00%</td>
+<td style="text-align: right;">100%</td>
+</tr>
+<tr>
+<td><code>p512</code></td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">904.1 ms</td>
+<td style="text-align: right;">924.2 ms</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">212.5 ms</td>
+<td style="text-align: right;">1.72%</td>
+<td style="text-align: right;">78.9%</td>
+</tr>
+<tr>
+<td><code>p512g</code> 全静音门控</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">584.4 ms</td>
+<td style="text-align: right;">603.5 ms</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">208.4 ms</td>
+<td style="text-align: right;">0.35%</td>
+<td style="text-align: right;">94.7%</td>
+</tr>
+</tbody>
+</table>
+<p>这是这轮测试最重要的新发现：</p>
+<ul>
+<li>用户先按键、后开口时，固定的 256 ms pre-roll 里全是静音，首字从 586 ms 被拖到 742 ms，<strong>多等 155 ms</strong>；512 更糟，多等 318 ms。</li>
+<li>全静音门控（窗口里没有语音就把 pre-roll 退化为 0）把首字拉回 584 ms，识别与 <code>p0</code> 完全相同。</li>
+<li>所以问题不在“256 还是 512”，而在“<strong>永远发满窗口</strong>”。正确的策略是：窗口里有语音就保留完整窗口，全是静音就发 0。</li>
+</ul>
+<h2 id="5">5. 门控的正确形态</h2>
+<p>窄门控（从首个有声帧前 40 ms 开始喂）会裁掉首音节，固定 256 的完全一致率是 89.1%，窄门控只有 80.0%。把上下文放宽到 160 ms 后，在 19 条对照样本上：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th style="text-align: right;">首字 P50</th>
+<th style="text-align: right;">CER</th>
+<th style="text-align: right;">完全一致率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定 <code>p256</code></td>
+<td style="text-align: right;">238.8 ms</td>
+<td style="text-align: right;">0.35%</td>
+<td style="text-align: right;">94.7%</td>
+</tr>
+<tr>
+<td><code>p512g</code> 160 ms 上下文</td>
+<td style="text-align: right;">256.3 ms</td>
+<td style="text-align: right;">0.50%</td>
+<td style="text-align: right;">89.5%</td>
+</tr>
+</tbody>
+</table>
+<p>也就是说，<strong>门控不适合用来“裁剪窗口内部”</strong>，只适合用来判断“这个窗口要不要发”。一旦窗口里有语音，就原样发完整 256 ms，和当前行为完全一致；只有全静音时才退化为 0。这样既不会裁掉首音节，也不会在“先按键后说话”时白等 155 ms。</p>
+<p>已按这个结论落地：<code>begin</code> 时先 <code>seek_preroll</code>，再用 20 ms 帧 RMS（阈值 300，约 −41 dBFS）扫描窗口；全静音则 <code>clear</code> 到写位置，<code>preroll_ms</code> 统计随之为 0。阈值故意取得保守：宁可漏判、退化成无 pre-roll，也不要把环境噪声当语音。</p>
+<h2 id="6-rtf">6. RTF 与收尾</h2>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th style="text-align: right;">实测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收尾（末帧 → <code>task-finished</code>）P50</td>
+<td style="text-align: right;">191–200 ms（主场景四档）</td>
+</tr>
+<tr>
+<td>收尾 RTF P50</td>
+<td style="text-align: right;">0.059–0.064，约 15–17 倍实时</td>
+</tr>
+<tr>
+<td>极速全量喂入 RTF（不等实时）</td>
+<td style="text-align: right;">0.158，约 6.3 倍实时（含建任务）</td>
+</tr>
+<tr>
+<td>本地 ring 单读成本</td>
+<td style="text-align: right;">1.6–2.8 µs / 音频秒，RTF 约 2.8×10⁻⁶</td>
+</tr>
+<tr>
+<td>8192 ms ring 内存</td>
+<td style="text-align: right;">262,144 字节</td>
+</tr>
+</tbody>
+</table>
+<p><code>rtf_wall</code> 在实时喂入档接近 1.0，这是“按音频时长等待”的结果，不是引擎慢；看引擎吞吐应看 <code>rtf_finalize</code> 或 <code>fast</code>。本地 ring 相对服务端仍是六个数量级的差距，不构成瓶颈。</p>
+<h2 id="7-30-306">7. 与 3.0 / 3.0.6 历史数据对比</h2>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th style="text-align: right;">3.0</th>
+<th style="text-align: right;">3.0.6</th>
+<th style="text-align: right;">本次 5.2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首字 P50</td>
+<td style="text-align: right;">575.7 ms（457–838）</td>
+<td style="text-align: right;">397 ms 冷启动；361.5 ms 预连接</td>
+<td style="text-align: right;"><code>p0</code> 355.6 ms；<code>p256</code> 242.0 ms</td>
+</tr>
+<tr>
+<td>收尾 / EUL</td>
+<td style="text-align: right;">333–426 ms</td>
+<td style="text-align: right;">333–426 ms</td>
+<td style="text-align: right;">191–200 ms</td>
+</tr>
+<tr>
+<td>引擎吞吐</td>
+<td style="text-align: right;">本地 RTF 1e-4</td>
+<td style="text-align: right;">9–16 倍实时</td>
+<td style="text-align: right;">15–17 倍实时（收尾）；6.3 倍（全量）</td>
+</tr>
+</tbody>
+</table>
+<p>要拆开看：</p>
+<ul>
+<li><code>p0</code> 的 355.6 ms 与 3.0.6 预连接基线 361.5 ms 基本一致，<strong>5.2 的常开流 / 复用没有单独带来首字收益</strong>；它修的是“松键后没有 pre-roll 可捞”和“下一次要重新开流”的结构问题。</li>
+<li><code>p256</code> 的 242 ms 是 pre-roll 把按键前语音提前送上去换来的，不是架构凭空提速 120 ms。</li>
+<li>收尾从历史的 333–426 ms 降到 191–200 ms，是这一轮真实的端到端改善；它主要来自更早的 finalize 与收尾链路，不是本次 pre-roll 改动。</li>
+<li>极速 RTF 0.158 比 3.0.6 的 0.06–0.11 略慢，差异在网络与端点，不能据此声称 5.2 提升了服务端吞吐。</li>
+</ul>
+<h2 id="8">8. 决策</h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>决策</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生产默认 <code>preroll_ms</code></td>
+<td><strong>256</strong></td>
+<td>主场景首字 242 ms、完全一致率 89.1%，全面优于 512</td>
+</tr>
+<tr>
+<td>512</td>
+<td>保留为显式选项，不作默认</td>
+<td>lead=400 也没有识别优势，只增加首字</td>
+</tr>
+<tr>
+<td>全静音抑制</td>
+<td><strong>开启</strong></td>
+<td>先按键后说话时少等 155 ms，识别与无 pre-roll 相同</td>
+</tr>
+<tr>
+<td>窗口内裁剪门控</td>
+<td><strong>不做</strong></td>
+<td>40 ms 上下文裁掉首音节，160 ms 也没有优于固定 256</td>
+</tr>
+<tr>
+<td>流常开</td>
+<td>保留</td>
+<td>结构正确，但不计入首字收益</td>
+</tr>
+<tr>
+<td><code>tail_ms=256</code></td>
+<td>保留</td>
+<td>本轮未单独做 tail 消融，不凭 pre-roll 数据改它</td>
+</tr>
+</tbody>
+</table>
+<h2 id="9">9. 局限与未决</h2>
+<ol>
+<li>识别口径是“相对完整转写”，不是人工 ground truth；报告中的“识别率”不能对外当作绝对准确率。</li>
+<li>没有经过真实麦克风、PipeWire 采集和 UI 按键路径；脚本只覆盖 ASR 协议与喂入时序。物理 F8 + Fcitx5 的逐段文本验收仍未做。</li>
+<li><code>p512g</code> 的 40 ms 与 160 ms 两版都是离线原型，不是最终产品实现；产品实现采用“全静音才退化、有语音原样发”的更保守形态。</li>
+<li>全静音阈值 300 RMS 未在低增益麦克风、远场、强噪声三类环境做鲁棒性标定；漏判的后果是退化为 <code>p0</code>，不会阻塞输入，但仍应补真机样本。</li>
+<li>5 条完整转写为空的录音被丢弃，可能偏向短句或强噪声样本；后续应单独分析这些样本的失败原因。</li>
+<li><code>lead=-200</code> 的 256 档完全一致率 100%，但首字多 155 ms；全静音抑制落地后这一档应回到 586 ms 左右，需在真机上复测确认。</li>
+</ol>
+<h2 id="10">10. 复现</h2>
+<pre><code class="language-bash">cd &quot;/home/yuewanghai/Documents/Voice stack/work/vs300&quot;
+set -a &amp;&amp; source config/local.env &amp;&amp; set +a
+export DASHSCOPE_API_KEY=&quot;${QWEN_ASR_API_KEY}&quot;
+
+# 主场景：60 条，四档
+python3 tools/voice_perf_suite.py --mode run --limit 60 --lead-ms 200 \
+  --variants 0,256,512,512g --fast-n 10 \
+  --out .perf/p_lead200.jsonl --summary-json .perf/p_lead200_sum.json
+
+# 边界：语音早于按键 400 ms
+python3 tools/voice_perf_suite.py --mode run --limit 20 --lead-ms 400 \
+  --variants 0,256,512,512g \
+  --out .perf/p_lead400.jsonl --summary-json .perf/p_lead400_sum.json
+
+# 边界：先按键、后说话 200 ms
+python3 tools/voice_perf_suite.py --mode run --limit 20 --lead-ms -200 \
+  --variants 0,256,512,512g \
+  --out .perf/p_lead-200.jsonl --summary-json .perf/p_lead-200_sum.json
+</code></pre>
+<p>原始 JSONL 与汇总 JSON 在仓库 <code>.perf/</code> 下，不进 git；脚本在 <code>tools/voice_perf_suite.py</code>。</p>
+</section></main></body></html>
