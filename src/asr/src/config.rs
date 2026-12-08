@@ -136,7 +136,9 @@ impl Default for AsrConfig {
             vocabulary: HashMap::new(),
             vocabulary_id: None,
             language_hints: Vec::new(),
-            max_sentence_silence: 800,
+            // 按压式语音输入默认 1200 ms：容忍句中换气/思考停顿，同时保留
+            // 真实句末停顿的切句能力；松键收尾仍由 finish-task 兜底。
+            max_sentence_silence: 1200,
             speech_noise_threshold: None,
             heartbeat: false,
             backpressure: BackpressurePolicy::DropOldest,

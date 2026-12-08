@@ -59,7 +59,7 @@ static const char *CONFIG_JSON =
     "\"keep_dialect\": false,"
     "\"vad_model\": \"far_field_meeting_16k\","
     "\"language_hints\": [\"zh\"],"
-    "\"max_sentence_silence\": 800,"
+    "\"max_sentence_silence\": 1200,"
     "\"heartbeat\": false,"
     "\"backpressure\": \"DropOldest\","
     "\"queue_capacity\": 200"

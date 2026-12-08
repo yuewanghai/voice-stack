@@ -193,6 +193,7 @@ fn config_hot_update_merges_partial_fields() {
 fn config_defaults_to_128ms_frame_and_derived_capacity() {
     let cfg = AsrConfig::from_json(MIN_JSON, true).unwrap();
     assert_eq!(cfg.audio_frame_ms, 128);
+    assert_eq!(cfg.max_sentence_silence, 1200);
     assert!(cfg.queue_capacity_auto);
     // 20000 ms / 128 ms = 156 帧，保持 20 s 量级积压窗口。
     assert_eq!(cfg.queue_capacity, 156);
