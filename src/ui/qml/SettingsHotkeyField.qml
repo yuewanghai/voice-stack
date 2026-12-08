@@ -1,0 +1,114 @@
+import QtQuick
+
+// 快捷键输入框：点击后直接按组合键，不再弹出二级对话框。
+// 只接受一个主按键，修饰键按 Control/Alt/Shift/Super 顺序规范化。
+Rectangle {
+    id: root
+
+    property string text: ""
+    property string placeholderText: "点击后按下快捷键"
+
+    width: parent ? parent.width : 400
+    height: 46
+    focus: false
+    activeFocusOnTab: true
+    radius: 10
+    color: "#FFFFFF"
+    border.width: 1
+    border.color: root.activeFocus ? "#4D6BFE" : "#DFE4EC"
+
+    function keyName(event) {
+        const key = event.key
+        if (key >= Qt.Key_F1 && key <= Qt.Key_F24)
+            return "F" + (key - Qt.Key_F1 + 1)
+        if (key >= Qt.Key_A && key <= Qt.Key_Z)
+            return String.fromCharCode(key)
+        if (key >= Qt.Key_0 && key <= Qt.Key_9)
+            return String.fromCharCode(key)
+        switch (key) {
+        case Qt.Key_Space: return "space"
+        case Qt.Key_Comma: return "comma"
+        case Qt.Key_Period: return "period"
+        case Qt.Key_Slash: return "slash"
+        case Qt.Key_Semicolon: return "semicolon"
+        case Qt.Key_Colon: return "colon"
+        case Qt.Key_Minus: return "minus"
+        case Qt.Key_Equal: return "equal"
+        case Qt.Key_Tab: return "Tab"
+        case Qt.Key_Return:
+        case Qt.Key_Enter: return "Return"
+        default: return ""
+        }
+    }
+
+    TextInput {
+        id: input
+        anchors.fill: parent
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        verticalAlignment: TextInput.AlignVCenter
+        readOnly: true
+        focus: false
+        selectByMouse: false
+        clip: true
+        color: "#1F2329"
+        font.pixelSize: 13
+        text: root.text
+    }
+
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Escape) {
+            root.focus = false
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+            root.text = ""
+            event.accepted = true
+            return
+        }
+        if (event.key === Qt.Key_Control || event.key === Qt.Key_Shift
+            || event.key === Qt.Key_Alt || event.key === Qt.Key_Meta) {
+            event.accepted = true
+            return
+        }
+
+        const name = root.keyName(event)
+        if (!name) {
+            event.accepted = true
+            return
+        }
+
+        const parts = []
+        if (event.modifiers & Qt.ControlModifier)
+            parts.push("Control")
+        if (event.modifiers & Qt.AltModifier)
+            parts.push("Alt")
+        if (event.modifiers & Qt.ShiftModifier)
+            parts.push("Shift")
+        if (event.modifiers & Qt.MetaModifier)
+            parts.push("Super")
+        parts.push(name)
+        root.text = parts.join("+")
+        event.accepted = true
+    }
+
+    Text {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.text.length === 0
+        text: input.activeFocus ? "请按下快捷键…" : root.placeholderText
+        color: "#A8AFBA"
+        font.pixelSize: 13
+        elide: Text.ElideRight
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.forceActiveFocus()
+    }
+}

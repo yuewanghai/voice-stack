@@ -30,6 +30,7 @@ private slots:
     void sensitiveTicketDoesNotCommit();
     void commitTimeoutReportsOutcomeUnknown();
     void ticketJsonRoundTripKeepsPidAndWindow();
+    void openSettingsMessageEmitsSignal();
 
 private:
     bool send(const QJsonObject &message);
@@ -264,6 +265,16 @@ void BrokerTest::disconnectCancelsSession()
 
     m_client->disconnectFromServer();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+}
+
+void BrokerTest::openSettingsMessageEmitsSignal()
+{
+    connectClient();
+    QSignalSpy settings(m_server, &TargetBrokerServer::openSettingsReceived);
+    QJsonObject message;
+    message.insert(QStringLiteral("type"), QStringLiteral("open_settings"));
+    QVERIFY(send(message));
+    QTRY_COMPARE(settings.count(), 1);
 }
 
 void BrokerTest::ticketJsonRoundTripKeepsPidAndWindow()

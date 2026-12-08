@@ -56,7 +56,7 @@ target_include_directories(voice_ui_core PUBLIC
 )
 target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network voice_delivery_core)
 
-add_executable(voice-ui app/main.cpp app/tray_icon.cpp app/desktop_badge.cpp)
+add_executable(voice-ui app/main.cpp app/tray_icon.cpp)
 target_include_directories(voice-ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(voice-ui PRIVATE
     voice_ui_core
@@ -102,6 +102,7 @@ target_include_directories(voice-stack-settings PRIVATE
 target_link_libraries(voice-stack-settings PRIVATE
     Qt6::Core
     Qt6::Gui
+    Qt6::Network
     Qt6::Qml
     Qt6::Quick
 )
@@ -117,6 +118,7 @@ qt_add_resources(voice-stack-settings "settings_qml"
         qml/SettingsCard.qml
         qml/SettingsThemeCard.qml
         qml/SettingsField.qml
+        qml/SettingsHotkeyField.qml
         qml/SettingsButton.qml
 )
 

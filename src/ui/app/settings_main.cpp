@@ -4,11 +4,20 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
 #include <QQmlContext>
 #include <QQmlError>
 #include <QQuickView>
+#include <QStandardPaths>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QDir>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdio>
 
@@ -36,6 +45,50 @@ int main(int argc, char *argv[])
     parser.addOption(snapshotOption);
     parser.process(app);
 
+    const bool snapshotMode = parser.isSet(snapshotOption);
+    QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (runtimeDir.isEmpty())
+        runtimeDir = QDir::tempPath();
+    const QString lockPath = runtimeDir
+                             + QStringLiteral("/voice-stack-settings-%1.lock")
+                                   .arg(static_cast<qint64>(getuid()));
+    const QString socketPath = runtimeDir
+                               + QStringLiteral("/voice-stack-settings-%1.sock")
+                                     .arg(static_cast<qint64>(getuid()));
+
+    QLockFile settingsLock(lockPath);
+    settingsLock.setStaleLockTime(30000);
+    QLocalServer activationServer;
+
+    if (!snapshotMode) {
+        if (!settingsLock.tryLock(0)) {
+            // 已有设置窗口：连接它的激活 socket，把窗口带到前台后退出。
+            QLocalSocket socket;
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                socket.connectToServer(socketPath);
+                if (socket.waitForConnected(150))
+                    break;
+                socket.abort();
+                QThread::msleep(100);
+            }
+            if (socket.state() == QLocalSocket::ConnectedState) {
+                socket.write("activate\n");
+                socket.waitForBytesWritten(500);
+                socket.disconnectFromServer();
+                return 0;
+            }
+            std::fprintf(stderr, "settings: another instance holds the lock but cannot be activated\n");
+            return 1;
+        }
+        QLocalServer::removeServer(socketPath);
+        if (activationServer.listen(socketPath)) {
+            chmod(socketPath.toLocal8Bit().constData(), 0600);
+        } else {
+            std::fprintf(stderr, "settings: cannot listen activation socket: %s\n",
+                         qPrintable(activationServer.errorString()));
+        }
+    }
+
     SettingsController controller;
 
     QQuickView view;
@@ -50,9 +103,26 @@ int main(int argc, char *argv[])
     }
 
     view.resize(680, 720);
+    if (!snapshotMode && activationServer.isListening()) {
+        QObject::connect(&activationServer, &QLocalServer::newConnection, &app,
+                         [&activationServer, &view]() {
+                             while (activationServer.hasPendingConnections()) {
+                                 QLocalSocket *socket = activationServer.nextPendingConnection();
+                                 socket->disconnectFromServer();
+                                 socket->deleteLater();
+                             }
+                             view.showNormal();
+                             view.raise();
+                             view.requestActivate();
+                         });
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&]() {
+            activationServer.close();
+            QLocalServer::removeServer(socketPath);
+        });
+    }
     view.show();
 
-    if (parser.isSet(snapshotOption)) {
+    if (snapshotMode) {
         const QString path = parser.value(snapshotOption);
         QTimer::singleShot(700, &app, [&view, &app, path]() {
             const QImage image = view.grabWindow();

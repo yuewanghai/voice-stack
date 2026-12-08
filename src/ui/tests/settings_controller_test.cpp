@@ -16,6 +16,7 @@ private slots:
     void savesThemeAndKeyWithoutExposingKey();
     void keepsKeyWhenFieldIsEmpty();
     void rejectsInvalidEndpointAndTheme();
+    void normalizesHotkeysAndWritesThem();
 };
 
 static void writeInitialFiles(const QString &root)
@@ -48,9 +49,13 @@ void SettingsControllerTest::savesThemeAndKeyWithoutExposingKey()
     QVERIFY(controller.hasKey());
     QVERIFY(!controller.apiKeyMasked().contains(QStringLiteral("1234567890")));
 
+    QCOMPARE(controller.recordingHotkey(), QStringLiteral("F8"));
+    QCOMPARE(controller.settingsHotkey(), QStringLiteral("Control+Alt+V"));
     QVERIFY(controller.save(QStringLiteral("ribbon"),
                             QStringLiteral("sk-new-abcdefghij"),
-                            QStringLiteral("wss://new.example/ws")));
+                            QStringLiteral("wss://new.example/ws"),
+                            QStringLiteral("F9"),
+                            QStringLiteral("Control+Alt+S")));
     QCOMPARE(controller.theme(), QStringLiteral("ribbon"));
     QCOMPARE(controller.endpoint(), QStringLiteral("wss://new.example/ws"));
     QVERIFY(controller.apiKeyMasked().endsWith(QStringLiteral("ghij")));
@@ -59,6 +64,8 @@ void SettingsControllerTest::savesThemeAndKeyWithoutExposingKey()
     QVERIFY(settings.open(QIODevice::ReadOnly));
     const QJsonObject object = QJsonDocument::fromJson(settings.readAll()).object();
     QCOMPARE(object.value(QStringLiteral("theme")).toString(), QStringLiteral("ribbon"));
+    QCOMPARE(object.value(QStringLiteral("recording_hotkey")).toString(), QStringLiteral("F9"));
+    QCOMPARE(object.value(QStringLiteral("settings_hotkey")).toString(), QStringLiteral("Control+Alt+S"));
 
     QFile env(tmp.path() + QStringLiteral("/voice-stack/voice-ui.env"));
     QVERIFY(env.open(QIODevice::ReadOnly));
@@ -84,7 +91,9 @@ void SettingsControllerTest::keepsKeyWhenFieldIsEmpty()
     SettingsController controller;
     QVERIFY(controller.save(QStringLiteral("classic"),
                             QString(),
-                            QStringLiteral("wss://new.example/ws")));
+                            QStringLiteral("wss://new.example/ws"),
+                            QStringLiteral("F8"),
+                            QStringLiteral("Control+Alt+V")));
 
     QFile env(tmp.path() + QStringLiteral("/voice-stack/voice-ui.env"));
     QVERIFY(env.open(QIODevice::ReadOnly));
@@ -100,10 +109,55 @@ void SettingsControllerTest::rejectsInvalidEndpointAndTheme()
     writeInitialFiles(tmp.path());
 
     SettingsController controller;
-    QVERIFY(!controller.save(QStringLiteral("classic"), QString(), QStringLiteral("https://bad")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("https://bad"),
+                             QStringLiteral("F8"), QStringLiteral("Control+Alt+V")));
     QVERIFY(controller.message().contains(QStringLiteral("Endpoint")));
-    QVERIFY(!controller.save(QStringLiteral("unknown"), QString(), QStringLiteral("wss://ok")));
+    QVERIFY(!controller.save(QStringLiteral("unknown"), QString(),
+                             QStringLiteral("wss://ok"),
+                             QStringLiteral("F8"), QStringLiteral("Control+Alt+V")));
     QVERIFY(controller.message().contains(QStringLiteral("主题")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("wss://ok"),
+                             QStringLiteral("V"), QStringLiteral("Control+Alt+V")));
+    QVERIFY(controller.message().contains(QStringLiteral("Ctrl")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("wss://ok"),
+                             QStringLiteral("Shift+V"), QStringLiteral("Control+Alt+V")));
+    QVERIFY(controller.message().contains(QStringLiteral("Ctrl")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("wss://ok"),
+                             QStringLiteral("Escape"), QStringLiteral("Control+Alt+V")));
+    QVERIFY(controller.message().contains(QStringLiteral("Esc")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("wss://ok"),
+                             QStringLiteral("F8"), QStringLiteral("F8")));
+    QVERIFY(controller.message().contains(QStringLiteral("相同")));
+}
+
+void SettingsControllerTest::normalizesHotkeysAndWritesThem()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QVERIFY(controller.save(QStringLiteral("classic"),
+                            QString(),
+                            QStringLiteral("wss://new.example/ws"),
+                            QStringLiteral("Ctrl+Alt+Shift+V"),
+                            QStringLiteral("f9")));
+    QCOMPARE(controller.recordingHotkey(), QStringLiteral("Control+Alt+Shift+V"));
+    QCOMPARE(controller.settingsHotkey(), QStringLiteral("F9"));
+
+    QFile settings(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    const QJsonObject object = QJsonDocument::fromJson(settings.readAll()).object();
+    QCOMPARE(object.value(QStringLiteral("recording_hotkey")).toString(),
+             QStringLiteral("Control+Alt+Shift+V"));
+    QCOMPARE(object.value(QStringLiteral("settings_hotkey")).toString(),
+             QStringLiteral("F9"));
 }
 
 QTEST_GUILESS_MAIN(SettingsControllerTest)

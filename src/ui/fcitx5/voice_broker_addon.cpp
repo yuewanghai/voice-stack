@@ -14,7 +14,11 @@
 #include "broker/broker_protocol.h"
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QStandardPaths>
 #include <QUuid>
 
 #ifdef Q_FOREACH
@@ -80,6 +84,7 @@ public:
         if (!m_instance) {
             return;
         }
+        loadHotkeys();
         m_keyWatcher = m_instance->watchEvent(
             fcitx::EventType::InputContextKeyEvent,
             fcitx::EventWatcherPhase::PreInputMethod,
@@ -111,6 +116,49 @@ public:
     }
 
 private:
+    void loadHotkeys()
+    {
+        QString root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+        if (root.isEmpty()) {
+            root = QDir::homePath() + QStringLiteral("/.config");
+        }
+        QFile file(root + QStringLiteral("/voice-stack/settings.json"));
+        QString recording = QStringLiteral("F8");
+        QString settings = QStringLiteral("Control+Alt+V");
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+            if (doc.isObject()) {
+                const QJsonObject object = doc.object();
+                const QString value = object.value(QStringLiteral("recording_hotkey")).toString();
+                if (!value.isEmpty())
+                    recording = value;
+                const QString settingsValue =
+                    object.value(QStringLiteral("settings_hotkey")).toString();
+                if (!settingsValue.isEmpty())
+                    settings = settingsValue;
+            }
+        }
+
+        fcitx::Key recordingKey(recording.toStdString());
+        if (!recordingKey.isValid())
+            recordingKey = fcitx::Key(FcitxKey_F8);
+        fcitx::Key settingsKey(settings.toStdString());
+        if (!settingsKey.isValid())
+            settingsKey = fcitx::Key("Control+Alt+V");
+        if (settingsKey.normalize() == recordingKey.normalize())
+            settingsKey = fcitx::Key("Control+Alt+V");
+        if (settingsKey.normalize() == recordingKey.normalize()) {
+            // 配置文件被手工改成同一个键时，宁可关闭设置键，也不要让录音键被抢走。
+            settingsKey = fcitx::Key();
+            FCITX_WARN() << "voicebroker: recording/settings hotkey collide; settings hotkey disabled";
+        }
+        m_recordingKey = recordingKey.normalize();
+        m_settingsKey = settingsKey.normalize();
+        FCITX_INFO() << "voicebroker: hotkeys"
+                     << m_recordingKey.toString().c_str()
+                     << m_settingsKey.toString().c_str();
+    }
+
     void connectToUi()
     {
         if (m_fd >= 0) {
@@ -214,6 +262,7 @@ private:
         m_helloAck = false;
         m_pressed = false;
         m_keyHeld = false;
+        m_settingsKeyHeld = false;
         m_escConsumed = false;
     }
 
@@ -292,6 +341,7 @@ private:
                 == voice::ui::broker::kProtocolVersion) {
                 m_helloAck = true;
                 m_connected = true;
+                loadHotkeys();
                 FCITX_INFO() << "voicebroker: connected to voice-stack UI";
             } else {
                 disconnectFromUi();
@@ -355,6 +405,16 @@ private:
         result.insert(QStringLiteral("outcome"), outcome);
         result.insert(QStringLiteral("detail"), detail);
         writeJson(result);
+    }
+
+    void sendOpenSettings()
+    {
+        if (!m_connected) {
+            return;
+        }
+        QJsonObject message;
+        message.insert(QStringLiteral("type"), QStringLiteral("open_settings"));
+        writeJson(message);
     }
 
     void sendCancel()
@@ -426,7 +486,7 @@ private:
                 m_context.unwatch();
                 m_ticketId.clear();
                 m_pressed = false;
-                // 不清 m_keyHeld：用户可能还按着 F8，自动重复不能再开 session。
+                // 不清 m_keyHeld：用户可能还按着录音键，自动重复不能再开 session。
                 return false;
             });
     }
@@ -434,10 +494,26 @@ private:
     void onKeyEvent(Event &event)
     {
         auto &keyEvent = static_cast<KeyEvent &>(event);
-        const auto sym = keyEvent.key().sym();
+        const fcitx::Key key = keyEvent.key().normalize();
+        // 设置快捷键：只在按下时发一次，自动重复和 release 都吃掉，
+        // 避免长按弹出多个设置请求。
+        if (m_settingsKey.isValid() && key == m_settingsKey) {
+            keyEvent.filterAndAccept();
+            if (keyEvent.isRelease()) {
+                m_settingsKeyHeld = false;
+                return;
+            }
+            if (!m_settingsKeyHeld) {
+                m_settingsKeyHeld = true;
+                // 录音中不抢焦点；否则设置窗口一出现，当前 target 就失焦。
+                if (!m_pressed)
+                    sendOpenSettings();
+            }
+            return;
+        }
         // Esc 只在录音会话活跃时被拦截。空闲时 Esc 必须原样交给应用，
         // 否则会把编辑器/浏览器的正常 Esc 抢掉。
-        if (sym == FcitxKey_Escape) {
+        if (key.sym() == FcitxKey_Escape) {
             if (m_escConsumed) {
                 keyEvent.filterAndAccept();
                 if (keyEvent.isRelease()) {
@@ -457,7 +533,7 @@ private:
             sendCancel();
             return;
         }
-        if (sym != FcitxKey_F8) {
+        if (!m_recordingKey.isValid() || key != m_recordingKey) {
             return;
         }
         const quint64 eventMs = monotonicMs();
@@ -465,7 +541,7 @@ private:
             return;
         }
         // 以本次按键事件携带的 InputContext 为准。焦点切换事件的到达顺序
-        // 并不保证先于按键；只信 watch() 缓存会让 F8 漏给其它 addon。
+        // 并不保证先于按键；只信 watch() 缓存会让录音键漏给其它 addon。
         InputContext *context = keyEvent.inputContext();
         if (!context || !context->hasFocus()) {
             return;
@@ -506,7 +582,7 @@ private:
             return;
         }
         if (m_keyHeld) {
-            // 已经按着 F8；重复 press 只过滤，不重复开 session。
+            // 已经按着录音键；重复 press 只过滤，不重复开 session。
             keyEvent.filterAndAccept();
             return;
         }
@@ -515,7 +591,7 @@ private:
         m_pressEventMonoMs = eventMs;
         refreshTargetIdentity();
         ensureTicket();
-        FCITX_INFO() << "voicebroker: F8 press"
+        FCITX_INFO() << "voicebroker: record press"
                      << "pid=" << m_targetPid
                      << "window=" << m_targetWindowId.toStdString()
                      << "sensitive=" << (isSensitive() ? 1 : 0);
@@ -534,6 +610,7 @@ private:
         if (!context) {
             return;
         }
+        m_settingsKeyHeld = false;
         if (context == m_context.get()) {
             // 短暂失焦后回到同一 InputContext：撤销待发送 focus_out，继续本次会话。
             cancelFocusOutGrace();
@@ -553,6 +630,7 @@ private:
         if (!context || context != m_context.get()) {
             return;
         }
+        m_settingsKeyHeld = false;
         if (m_pressed && !m_ticketId.isEmpty()) {
             scheduleFocusOutGrace();
             return;
@@ -560,7 +638,7 @@ private:
         m_context.unwatch();
         m_ticketId.clear();
         m_pressed = false;
-        // 不清 m_keyHeld：用户可能还按着 F8，自动重复不能再开 session。
+        // 不清 m_keyHeld：用户可能还按着录音键，自动重复不能再开 session。
     }
 
     void onCapabilityChanged(Event &event)
@@ -606,7 +684,7 @@ private:
                 if (!m_connected) {
                     return false;
                 }
-                FCITX_INFO() << "voicebroker: F8 release";
+                FCITX_INFO() << "voicebroker: record release";
                 QJsonObject release;
                 release.insert(QStringLiteral("type"), QStringLiteral("release"));
                 release.insert(QStringLiteral("event_ms"), static_cast<double>(eventMs));
@@ -719,6 +797,9 @@ private:
     bool m_connectFailureLogged = false;
     bool m_pressed = false;
     bool m_keyHeld = false;
+    bool m_settingsKeyHeld = false;
+    fcitx::Key m_recordingKey{FcitxKey_F8};
+    fcitx::Key m_settingsKey;
     // 当前 Esc 按键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
     bool m_escConsumed = false;
     quint64 m_pressEventMonoMs = 0;

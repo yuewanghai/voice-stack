@@ -6,7 +6,6 @@
 #include "delivery/router_text_delivery.h"
 #include "mock_text_delivery.h"
 #include "voice_session_controller.h"
-#include "desktop_badge.h"
 #include "tray_icon.h"
 
 #ifdef VOICE_UI_HAS_REAL_BACKEND
@@ -259,7 +258,6 @@ int main(int argc, char *argv[])
 
     if (!parser.isSet(snapshotOption)) {
         new TrayIcon(&controller, &app);
-        new DesktopBadge(&controller, &app);
     }
 
     if (parser.isSet(snapshotOption)) {

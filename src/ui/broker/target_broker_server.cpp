@@ -223,6 +223,10 @@ void TargetBrokerServer::handleMessage(const QJsonObject &message)
         emit cancelReceived(message.value(QStringLiteral("ticket_id")).toString());
         return;
     }
+    if (type == QStringLiteral("open_settings")) {
+        emit openSettingsReceived();
+        return;
+    }
     if (type == QStringLiteral("commit_result")) {
         const QString requestId = message.value(QStringLiteral("request_id")).toString();
         const QString outcomeName = message.value(QStringLiteral("outcome")).toString();

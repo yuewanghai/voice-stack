@@ -130,6 +130,11 @@ void VoiceSessionController::attachBrokerServer(broker::TargetBrokerServer *serv
             });
     connect(server, &broker::TargetBrokerServer::brokerDisconnected,
             m_core, &SessionCore::onBrokerDisconnected);
+    connect(server, &broker::TargetBrokerServer::openSettingsReceived,
+            this, [this]() {
+                if (!openSettings())
+                    qWarning("voice-ui: open settings hotkey could not launch settings");
+            }, Qt::QueuedConnection);
 }
 
 void VoiceSessionController::shutdown()

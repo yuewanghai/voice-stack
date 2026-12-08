@@ -48,6 +48,8 @@ signals:
     void focusOutReceived(const QString &ticketId);
     // Esc 取消：addon 只在录音会话活跃时发送；ticket_id 用于丢弃过期取消。
     void cancelReceived(const QString &ticketId);
+    // 设置快捷键：addon 已吃掉按键，UI 只负责打开单实例设置窗口。
+    void openSettingsReceived();
     void commitResult(const QString &requestId, DeliveryOutcome outcome, const QString &detail);
 
 private slots:

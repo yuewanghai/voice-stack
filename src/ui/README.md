@@ -102,14 +102,16 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 ```bash
 voice-stack-config          # 终端配置，适合首次/无桌面环境
 voice-stack-status
-voice-stack-settings        # 图形化设置：主题、Key、Endpoint、状态与重启
+voice-stack-settings        # 图形化设置：主题、快捷键、Key、Endpoint、状态与重启
 ```
 
 `voice-stack-config` 把 `DASHSCOPE_API_KEY` 和默认 `QWEN_ASR_ENDPOINT`（`wss://dashscope.aliyuncs.com/api-ws/v1/inference`）写到 `~/.config/voice-stack/voice-ui.env`，权限 600；不把 Key 写进系统目录。只配 Key 也能启动，UI 侧对空 endpoint 有同一个默认值。配置完成后会自动 `systemctl --user restart voice-stack-ui.service`（如果 systemd 可用）。
 
-图形化设置 `voice-stack-settings` 只做三件事：写 `~/.config/voice-stack/settings.json`（主题）、写同一个 `voice-ui.env`（Key/Endpoint）、调用 `voice-stack-status` 与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只看到掩码；留空表示保留已有 Key。设置窗口不会常驻，也不会和胶囊抢焦点。
+图形化设置 `voice-stack-settings` 写 `~/.config/voice-stack/settings.json`（主题与录音/设置快捷键）、写同一个 `voice-ui.env`（Key/Endpoint）、调用 `voice-stack-status` 与 `systemctl --user restart voice-stack-ui.service`。Key 只在 C++ 后端内存中保留，QML 只看到掩码；留空表示保留已有 Key。设置窗口不常驻，也不会和胶囊抢焦点；用 `QLockFile + QLocalServer` 保证同一用户只有一个设置窗口，重复启动会把已有窗口带到前台后退出。
 
-`voice-ui` 常驻后提供两个设置入口：系统托盘图标（菜单“打开设置 / 重启语音服务”，左键单击或双击直接打开设置），以及屏幕右下角常驻的蓝色齿轮角标（不抢焦点，点击打开设置）。Deepin 等桌面会把托盘图标折进“展开”区，右下角角标用于保证入口始终可见。两者都只是 `voice-stack-settings` 的启动入口，不持有会话状态。
+`voice-ui` 常驻后只保留系统托盘入口（Deepin dock 的折叠区），菜单为“打开设置 / 重启语音服务”，左键单击或双击直接打开设置；不再创建桌面右下角浮动角标。托盘只是 `voice-stack-settings` 的启动入口，不持有会话状态。
+
+默认快捷键为录音 `F8`、打开设置 `Control+Alt+V`，可在设置窗口内直接按键修改，保存后写入 `settings.json`；addon 在启动和 `hello_ack` 后读取该文件。字母/数字快捷键必须带 Ctrl、Alt 或 Super，F1–F24 可单独使用；录音键与设置键不能相同。
 
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
 
@@ -179,4 +181,4 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - Compositor 仅在 `VOICE_DELIVERY_ENABLE_COMPOSITOR=1`、X11、`xdotool`、纯 ASCII 时启用；真实 Qt 目标已验收。
 - 已知缺口：Fcitx5 GTK4 前端（如 `zenity --password`）不会上报 `PasswordOrSensitive`，addon 看到 `sensitive=0`，目前无法保证这类 GTK4 密码框被阻断；Qt5/Qt6 密码框会上报 `sensitive=1`。这属于前端能力缺口，不是交付路由的 `SensitiveBlocked` 逻辑问题。
 
-未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底、Qt 密码框、设置 UI、托盘与右下角设置角标已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md` 与 `docs/reports/tray-badge-2026-12-08.md`。
+未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底、Qt 密码框、设置 UI、托盘入口、设置单实例与可配置快捷键已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md` 与 `docs/reports/tray-badge-2026-12-08.md`。

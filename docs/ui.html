@@ -853,10 +853,10 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 </tr>
 </tbody>
 </table>
-<p>三套主题只做视图，不复制状态机；非法主题值回退 <code>classic</code>。主题持久化在 <code>~/.config/voice-stack/settings.json</code>，优先级为命令行 &gt; 环境变量 &gt; 设置文件 &gt; <code>classic</code>。</p>
+<p>三套主题只做视图，不复制状态机；非法主题值回退 <code>classic</code>。主题持久化在 <code>~/.config/voice-stack/settings.json</code>，优先级为命令行 &gt; 环境变量 &gt; 设置文件 &gt; <code>classic</code>。同一文件还保存 <code>recording_hotkey</code> 与 <code>settings_hotkey</code>，默认 <code>F8</code> / <code>Control+Alt+V</code>；addon 启动时和 <code>hello_ack</code> 后读取，缺省或非法值回退默认。</p>
 <p><code>partial</code> 三套主题共用 <code>TailText.qml</code>：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。</p>
-<p><strong>图形化设置</strong>：<code>voice-stack-settings</code> 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、API Key/Endpoint 编辑、<code>voice-stack-status</code> 状态自检与 <code>systemctl --user restart voice-stack-ui.service</code>。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 <code>QSaveFile</code> 原子替换，最后 <code>chmod 0600</code>。</p>
-<p><strong>常驻入口</strong>：<code>voice-ui</code> 进程内创建 <code>TrayIcon</code> 和 <code>DesktopBadge</code>。托盘提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置；右下角 40×40 蓝色齿轮角标不抢焦点，点击打开设置。Deepin 等桌面会把托盘图标折进“展开”区，角标用于保证入口始终可见。两者都只做 <code>openSettings()</code> 的启动入口，不持有会话状态，也不是独立进程。</p>
+<p><strong>图形化设置</strong>：<code>voice-stack-settings</code> 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、API Key/Endpoint 编辑、<code>voice-stack-status</code> 状态自检与 <code>systemctl --user restart voice-stack-ui.service</code>。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 <code>Control+Alt+Shift+Super</code> 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 <code>QSaveFile</code> 原子替换，最后 <code>chmod 0600</code>。设置程序用运行时目录下的 <code>QLockFile + QLocalServer</code> 做单实例，重复启动只激活已有窗口后退出。</p>
+<p><strong>常驻入口</strong>：<code>voice-ui</code> 进程内只创建 <code>TrayIcon</code>，不再创建 <code>DesktopBadge</code> 或任何桌面浮动角标。托盘位于 Deepin dock 的折叠区，菜单提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置。它只做 <code>openSettings()</code> 的启动入口，不持有会话状态，也不是独立进程。设置窗口本身单实例，重复点击托盘不会堆出多个窗口。</p>
 <p>细节：</p>
 <ul>
 <li>宽度/高度用 140 ms <code>OutCubic</code> 动画，避免状态切换跳动。</li>
@@ -1019,9 +1019,9 @@ signals:
 <td>用户已决定 5.0 不做 VAD 门控；只保留旁路能量/静音观测，不切音频、不替代服务端降噪。若后续要做，先以只读指标验证收益</td>
 </tr>
 <tr>
-<td>设置 UI 仍缺输入设备与热键</td>
-<td>主题/Key/Endpoint/状态/重启已可用；设备选择和热键修改仍需 CLI 或环境变量</td>
-<td>在现有 <code>voice-stack-settings</code> 上追加设备枚举与热键冲突检测</td>
+<td>设置 UI 仍缺输入设备枚举</td>
+<td>主题/快捷键/Key/Endpoint/状态/重启已可用；麦克风设备选择仍需 CLI 或环境变量</td>
+<td>在现有 <code>voice-stack-settings</code> 上追加设备枚举；快捷键冲突检测仍可加强（当前只拦同键与裸字母/数字）</td>
 </tr>
 <tr>
 <td>焦点宽限只覆盖单一 X11 目标</td>
@@ -1045,7 +1045,7 @@ signals:
 <ol>
 <li><strong>P0 断网恢复语义</strong>：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。</li>
 <li><strong>P1 设置页后续</strong>：主题、API Key、Endpoint、状态与重启已落地；输入设备枚举和热键修改仍需补。</li>
-<li><strong>P1 热键可配置 + 冲突检测</strong>：F8 与 OpenLess 等 addon 冲突时能改键。</li>
+<li><strong>P1 热键冲突检测</strong>：录音/设置快捷键已可配置；与 OpenLess、系统全局快捷键的跨应用冲突仍未探测。</li>
 <li><strong>P1 指标闭环</strong>：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。</li>
 <li><strong>P1 打包与守护</strong>：addon 安装/卸载、用户级服务守护；UI 单实例已落地，剩余是分发和自启动。</li>
 <li><strong>P2 静音观测</strong>：不做 VAD 音频门控；只在旁路统计静音时长/上传字节，给成本与隐私决策提供数据。</li>

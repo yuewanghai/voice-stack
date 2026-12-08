@@ -116,7 +116,7 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-stack-settings --snapshot /tmp/vs-set
 ./tools/install_voice_stack.sh --system
 </code></pre>
 <ul>
-<li>设置 UI 还没有输入设备枚举与热键修改；这些不影响当前主题/Key/Endpoint/状态/重启主路径。托盘与右下角设置角标已另行落地，见 <code>docs/reports/tray-badge-2026-12-08.md</code>。</li>
+<li>设置 UI 还没有输入设备枚举；录音/设置快捷键已在后续改动中补齐并写入 <code>settings.json</code>。常驻入口现已收敛为系统托盘，不再保留右下角角标；单实例与快捷键见 <code>docs/modules/ui.md</code>。</li>
 <li>GTK4 密码框敏感缺口仍在，属于 Fcitx5 GTK4 前端能力问题。</li>
 </ul>
 </section></main></body></html>

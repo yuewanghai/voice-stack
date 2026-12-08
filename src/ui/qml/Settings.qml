@@ -39,7 +39,7 @@ Rectangle {
 
                 Text {
                     width: parent.width
-                    text: "外观、语音服务与运行状态。修改后点击“保存”，再重启服务生效。"
+                    text: "外观、快捷键、语音服务与运行状态。修改后点击“保存”，再重启服务生效。"
                     color: root.muted
                     font.pixelSize: 13
                     wrapMode: Text.WordWrap
@@ -77,6 +77,44 @@ Rectangle {
                             selected: root.selectedTheme === "aurora"
                             onActivated: root.selectedTheme = "aurora"
                         }
+                    }
+                }
+            }
+
+            SettingsCard {
+                heading: "快捷键"
+                hint: "按住录音键说话，松开结束；设置键用于打开本窗口。字母/数字快捷键必须带 Ctrl、Alt 或 Super，避免影响正常输入。"
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Text {
+                        text: "录音快捷键"
+                        color: root.ink
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    SettingsHotkeyField {
+                        id: recordingHotkeyField
+                        text: settingsController.recordingHotkey
+                        placeholderText: "点击后按下快捷键，例如 F8"
+                    }
+
+                    Item { width: 1; height: 4 }
+
+                    Text {
+                        text: "打开设置快捷键"
+                        color: root.ink
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    SettingsHotkeyField {
+                        id: settingsHotkeyField
+                        text: settingsController.settingsHotkey
+                        placeholderText: "点击后按下快捷键，例如 Ctrl+Alt+V"
                     }
                 }
             }
@@ -202,7 +240,8 @@ Rectangle {
                         label: "保存"
                         primary: false
                         onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text))
+                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text,
+                                                        recordingHotkeyField.text, settingsHotkeyField.text))
                                 keyField.text = ""
                         }
                     }
@@ -211,7 +250,8 @@ Rectangle {
                         label: "保存并重启"
                         primary: true
                         onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text)) {
+                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text,
+                                                        recordingHotkeyField.text, settingsHotkeyField.text)) {
                                 keyField.text = ""
                                 settingsController.restartService()
                             }

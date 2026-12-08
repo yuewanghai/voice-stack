@@ -14,6 +14,8 @@ class SettingsController : public QObject
     Q_PROPERTY(QString endpoint READ endpoint WRITE setEndpoint NOTIFY endpointChanged)
     Q_PROPERTY(QString apiKeyMasked READ apiKeyMasked NOTIFY keyChanged)
     Q_PROPERTY(bool hasKey READ hasKey NOTIFY keyChanged)
+    Q_PROPERTY(QString recordingHotkey READ recordingHotkey NOTIFY hotkeysChanged)
+    Q_PROPERTY(QString settingsHotkey READ settingsHotkey NOTIFY hotkeysChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -32,6 +34,9 @@ public:
     QString apiKeyMasked() const { return m_apiKeyMasked; }
     bool hasKey() const { return m_hasKey; }
 
+    QString recordingHotkey() const { return m_recordingHotkey; }
+    QString settingsHotkey() const { return m_settingsHotkey; }
+
     QString statusText() const { return m_statusText; }
     QString message() const { return m_message; }
     bool busy() const { return m_busy; }
@@ -42,7 +47,9 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE bool save(const QString &theme,
                           const QString &apiKey,
-                          const QString &endpoint);
+                          const QString &endpoint,
+                          const QString &recordingHotkey,
+                          const QString &settingsHotkey);
     Q_INVOKABLE void checkStatus();
     Q_INVOKABLE void restartService();
 
@@ -50,6 +57,7 @@ signals:
     void themeChanged();
     void endpointChanged();
     void keyChanged();
+    void hotkeysChanged();
     void statusTextChanged();
     void messageChanged();
     void busyChanged();
@@ -59,7 +67,9 @@ private:
     void setStatusText(const QString &text);
     void setBusy(bool busy);
     void readSettings();
-    bool writeSettings(const QString &theme);
+    bool writeSettings(const QString &theme,
+                       const QString &recordingHotkey,
+                       const QString &settingsHotkey);
     void readEnv();
     bool writeEnv(const QString &apiKey, const QString &endpoint);
     void updateMask();
@@ -71,6 +81,8 @@ private:
     QString m_key;
     QString m_apiKeyMasked;
     bool m_hasKey = false;
+    QString m_recordingHotkey = QStringLiteral("F8");
+    QString m_settingsHotkey = QStringLiteral("Control+Alt+V");
     QString m_statusText;
     QString m_message;
     bool m_busy = false;

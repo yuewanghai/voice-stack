@@ -15,6 +15,102 @@
 namespace {
 const QString kDefaultEndpoint =
     QStringLiteral("wss://dashscope.aliyuncs.com/api-ws/v1/inference");
+const QString kDefaultRecordingHotkey = QStringLiteral("F8");
+const QString kDefaultSettingsHotkey = QStringLiteral("Control+Alt+V");
+
+QString normalizeHotkey(const QString &input, QString *error)
+{
+    const QString value = input.trimmed();
+    if (value.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("快捷键不能为空");
+        return {};
+    }
+
+    QStringList modifiers;
+    QString key;
+    for (const QString &rawPart : value.split(QLatin1Char('+'), Qt::SkipEmptyParts)) {
+        const QString part = rawPart.trimmed();
+        const QString lower = part.toLower();
+        if (lower == QLatin1String("ctrl") || lower == QLatin1String("control")) {
+            if (!modifiers.contains(QStringLiteral("Control")))
+                modifiers.append(QStringLiteral("Control"));
+        } else if (lower == QLatin1String("alt")) {
+            if (!modifiers.contains(QStringLiteral("Alt")))
+                modifiers.append(QStringLiteral("Alt"));
+        } else if (lower == QLatin1String("shift")) {
+            if (!modifiers.contains(QStringLiteral("Shift")))
+                modifiers.append(QStringLiteral("Shift"));
+        } else if (lower == QLatin1String("super")
+                   || lower == QLatin1String("meta")
+                   || lower == QLatin1String("win")) {
+            if (!modifiers.contains(QStringLiteral("Super")))
+                modifiers.append(QStringLiteral("Super"));
+        } else if (key.isEmpty()) {
+            key = part;
+        } else {
+            if (error)
+                *error = QStringLiteral("快捷键只能包含一个非修饰键");
+            return {};
+        }
+    }
+
+    if (key.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("快捷键缺少主按键");
+        return {};
+    }
+
+    QString canonicalKey;
+    const QString lowerKey = key.toLower();
+    if (lowerKey == QLatin1String("escape") || lowerKey == QLatin1String("esc")) {
+        if (error)
+            *error = QStringLiteral("Esc 保留给取消录音，不能设为快捷键");
+        return {};
+    }
+    static const QStringList namedKeys = {
+        QStringLiteral("space"), QStringLiteral("comma"), QStringLiteral("period"),
+        QStringLiteral("slash"), QStringLiteral("semicolon"), QStringLiteral("colon"),
+        QStringLiteral("minus"), QStringLiteral("equal"), QStringLiteral("tab"),
+        QStringLiteral("return"), QStringLiteral("backspace"),
+    };
+    if (key.size() == 1 && key.at(0).unicode() < 128
+        && key.at(0).isLetterOrNumber()) {
+        canonicalKey = key.toUpper();
+    } else if (lowerKey.size() >= 2 && lowerKey.at(0) == QLatin1Char('f')
+               && lowerKey.mid(1).toInt() >= 1
+               && lowerKey.mid(1).toInt() <= 24
+               && QString::number(lowerKey.mid(1).toInt()) == lowerKey.mid(1)) {
+        canonicalKey = QStringLiteral("F") + lowerKey.mid(1);
+    } else if (namedKeys.contains(lowerKey)) {
+        canonicalKey = lowerKey;
+    } else {
+        if (error)
+            *error = QStringLiteral("不支持的按键：") + key;
+        return {};
+    }
+
+    const bool isFunctionKey = canonicalKey.startsWith(QLatin1Char('F'))
+                               && canonicalKey.size() >= 2
+                               && canonicalKey.mid(1).toInt() >= 1;
+    const bool hasStrongModifier = modifiers.contains(QStringLiteral("Control"))
+                                   || modifiers.contains(QStringLiteral("Alt"))
+                                   || modifiers.contains(QStringLiteral("Super"));
+    if (!hasStrongModifier && !isFunctionKey) {
+        if (error)
+            *error = QStringLiteral("字母/数字快捷键必须包含 Ctrl、Alt 或 Super，或改用 F1–F24");
+        return {};
+    }
+
+    QStringList ordered;
+    for (const QString &modifier : {QStringLiteral("Control"), QStringLiteral("Alt"),
+                                    QStringLiteral("Shift"), QStringLiteral("Super")}) {
+        if (modifiers.contains(modifier))
+            ordered.append(modifier);
+    }
+    ordered.append(canonicalKey);
+    return ordered.join(QLatin1Char('+'));
+}
 
 QString configRoot()
 {
@@ -113,6 +209,7 @@ void SettingsController::refresh()
     updateMask();
     emit themeChanged();
     emit endpointChanged();
+    emit hotkeysChanged();
     setMessage(QStringLiteral("已读取本地配置"));
 }
 
@@ -124,12 +221,23 @@ void SettingsController::readSettings()
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
     if (!doc.isObject())
         return;
-    const QString theme = doc.object().value(QStringLiteral("theme")).toString();
+    const QJsonObject object = doc.object();
+    const QString theme = object.value(QStringLiteral("theme")).toString();
     if (theme == QLatin1String("classic")
         || theme == QLatin1String("ribbon")
         || theme == QLatin1String("aurora")) {
         m_theme = theme;
     }
+
+    QString error;
+    const QString recording = normalizeHotkey(
+        object.value(QStringLiteral("recording_hotkey")).toString(), &error);
+    if (!recording.isEmpty())
+        m_recordingHotkey = recording;
+    const QString settings = normalizeHotkey(
+        object.value(QStringLiteral("settings_hotkey")).toString(), &error);
+    if (!settings.isEmpty())
+        m_settingsHotkey = settings;
 }
 
 void SettingsController::readEnv()
@@ -189,10 +297,14 @@ bool SettingsController::writeEnv(const QString &apiKey, const QString &endpoint
                             (output.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
 }
 
-bool SettingsController::writeSettings(const QString &theme)
+bool SettingsController::writeSettings(const QString &theme,
+                                       const QString &recordingHotkey,
+                                       const QString &settingsHotkey)
 {
     QJsonObject object;
     object.insert(QStringLiteral("theme"), theme);
+    object.insert(QStringLiteral("recording_hotkey"), recordingHotkey);
+    object.insert(QStringLiteral("settings_hotkey"), settingsHotkey);
     QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
     return writePrivateFile(settingsPath(),
                             QJsonDocument(object).toJson(QJsonDocument::Indented));
@@ -200,7 +312,9 @@ bool SettingsController::writeSettings(const QString &theme)
 
 bool SettingsController::save(const QString &theme,
                               const QString &apiKey,
-                              const QString &endpoint)
+                              const QString &endpoint,
+                              const QString &recordingHotkey,
+                              const QString &settingsHotkey)
 {
     const QString normalizedTheme = theme.trimmed();
     if (normalizedTheme != QLatin1String("classic")
@@ -218,13 +332,31 @@ bool SettingsController::save(const QString &theme,
         return false;
     }
 
+    QString hotkeyError;
+    const QString normalizedRecording =
+        normalizeHotkey(recordingHotkey, &hotkeyError);
+    if (normalizedRecording.isEmpty()) {
+        setMessage(QStringLiteral("保存失败：录音快捷键 ") + hotkeyError);
+        return false;
+    }
+    const QString normalizedSettings =
+        normalizeHotkey(settingsHotkey, &hotkeyError);
+    if (normalizedSettings.isEmpty()) {
+        setMessage(QStringLiteral("保存失败：设置快捷键 ") + hotkeyError);
+        return false;
+    }
+    if (normalizedRecording == normalizedSettings) {
+        setMessage(QStringLiteral("保存失败：录音快捷键和设置快捷键不能相同"));
+        return false;
+    }
+
     const QString key = apiKey.trimmed().isEmpty() ? m_key : apiKey.trimmed();
     if (key.isEmpty()) {
         setMessage(QStringLiteral("保存失败：请填写 API Key"));
         return false;
     }
 
-    if (!writeSettings(normalizedTheme)) {
+    if (!writeSettings(normalizedTheme, normalizedRecording, normalizedSettings)) {
         setMessage(QStringLiteral("保存失败：无法写入 ") + settingsPath());
         return false;
     }
@@ -236,9 +368,12 @@ bool SettingsController::save(const QString &theme,
     m_theme = normalizedTheme;
     m_endpoint = normalizedEndpoint;
     m_key = key;
+    m_recordingHotkey = normalizedRecording;
+    m_settingsHotkey = normalizedSettings;
     updateMask();
     emit themeChanged();
     emit endpointChanged();
+    emit hotkeysChanged();
     setMessage(QStringLiteral("已保存；点击“重启服务”后生效"));
     return true;
 }
