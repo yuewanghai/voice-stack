@@ -37,8 +37,9 @@ else
 fi
 
 # 3. UI 进程
-if pgrep -x voice-ui >/dev/null 2>&1; then
-    status_line "ui" "OK" "pid=$(pgrep -x voice-ui | head -1)"
+ui_pid="$(pgrep -x voice-ui 2>/dev/null | head -1 || true)"
+if [[ -n "$ui_pid" ]]; then
+    status_line "ui" "OK" "pid=$ui_pid"
 else
     status_line "ui" "FAIL" "voice-ui 未运行"
 fi

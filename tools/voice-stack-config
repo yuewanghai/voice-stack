@@ -3,6 +3,7 @@ set -euo pipefail
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack"
 CONFIG="$CONFIG_DIR/voice-ui.env"
+DEFAULT_ENDPOINT="wss://dashscope.aliyuncs.com/api-ws/v1/inference"
 
 usage() {
     cat <<'EOF'
@@ -29,10 +30,16 @@ write_key() {
         echo "API Key 不能为空" >&2
         exit 2
     fi
+    local endpoint="${QWEN_ASR_ENDPOINT:-$DEFAULT_ENDPOINT}"
+    if [[ -r "$CONFIG" ]]; then
+        local existing
+        existing="$(sed -n 's/^QWEN_ASR_ENDPOINT=//p' "$CONFIG" | tail -1)"
+        [[ -n "$existing" ]] && endpoint="$existing"
+    fi
     mkdir -p "$CONFIG_DIR"
     chmod 700 "$CONFIG_DIR"
     umask 077
-    printf 'DASHSCOPE_API_KEY=%s\n' "$key" > "$CONFIG"
+    printf 'DASHSCOPE_API_KEY=%s\nQWEN_ASR_ENDPOINT=%s\n' "$key" "$endpoint" > "$CONFIG"
     chmod 600 "$CONFIG"
     echo "已写入: $CONFIG"
 }

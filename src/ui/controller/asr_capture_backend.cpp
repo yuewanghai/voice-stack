@@ -93,10 +93,14 @@ bool AsrCaptureBackend::initialize(QString *error)
 
     QJsonObject asrConfig = readJsonEnv("QWEN_ASR_CFG");
     if (asrConfig.isEmpty()) {
+        QString endpoint = QString::fromUtf8(qgetenv("QWEN_ASR_ENDPOINT"));
+        if (endpoint.isEmpty()) {
+            // 产品默认地址：用户只配置 API Key 时也能创建会话。
+            endpoint = QStringLiteral("wss://dashscope.aliyuncs.com/api-ws/v1/inference");
+        }
         asrConfig.insert(QStringLiteral("api_key"),
                          QString::fromUtf8(qgetenv("DASHSCOPE_API_KEY")));
-        asrConfig.insert(QStringLiteral("endpoint"),
-                         QString::fromUtf8(qgetenv("QWEN_ASR_ENDPOINT")));
+        asrConfig.insert(QStringLiteral("endpoint"), endpoint);
     }
     // 显式 prewarm 需要会话层配置允许；只作用于备用句柄的握手，不影响主任务。
     asrConfig.insert(QStringLiteral("prewarm_connection"), true);

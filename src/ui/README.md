@@ -104,7 +104,7 @@ voice-stack-config
 voice-stack-status
 ```
 
-`voice-stack-config` 把 `DASHSCOPE_API_KEY` 写到 `~/.config/voice-stack/voice-ui.env`，权限 600；不把 Key 写进系统目录。配置完成后会自动 `systemctl --user restart voice-stack-ui.service`（如果 systemd 可用）。
+`voice-stack-config` 把 `DASHSCOPE_API_KEY` 和默认 `QWEN_ASR_ENDPOINT`（`wss://dashscope.aliyuncs.com/api-ws/v1/inference`）写到 `~/.config/voice-stack/voice-ui.env`，权限 600；不把 Key 写进系统目录。只配 Key 也能启动，UI 侧对空 endpoint 有同一个默认值。配置完成后会自动 `systemctl --user restart voice-stack-ui.service`（如果 systemd 可用）。
 
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
 
