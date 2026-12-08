@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开源 Linux 语音输入架构对比 · 2026-12-09</title>
+<style>
+  :root{
+    --bg:#f5f7f8;
+    --panel:#ffffff;
+    --ink:#18202a;
+    --muted:#5d6b7a;
+    --line:#dce3e8;
+    --teal:#0f766e;
+    --teal-weak:#e6f4f1;
+    --indigo:#4338ca;
+    --indigo-weak:#eceafd;
+    --amber:#b45309;
+    --amber-weak:#fdf3e3;
+    --red:#b42318;
+    --red-weak:#fdeceb;
+    --shadow:0 10px 30px rgba(24,32,42,.06);
+    --radius:16px;
+    --sans:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --mono:"JetBrains Mono","SFMono-Regular","Cascadia Code","Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{max-width:100%;overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.72;font-size:15px}
+  a{color:var(--teal);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  header.hero{background:
+    radial-gradient(900px 420px at 85% -10%,rgba(67,56,202,.16),transparent 60%),
+    radial-gradient(700px 380px at 5% 10%,rgba(15,118,110,.16),transparent 62%),
+    #fff;
+    border-bottom:1px solid var(--line);
+    padding:58px 0 42px;
+  }
+  .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--teal);font-weight:700}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--teal);display:inline-block}
+  h1{font-size:clamp(28px,4vw,46px);line-height:1.18;letter-spacing:-.02em;margin:16px 0 14px;max-width:920px}
+  .lede{color:var(--muted);font-size:16px;max-width:860px;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.72);font-size:12px;color:var(--muted)}
+  .chip b{color:var(--ink);font-weight:650}
+  nav.topnav{position:sticky;top:0;z-index:50;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  nav.topnav .wrap{display:flex;gap:6px;overflow-x:auto;padding-top:10px;padding-bottom:10px}
+  nav.topnav a{white-space:nowrap;padding:7px 11px;border-radius:9px;color:var(--muted);font-size:13px;font-weight:600}
+  nav.topnav a:hover{background:var(--teal-weak);color:var(--teal);text-decoration:none}
+  main{padding:40px 0 64px}
+  section{margin:0 0 46px}
+  .sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}
+  h2{font-size:24px;letter-spacing:-.01em;margin:0 0 4px;line-height:1.3}
+  .sub{color:var(--muted);font-size:14px;margin:0}
+  .num{font-family:var(--mono);font-size:12px;color:var(--teal);background:var(--teal-weak);border-radius:8px;padding:4px 8px;white-space:nowrap}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
+  .grid{display:grid;gap:16px}
+  .grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media (max-width:900px){
+    .grid.three,.grid.two{grid-template-columns:1fr}
+    .arch{flex-direction:column;gap:0}
+    .arch .arrow{transform:rotate(90deg);min-width:0;min-height:18px;font-size:16px}
+    .arch .node{min-width:0;width:100%;flex:0 0 auto}
+  }
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:var(--shadow)}
+  .card h3{font-size:16px;margin:0 0 8px;line-height:1.4}
+  .card p{margin:0;color:var(--muted);font-size:14px}
+  .tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 7px;border-radius:6px;margin-bottom:9px}
+  .tag.teal{background:var(--teal-weak);color:var(--teal)}
+  .tag.indigo{background:var(--indigo-weak);color:var(--indigo)}
+  .tag.amber{background:var(--amber-weak);color:var(--amber)}
+  .tag.red{background:var(--red-weak);color:var(--red)}
+  .callout{border-left:4px solid var(--teal);background:linear-gradient(90deg,var(--teal-weak),#fff 44%);border-radius:12px;padding:16px 18px;margin:16px 0}
+  .callout.warn{border-left-color:var(--amber);background:linear-gradient(90deg,var(--amber-weak),#fff 44%)}
+  .callout.bad{border-left-color:var(--red);background:linear-gradient(90deg,var(--red-weak),#fff 44%)}
+  .callout strong{display:block;margin-bottom:4px}
+  .callout p{margin:0;color:var(--muted);font-size:14px}
+  .arch{display:flex;align-items:stretch;gap:10px;flex-wrap:wrap;margin:10px 0 6px}
+  .node{flex:1 1 150px;min-width:140px;background:#fbfcfd;border:1px solid var(--line);border-radius:12px;padding:12px 13px}
+  .node b{display:block;font-size:13px;line-height:1.35;margin-bottom:3px}
+  .node span{display:block;color:var(--muted);font-size:11.5px;line-height:1.45}
+  .arrow{display:flex;align-items:center;justify-content:center;color:var(--teal);font-weight:800;font-size:18px;min-width:18px}
+  .stack{display:flex;flex-direction:column;gap:8px}
+  .stack .node{flex:none}
+  .stack .down{color:var(--teal);font-size:16px;text-align:center;line-height:1}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--panel);box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;min-width:760px;font-size:13px}
+  th,td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
+  th{background:#f8fafb;color:#33414f;font-weight:700;font-size:12.5px;position:sticky;top:0}
+  tr:last-child td{border-bottom:0}
+  td span,th span{display:inline}
+  .yes{color:var(--teal);font-weight:700}
+  .no{color:var(--red);font-weight:700}
+  .mid{color:var(--amber);font-weight:700}
+  .num-big{font-family:var(--mono);font-size:34px;font-weight:800;letter-spacing:-.04em;color:var(--ink);line-height:1.1}
+  .unit{font-size:12px;color:var(--muted);font-family:var(--sans);font-weight:600}
+  .stat-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+  @media (max-width:900px){.stat-row{grid-template-columns:1fr}}
+  .stat{background:#fbfcfd;border:1px solid var(--line);border-radius:12px;padding:14px}
+  .stat>span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+  ul{margin:8px 0 0;padding-left:20px}
+  li{margin:5px 0;color:var(--muted)}
+  li b{color:var(--ink)}
+  details{border:1px solid var(--line);border-radius:12px;background:#fbfcfd;padding:12px 14px;margin-top:12px}
+  summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:650}
+  pre{background:#101820;color:#d7e0e8;border-radius:10px;padding:14px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.6;margin:12px 0 0}
+  .p0{background:var(--red-weak);border-color:#f3c6c1}
+  .p1{background:var(--amber-weak);border-color:#f0d3a6}
+  .p2{background:var(--teal-weak);border-color:#b9ded8}
+  .rec{display:grid;grid-template-columns:64px 1fr;gap:14px;align-items:start;padding:16px;border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:12px}
+  .rec .grade{font-family:var(--mono);font-weight:800;font-size:13px;color:#fff;background:var(--ink);border-radius:8px;padding:7px 8px;text-align:center}
+  .rec h3{font-size:16px;margin:0 0 5px}
+  .rec p{margin:0;color:var(--muted);font-size:14px}
+  .footer{border-top:1px solid var(--line);padding:26px 0 46px;color:var(--muted);font-size:13px}
+  .footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .small{font-size:12px;color:var(--muted)}
+  .mono{font-family:var(--mono);font-size:12px;background:#f2f5f7;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  .quote{font-size:13px;color:var(--muted);border-left:3px solid var(--line);padding-left:12px;margin:12px 0}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="kicker"><span class="dot"></span>Architecture Review / Competitive Intelligence</span>
+    <h1>开源 Linux 语音输入架构对比</h1>
+    <p class="lede">对 6 个可审计的开源实现做源码级拆解，回答一个问题：Voice Stack 5.0 到底强在哪里、弱在哪里，以及“流式”是不是它的护城河。</p>
+    <div class="meta">
+      <span class="chip"><b>日期</b> 2026-12-09</span>
+      <span class="chip"><b>对象</b> Voice Stack 5.0 + 6 个开源项目</span>
+      <span class="chip"><b>方法</b> 浅克隆 / README / 核心源码 / 架构文档</span>
+      <span class="chip"><b>口径</b> 不以宣传页当结论</span>
+    </div>
+  </div>
+</header>
+
+<nav class="topnav">
+  <div class="wrap">
+    <a href="#conclusion">结论</a>
+    <a href="#samples">样本</a>
+    <a href="#families">三种架构族</a>
+    <a href="#deep">逐项拆解</a>
+    <a href="#matrix">能力矩阵</a>
+    <a href="#latency">延迟口径</a>
+    <a href="#position">优势与短板</a>
+    <a href="#correction">修正</a>
+    <a href="#actions">建议</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<section id="conclusion">
+  <div class="sec-head">
+    <div><h2>结论先行</h2><p class="sub">如果只记六句话，记这六句。</p></div>
+    <span class="num">00 / Summary</span>
+  </div>
+
+  <div class="callout">
+    <strong>Voice Stack 不是整体领先，而是在一个很窄的组合上领先。</strong>
+    <p>云端流式 ASR + 三槽 WebSocket 热备 + Fcitx5 目标租约与敏感框阻断 + 原生 PipeWire 采集。这个组合在本次样本里没有完全等价的实现；但“流式”本身不是独有优势。</p>
+  </div>
+
+  <div class="grid three">
+    <div class="card">
+      <span class="tag red">最大短板</span>
+      <h3>没有离线能力</h3>
+      <p>唯一云端模型、没有本地回退。断网、隐私场景、云端限流时直接不可用；对手大多默认本地。</p>
+    </div>
+    <div class="card">
+      <span class="tag amber">最接近的架构对手</span>
+      <h3>fcitx5-vinput</h3>
+      <p>Fcitx5 薄 addon + 常驻 daemon + GUI/CLI；本地/云端、流式/批式、命令模式、LLM scenes、广泛打包。</p>
+    </div>
+    <div class="card">
+      <span class="tag indigo">最接近的产品对手</span>
+      <h3>VocoType-linux</h3>
+      <p>本地 FunASR、可选 2-pass 预览、Fcitx5/IBus/macOS、语音编辑、热词/ITN、图形设置中心。</p>
+    </div>
+  </div>
+
+  <div class="callout warn" style="margin-top:18px">
+    <strong>“流式”不是护城河。</strong>
+    <p>fcitx5-vinput 有本地/云端流式与 partial；VocoType 有 2-pass 实时预览；OpenTypeless 的部分 provider 也走流式。把“我流式、别人非流式”当整体优势，源码上站不住。</p>
+  </div>
+
+  <p class="quote">如果今天让普通 Linux 用户二选一，fcitx5-vinput 或 VocoType 更可能胜出。Voice Stack 更适合作为“云端流式 + 高安全文本交付”的专项方案继续打磨。</p>
+</section>
+
+<section id="samples">
+  <div class="sec-head">
+    <div><h2>样本与证据等级</h2><p class="sub">源码核对到 2026-12-09 的 HEAD；先排除不可审计的样本。</p></div>
+    <span class="num">01 / Method</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>项目</span></th><th><span>许可证</span></th><th><span>HEAD</span></th><th><span>证据</span></th><th><span>备注</span></th></tr></thead>
+      <tbody>
+        <tr><td><span>Voice Stack 5.0</span></td><td><span>本地工程</span></td><td><span class="mono">1a4914a</span></td><td><span>A</span></td><td><span>alpha，Linux/Fcitx5</span></td></tr>
+        <tr><td><span>fcitx5-vinput</span></td><td><span>GPL-3.0</span></td><td><span class="mono">a23b2f4 · 2026-12-07</span></td><td><span>A</span></td><td><span>最接近的架构对手</span></td></tr>
+        <tr><td><span>VocoType-linux</span></td><td><span>GPL-3.0</span></td><td><span class="mono">0561580 · 2026-12-07</span></td><td><span>A</span></td><td><span>最接近的产品对手</span></td></tr>
+        <tr><td><span>dictee</span></td><td><span>GPL-3.0</span></td><td><span class="mono">14abcb3 · 2026-11-25</span></td><td><span>A</span></td><td><span>本地批式代表</span></td></tr>
+        <tr><td><span>Speech Note (dsnote)</span></td><td><span>MPL-2.0</span></td><td><span class="mono">3455361 · 2026-12-06</span></td><td><span>A</span></td><td><span>桌面应用，不是 IME</span></td></tr>
+        <tr><td><span>OpenTypeless</span></td><td><span>MIT</span></td><td><span class="mono">c6f3212 · 2026-12-08</span></td><td><span>A</span></td><td><span>跨平台语音层</span></td></tr>
+        <tr><td><span>nerd-dictation</span></td><td><span>GPL-3.0</span></td><td><span class="mono">41f3727 · 2025-10-10</span></td><td><span>A</span></td><td><span>极简单文件参考</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <strong>两个样本被排除。</strong>
+    <p>NexTalk 只找到官网/Product Hunt 页面，GitHub 仓库地址未能可靠捕获；“Typeless”本身没有可审计的开源仓库。本轮用 OpenTypeless 作为开源近似样本，两者都不参与排序。</p>
+  </div>
+
+  <p class="small">证据等级：A = 直接读源码/架构文档；B = 官方页面口径；C = 第三方文章。本文除 Voice Stack 实测外，不把 B/C 口径当成硬结论。</p>
+</section>
+
+<section id="families">
+  <div class="sec-head">
+    <div><h2>三种架构族</h2><p class="sub">分界线不是“用不用 AI”，而是文本交付是否经过输入法框架。</p></div>
+    <span class="num">02 / Families</span>
+  </div>
+
+  <div class="grid three">
+    <div class="panel">
+      <span class="tag teal">IME 原生族</span>
+      <h3>addon/module + 常驻核心</h3>
+      <div class="stack">
+        <div class="node"><b>Voice Stack</b><span>Qt/QML UI + Rust ASR + Fcitx5 addon；Unix socket broker</span></div>
+        <div class="down">↓</div>
+        <div class="node"><b>fcitx5-vinput</b><span>Fcitx5 addon + daemon + GUI/CLI；D-Bus</span></div>
+        <div class="down">↓</div>
+        <div class="node"><b>VocoType</b><span>C++ core + FunASR workers；Fcitx5 module / IBus engine</span></div>
+      </div>
+      <p style="margin-top:12px">拿到 <span class="mono">InputContext</span>，可直接 <span class="mono">commitString</span>；焦点、预编辑、撤销行为最接近系统输入法。</p>
+    </div>
+
+    <div class="panel">
+      <span class="tag indigo">桌面应用族</span>
+      <h3>应用外壳 + 键盘/剪贴板注入</h3>
+      <div class="stack">
+        <div class="node"><b>OpenTypeless</b><span>Tauri + Rust + React；keyboard / clipboard</span></div>
+        <div class="down">↓</div>
+        <div class="node"><b>Speech Note</b><span>Qt/C++ 桌面应用；D-Bus + xdo/ydo</span></div>
+      </div>
+      <p style="margin-top:12px">跨平台容易，但在 Wayland、焦点切换、密码框、终端等场景更脆弱。</p>
+    </div>
+
+    <div class="panel">
+      <span class="tag amber">脚本 / 工具族</span>
+      <h3>外部命令 + 注入工具</h3>
+      <div class="stack">
+        <div class="node"><b>dictee</b><span>shell 编排 + Rust ASR daemon；dotool</span></div>
+        <div class="down">↓</div>
+        <div class="node"><b>nerd-dictation</b><span>单文件 Python + Vosk；xdotool / ydotool</span></div>
+      </div>
+      <p style="margin-top:12px">最轻，适合个人工作流；不适合作为产品底座。</p>
+    </div>
+  </div>
+
+  <details>
+    <summary>Mermaid 源码（给 AI 读）</summary>
+<pre>flowchart TB
+  subgraph IME["IME 原生族：addon/module + 常驻核心"]
+    VS["Voice Stack：Qt/QML UI + Rust ASR + Fcitx5 addon / Unix socket broker"]
+    FI["fcitx5-vinput：Fcitx5 addon + daemon + GUI/CLI / D-Bus"]
+    VO["VocoType：C++ core + FunASR workers / Fcitx5 module + IBus engine"]
+  end
+  subgraph APP["桌面应用族：应用外壳 + 键盘/剪贴板注入"]
+    OT["OpenTypeless：Tauri + Rust + React / keyboard + clipboard"]
+    SN["Speech Note：Qt/C++ 桌面应用 / D-Bus + xdo/ydo"]
+  end
+  subgraph SCRIPT["脚本/工具族：外部命令 + 注入工具"]
+    DI["dictee：shell 编排 + Rust ASR daemon / dotool"]
+    ND["nerd-dictation：单文件 Python + Vosk / xdotool + ydotool"]
+  end
+  IME -->|"原生 commitString"| TARGET["目标输入框"]
+  APP -->|"模拟键盘 / 粘贴"| TARGET
+  SCRIPT -->|"模拟键盘"| TARGET</pre>
+  </details>
+</section>
+
+<section id="deep">
+  <div class="sec-head">
+    <div><h2>逐项架构拆解</h2><p class="sub">只写源码能支撑的结构，不写宣传口径。</p></div>
+    <span class="num">03 / Deep Dive</span>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px">
+    <span class="tag teal">Voice Stack 5.0</span>
+    <h3>三层解耦 + 三槽预热 + 目标租约</h3>
+    <div class="arch">
+      <div class="node"><b>Fcitx5 addon</b><span>target broker；持有 InputContext 与 ticket</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>Qt UI / SessionCore</b><span>状态机、租约、交付结果</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>PipeWire capture</b><span>pre-roll 256 ms；20 ms 帧</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>Rust ASR</b><span>3 slots；每槽独立 WebSocket</span></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>DashScope</b><span>Qwen Audio 3.1 ASR Flash</span></div>
+    </div>
+    <p style="margin:10px 0 0">ASR 是 C ABI 动态库；一个句柄同一时刻一个 task、一个 writer。三槽空闲时 <span class="mono">prewarm</span>，<span class="mono">canStartOverlap()</span> 只认真实 <span class="mono">prewarm_ready</span>。采集是原生 PipeWire，空闲保留 1 秒、锁屏停采。</p>
+    <div class="callout" style="margin-bottom:0">
+      <strong>真正的差异化：目标安全。</strong>
+      <p>会话开始绑定 TargetTicket，结束只向该目标提交；敏感框阻断；失败不自动改投新焦点；有 AT-SPI/合成器/剪贴板分级策略。这个策略比“拿当前 InputContext 直接 commit”更严谨。</p>
+    </div>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <span class="tag teal">fcitx5-vinput</span>
+      <h3>addon + daemon + lane actor</h3>
+      <p>Fcitx5 addon 与 <span class="mono">vinput-daemon</span> 通过 D-Bus 通信；daemon 内 <span class="mono">LaneSupervisor</span> 管理 IME lane、headless client lane、TranscribeStream lane。每个 lane 是单线程 actor。</p>
+      <ul>
+        <li><b>本地/云端</b>：sherpa-onnx 流式/离线 + 豆包/阿里百炼/ElevenLabs/OpenAI-compatible。</li>
+        <li><b>流式</b>：<span class="mono">supports_streaming</span> / <span class="mono">supports_partial_results</span> 是显式能力位。</li>
+        <li><b>功能</b>：VAD、hotwords、命令模式、LLM scenes、GUI/CLI。</li>
+        <li><b>打包</b>：Arch/Fedora/Ubuntu/Debian/Nix/Flatpak。</li>
+      </ul>
+      <p style="margin-top:10px">采集走 libpulse（PipeWire 通过 pipewire-pulse 兼容），不是原生 PipeWire。</p>
+    </div>
+
+    <div class="card">
+      <span class="tag indigo">VocoType</span>
+      <h3>共享 C++ Core + 两个 FunASR worker</h3>
+      <p>Fcitx5 module、IBus engine、macOS InputMethodKit 共用一套 core；core 通过 Unix socket JSON 协议调用 streaming/offline 两个 worker。</p>
+      <ul>
+        <li><b>最终识别</b>：本地 Contextual Paraformer，CPU-only。</li>
+        <li><b>预览</b>：2-pass online preview，只用于展示；最终仍由完整录音 + 热词 + 标点 + ITN 决定。</li>
+        <li><b>冷启动</b>：按下快捷键即并行准备最终 ASR、标点、热词图。</li>
+        <li><b>功能</b>：语音编辑、AI 润色、热词/术语、ITN、设置/安装/Doctor。</li>
+      </ul>
+      <p style="margin-top:10px">产品完整度最高；没有云端流式的“边说边出字”，但隐私与离线最强。</p>
+    </div>
+  </div>
+
+  <div class="grid two" style="margin-top:16px">
+    <div class="card">
+      <span class="tag amber">dictee</span>
+      <h3>shell 编排 + Rust ONNX daemon</h3>
+      <p>7 个 systemd user service；<span class="mono">transcribe.sock</span> 裸文本协议；<span class="mono">/dev/shm</span> 状态文件；<span class="mono">dotool</span> 注入。</p>
+      <ul>
+        <li><b>4 个后端</b>：Parakeet-TDT、Canary、faster-whisper、Vosk。</li>
+        <li><b>后处理</b>：12 步、词典、语音命令、数字/日期、Ollama、翻译、说话人分离。</li>
+        <li><b>没有真正流式文本</b>：录音结束整段送 ASR，实时音频带只做 UI 电平。</li>
+      </ul>
+      <p style="margin-top:10px">功能全、隐私强、包多；架构一致性弱于前三个。</p>
+    </div>
+
+    <div class="card">
+      <span class="tag indigo">OpenTypeless</span>
+      <h3>Tauri 跨平台语音层</h3>
+      <p><span class="mono">cpal</span> 采集 → STT provider → raw transcript → LLM polish → 键盘/剪贴板。MIT，Linux/Windows/macOS。</p>
+      <ul>
+        <li><b>Provider</b>：Deepgram、AssemblyAI、Whisper-compatible、Cloud、豆包、阿里 Qwen3 ASR 等。</li>
+        <li><b>流式</b>：部分 provider 走 WebSocket；pipeline 有 <span class="mono">stt:partial</span> 与 streaming insert。</li>
+        <li><b>不是所有 provider 都流式</b>；流式插入与最终 polish 之间要做前缀对账/恢复。</li>
+        <li><b>输出</b>：键盘模拟/剪贴板，不是 Fcitx5/IBus 原生 commit。</li>
+      </ul>
+      <p style="margin-top:10px">功能与 provider 灵活性领先，Linux 原生集成弱于 IME 族。</p>
+    </div>
+  </div>
+
+  <div class="grid two" style="margin-top:16px">
+    <div class="card">
+      <span class="tag amber">Speech Note</span>
+      <h3>Qt 桌面应用 + D-Bus</h3>
+      <p>本地 STT/TTS/翻译多引擎；<span class="mono">start-listening-active-window</span> + <span class="mono">fake_keyboard</span>（xdo/ydo）把文本送进当前窗口。</p>
+      <p style="margin-top:10px">多引擎、离线、Flatpak 成熟；本质是笔记/朗读应用，不是系统输入法。</p>
+    </div>
+    <div class="card">
+      <span class="tag amber">nerd-dictation</span>
+      <h3>单文件 Python + Vosk</h3>
+      <p><span class="mono">parec</span>/<span class="mono">sox</span>/<span class="mono">pw-cat</span> 采集；<span class="mono">xdotool</span>/<span class="mono">ydotool</span>/<span class="mono">dotool</span>/<span class="mono">wtype</span> 注入；前台 <span class="mono">begin</span>/<span class="mono">end</span>。</p>
+      <p style="margin-top:10px">极简、可 hack、离线；可选 progressive typing，默认结束后一次性输入；没有 daemon/IME 集成。</p>
+    </div>
+  </div>
+</section>
+
+<section id="matrix">
+  <div class="sec-head">
+    <div><h2>横向对比</h2><p class="sub">先看能力矩阵，再看延迟口径与成熟度。</p></div>
+    <span class="num">04 / Matrix</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th><span>维度</span></th>
+          <th><span>Voice Stack</span></th>
+          <th><span>fcitx5-vinput</span></th>
+          <th><span>VocoType</span></th>
+          <th><span>dictee</span></th>
+          <th><span>OpenTypeless</span></th>
+          <th><span>Speech Note</span></th>
+          <th><span>nerd-dictation</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><span>原生 IME</span></td><td><span class="yes">Fcitx5 addon</span></td><td><span class="yes">Fcitx5 addon</span></td><td><span class="yes">Fcitx5 + IBus</span></td><td><span class="no">无（dotool）</span></td><td><span class="no">无（键盘/剪贴板）</span></td><td><span class="no">无（桌面应用）</span></td><td><span class="no">无（xdotool）</span></td></tr>
+        <tr><td><span>流式 partial</span></td><td><span class="yes">云端流式</span></td><td><span class="yes">本地+云端</span></td><td><span class="mid">2-pass 预览</span></td><td><span class="no">无</span></td><td><span class="mid">部分 provider</span></td><td><span class="yes">listening partial</span></td><td><span class="mid">可选 progressive</span></td></tr>
+        <tr><td><span>离线可用</span></td><td><span class="no">否</span></td><td><span class="yes">是</span></td><td><span class="yes">是</span></td><td><span class="yes">是</span></td><td><span class="mid">部分</span></td><td><span class="yes">是</span></td><td><span class="yes">是</span></td></tr>
+        <tr><td><span>云 ASR</span></td><td><span>唯一 Qwen</span></td><td><span>多 provider</span></td><td><span>可选润色</span></td><td><span>可选 Remote API</span></td><td><span>多 provider</span></td><td><span>Remote API</span></td><td><span>无</span></td></tr>
+        <tr><td><span>本地 ASR</span></td><td><span class="no">无</span></td><td><span>sherpa-onnx</span></td><td><span>FunASR Paraformer</span></td><td><span>Parakeet/Canary/Whisper/Vosk</span></td><td><span>Whisper-compatible</span></td><td><span>多引擎</span></td><td><span>Vosk</span></td></tr>
+        <tr><td><span>音频采集</span></td><td><span>原生 PipeWire</span></td><td><span>libpulse</span></td><td><span>PortAudio</span></td><td><span>pw-record/parecord</span></td><td><span>cpal</span></td><td><span>Qt/系统音频</span></td><td><span>parec/sox/pw-cat</span></td></tr>
+        <tr><td><span>并发模型</span></td><td><span>3 槽预热池</span></td><td><span>lane supervisor</span></td><td><span>core + worker 租约</span></td><td><span>systemd 多服务</span></td><td><span>单 pipeline 状态机</span></td><td><span>应用内</span></td><td><span>单进程</span></td></tr>
+        <tr><td><span>文本交付安全</span></td><td><span class="yes">ticket + 敏感框</span></td><td><span>当前 InputContext</span></td><td><span>当前 InputContext</span></td><td><span>dotool</span></td><td><span>键盘/剪贴板</span></td><td><span>fake keyboard</span></td><td><span>xdotool</span></td></tr>
+        <tr><td><span>LLM 后处理</span></td><td><span class="no">无</span></td><td><span class="yes">scenes</span></td><td><span class="yes">润色/语音编辑</span></td><td><span class="yes">Ollama 纠错</span></td><td><span class="yes">app-aware polish</span></td><td><span class="no">无</span></td><td><span class="no">无</span></td></tr>
+        <tr><td><span>词典/热词</span></td><td><span class="no">无</span></td><td><span class="yes">hotwords</span></td><td><span class="yes">热词/术语/ITN</span></td><td><span class="yes">词典/规则</span></td><td><span class="yes">词典/纠正</span></td><td><span>模型级</span></td><td><span>配置脚本</span></td></tr>
+        <tr><td><span>发行版覆盖</span></td><td><span class="no">alpha，单脚本</span></td><td><span class="yes">6 类包</span></td><td><span class="yes">Deb/RPM/Arch/Nix/macOS</span></td><td><span class="yes">deb/rpm/PKGBUILD</span></td><td><span class="yes">AppImage/deb/rpm</span></td><td><span class="yes">Flatpak/AUR/openSUSE</span></td><td><span>源码/脚本</span></td></tr>
+        <tr><td><span>平台</span></td><td><span>Linux/Fcitx5</span></td><td><span>Linux/Fcitx5</span></td><td><span>Linux/Fcitx5/IBus/macOS</span></td><td><span>Linux</span></td><td><span>Linux/Win/macOS</span></td><td><span>Linux/Sailfish</span></td><td><span>Linux</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">“文本交付安全”只按源码中可观察到的目标绑定与敏感框处理判断；未观察到的能力标为“当前 InputContext”，不代表一定没有其他保护。</p>
+</section>
+
+<section id="latency">
+  <div class="sec-head">
+    <div><h2>延迟与“流式”的真实位置</h2><p class="sub">238 ms 是“已有语音的首字”，不是“按键到上屏”的完整体验。</p></div>
+    <span class="num">05 / Latency</span>
+  </div>
+
+  <div class="panel">
+    <div class="stat-row">
+      <div class="stat"><div class="num-big">238.6<span class="unit"> ms</span></div><span>首字 P50（p256，5 条真人语料）</span></div>
+      <div class="stat"><div class="num-big">50–56<span class="unit"> ms</span></div><span>按键 → task-started</span></div>
+      <div class="stat"><div class="num-big">183.2<span class="unit"> ms</span></div><span>音频送完 → final P50</span></div>
+    </div>
+    <div class="callout warn" style="margin-bottom:0">
+      <strong>这个 238 ms 的成立条件。</strong>
+      <p>按键前 200 ms 已经有语音，pre-roll 256 ms 已生效。真实“先按后说”的 press → first_partial 约 1 秒，日志无法拆分“开口等待”和链路损耗。不能拿它和别人的“松键后 0.1 s”直接比。</p>
+    </div>
+  </div>
+
+  <div class="grid three" style="margin-top:16px">
+    <div class="card">
+      <span class="tag teal">Voice Stack</span>
+      <h3>云端流式 + 三槽预热</h3>
+      <p>首字快，但依赖网络；真实 UX 还缺 keydown → commitString 的端到端墙钟。</p>
+    </div>
+    <div class="card">
+      <span class="tag indigo">fcitx5-vinput</span>
+      <h3>本地流式 + 云端可选</h3>
+      <p>流式 partial 是显式能力位；本地模型可离线。没有统一的跨项目实测数字。</p>
+    </div>
+    <div class="card">
+      <span class="tag amber">VocoType</span>
+      <h3>2-pass 预览 + 本地最终</h3>
+      <p>预览只用于展示；最终由完整录音决定。官方“~0.1 s”是提交口径，不能与首字 P50 直接比。</p>
+    </div>
+  </div>
+
+  <div class="callout" style="margin-top:18px">
+    <strong>结论：</strong>
+    <p>流式不是 Voice Stack 独有；Voice Stack 真正稀缺的是“云端流式 + 三槽 WebSocket 预热 + 目标租约提交”的组合，而不是“流式”两个字。</p>
+  </div>
+</section>
+
+<section id="position">
+  <div class="sec-head">
+    <div><h2>Voice Stack 的真实优势与短板</h2><p class="sub">只列源码/实测能支撑的判断。</p></div>
+    <span class="num">06 / Position</span>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <span class="tag teal">优势</span>
+      <ul>
+        <li><b>目标安全</b>：ticket + 敏感框阻断 + 失败不改投；比直接 commit 当前 InputContext 更严谨。</li>
+        <li><b>三槽热备</b>：每槽独立 WebSocket，空闲 prewarm；连续两段不必冷启动，本次样本没有完全等价实现。</li>
+        <li><b>原生 PipeWire</b>：pre-roll、20 ms 帧、1 秒空闲 ring、锁屏停采在采集层闭环。</li>
+        <li><b>进程边界</b>：UI 不碰 ASR/capture；addon 只做 target broker；C ABI 稳定。</li>
+        <li><b>设置/密钥环</b>：Qt 设置、托盘、开机自启、系统密钥环，产品化底座已具备。</li>
+      </ul>
+    </div>
+    <div class="card">
+      <span class="tag red">短板</span>
+      <ul>
+        <li><b>没有离线能力</b>：唯一云端模型，断网/隐私场景不可用。</li>
+        <li><b>没有本地回退</b>：网络抖动、限流、密钥失效时无降级路径。</li>
+        <li><b>功能面窄</b>：无 LLM 润色、命令模式、词典/热词、翻译、语音编辑、历史。</li>
+        <li><b>平台窄</b>：只有 Fcitx5；无 IBus、macOS/Windows；Wayland 未验收。</li>
+        <li><b>发行版弱</b>：alpha、单安装脚本；对手有 deb/rpm/Arch/Flatpak/Nix 矩阵。</li>
+        <li><b>基准不完整</b>：缺 keydown→commit、弱网、长稳、内存/CPU、崩溃恢复数据。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="correction">
+  <div class="sec-head">
+    <div><h2>对之前判断的修正</h2><p class="sub">源码核对后，有三点需要修正此前偏乐观或偏简单的说法。</p></div>
+    <span class="num">07 / Correction</span>
+  </div>
+
+  <div class="rec">
+    <div class="grade">01</div>
+    <div><h3>“OpenTypeless 是批式”不准确</h3><p>它有 Deepgram WebSocket 流式、<span class="mono">stt:partial</span> 和 streaming insert；只是 provider 相关，不是所有路径都流式。</p></div>
+  </div>
+  <div class="rec">
+    <div class="grade">02</div>
+    <div><h3>“fcitx5-vinput 只是本地小插件”不准确</h3><p>它是 addon + daemon + GUI/CLI，本地/云端、流式/批式、命令模式、LLM scenes 都有；综合完整度高于此前的搜索摘要印象。</p></div>
+  </div>
+  <div class="rec">
+    <div class="grade">03</div>
+    <div><h3>“流式是我们的独特优势”不成立</h3><p>fcitx5-vinput 有本地流式 partial，VocoType 有 2-pass 预览，OpenTypeless 有 provider 流式。Voice Stack 的独特优势应表述为“云端流式 + 三槽预热 + 目标租约”的组合。</p></div>
+  </div>
+
+  <div class="callout">
+    <strong>这些修正不改变结论，反而让结论更可靠。</strong>
+    <p>Voice Stack 不能整体宣布领先；它需要在自己的窄优势上继续加固，同时补齐离线、打包和端到端验证。</p>
+  </div>
+</section>
+
+<section id="actions">
+  <div class="sec-head">
+    <div><h2>建议：按优先级改什么</h2><p class="sub">不补 P0，无法参与“整体优劣”讨论。</p></div>
+    <span class="num">08 / Actions</span>
+  </div>
+
+  <div class="rec p0">
+    <div class="grade">P0</div>
+    <div>
+      <h3>本地 ASR 回退</h3>
+      <p>云端不可用时自动切本地；隐私模式可强制本地。优先评估 sherpa-onnx 流式中文/英文或 FunASR Paraformer；保持现有 snapshot 契约，不破坏 C ABI。UI 仍保持“一个主模型卡片”，本地只作为回退/隐私开关。</p>
+    </div>
+  </div>
+
+  <div class="rec p0">
+    <div class="grade">P0</div>
+    <div>
+      <h3>端到端延迟基准</h3>
+      <p>指标：<span class="mono">keydown → first_partial → release → commitString</span>，目标应用真实上屏；至少 20 次，报 P50/P90。现有 238.6 ms 是“已有语音的首字”，不是完整 UX；没有 release→commit 的墙钟，无法和 VocoType/fcitx5-vinput 比。</p>
+    </div>
+  </div>
+
+  <div class="rec p0">
+    <div class="grade">P0</div>
+    <div>
+      <h3>可安装的发行版包</h3>
+      <p>先做 <span class="mono">.deb</span>，再做 RPM/Arch/Flatpak；CI 构建 + 干净卸载 + 依赖检查。目标：普通用户不需要理解 <span class="mono">systemctl --user</span>、socket 权限、addon 路径。</p>
+    </div>
+  </div>
+
+  <div class="rec p1">
+    <div class="grade">P1</div>
+    <div>
+      <h3>IBus 与 Wayland</h3>
+      <p>先 Fcitx5 Wayland 产品级验收，再评估 IBus engine；VocoType 已经证明双框架可行。不要直接复制 VocoType 的 C++ core；Voice Stack 的 UI/ASR 分层可以保留，只增加 IBus target adapter。</p>
+    </div>
+  </div>
+
+  <div class="rec p1">
+    <div class="grade">P1</div>
+    <div>
+      <h3>诊断与恢复</h3>
+      <p><span class="mono">voice-stack doctor</span>：检查 Fcitx5/addon/socket/密钥环/模型连通性/麦克风/锁屏信号。崩溃恢复：UI、addon、ASR 租约硬到期、密钥失效，都要有明确状态与用户动作。日志默认不记录音频/文本；诊断模式显式开启。</p>
+    </div>
+  </div>
+
+  <div class="rec p1">
+    <div class="grade">P1</div>
+    <div>
+      <h3>能力描述与 provider 抽象</h3>
+      <p>内部增加 <span class="mono">AsrProvider</span> 能力描述（streaming / partial / offline / languages），类似 fcitx5-vinput 的 <span class="mono">BackendCapabilities</span>；UI 仍只展示一个主模型。这样本地回退、未来模型替换、灰度发布都不需要改 UI 契约。</p>
+    </div>
+  </div>
+
+  <div class="rec p2">
+    <div class="grade">P2</div>
+    <div>
+      <h3>LLM 后处理 / 命令模式 / 词典 / 长录音</h3>
+      <p>这些是 VocoType/fcitx5-vinput/OpenTypeless 的强项，但会引入第二次请求、隐私与延迟。建议做成可选、默认关闭、独立服务；先做本地替换词典，不做自动学习；长录音再加 VAD 分段与静音裁剪，防止切断首字。</p>
+    </div>
+  </div>
+</section>
+
+<section id="avoid">
+  <div class="sec-head">
+    <div><h2>不建议复制的东西</h2><p class="sub">别人的“能用”不等于“适合做产品底座”。</p></div>
+    <span class="num">09 / Avoid</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>做法</span></th><th><span>为什么不建议</span></th></tr></thead>
+      <tbody>
+        <tr><td><span>dictee 的 shell 编排 + <span class="mono">/dev/shm</span> 状态文件</span></td><td><span>可维护性差、状态分散、竞态难查；Voice Stack 已有更好的进程边界。</span></td></tr>
+        <tr><td><span>OpenTypeless 的 Tauri 单体用于 Linux IME</span></td><td><span>Web 壳 + 键盘模拟不适合做原生输入法；它的价值在跨平台产品层。</span></td></tr>
+        <tr><td><span>nerd-dictation 的单文件/渐进输入</span></td><td><span>适合个人脚本，不适合产品；渐进删除/重打在某些应用会破坏输入状态。</span></td></tr>
+        <tr><td><span>Speech Note 的应用内听写</span></td><td><span>不是 IME；只能作为本地模型/多引擎参考。</span></td></tr>
+        <tr><td><span>把“流式”当唯一卖点</span></td><td><span>对手也有流式/预览；用户最终感知是“松手后多快上屏、准不准、会不会错焦点”。</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="verdict">
+  <div class="sec-head">
+    <div><h2>最终判断</h2><p class="sub">架构、产品、下一步。</p></div>
+    <span class="num">10 / Verdict</span>
+  </div>
+
+  <div class="callout">
+    <strong>架构层面</strong>
+    <p>Voice Stack 的分层、C ABI、target ticket、三槽预热是本次样本里最有工程辨识度的设计之一；fcitx5-vinput 是最接近的架构对手，且在本地/云端统一、并发 lane、功能与打包上更完整。</p>
+  </div>
+
+  <div class="callout warn">
+    <strong>产品层面</strong>
+    <p>Voice Stack 仍是 alpha。VocoType 在“本地中文输入法”上更完整，fcitx5-vinput 在“通用 Linux 语音输入”上更完整，OpenTypeless 在“跨平台 AI 语音层”上更完整。Voice Stack 目前是“云端流式专项选手”，不是“全能冠军”。</p>
+  </div>
+
+  <div class="callout bad">
+    <strong>下一步最有价值的一件事</strong>
+    <p>不是再加 UI 功能，而是补“本地回退 + 端到端延迟基准 + 可安装包”。这三件事决定它能不能从“工程样机”变成“可推荐给别人的输入法”。</p>
+  </div>
+</section>
+
+<section id="sources">
+  <div class="sec-head">
+    <div><h2>资料来源</h2><p class="sub">只列实际读过的仓库与文档。</p></div>
+    <span class="num">11 / Sources</span>
+  </div>
+
+  <div class="panel">
+    <ul>
+      <li><b>fcitx5-vinput</b>：<a href="https://github.com/xifan2333/fcitx5-vinput">github.com/xifan2333/fcitx5-vinput</a>；README、<span class="mono">lane_supervisor.h</span>、<span class="mono">recognition_contract.h</span>、<span class="mono">vinput_dbus.cpp</span>、<span class="mono">audio_capture.h</span>。</li>
+      <li><b>VocoType-linux</b>：<a href="https://github.com/LeonardNJU/VocoType-linux">github.com/LeonardNJU/VocoType-linux</a>；README、<span class="mono">docs/architecture/core-runtime.md</span>、<span class="mono">docs/architecture/funasr-workers.md</span>、<span class="mono">vocotype_module.cpp</span>。</li>
+      <li><b>dictee</b>：<a href="https://github.com/rcspam/dictee">github.com/rcspam/dictee</a>；README、<span class="mono">docs/architecture-systeme.md</span>、<span class="mono">docs/architecture-pile.md</span>、<span class="mono">Cargo.toml</span>。</li>
+      <li><b>Speech Note</b>：<a href="https://github.com/mkiol/dsnote">github.com/mkiol/dsnote</a>；README、<span class="mono">dbus/dsnote.xml.in</span>、<span class="mono">src/fake_keyboard.cpp</span>。</li>
+      <li><b>OpenTypeless</b>：<a href="https://github.com/tover0314-w/opentypeless">github.com/tover0314-w/opentypeless</a>；README、<span class="mono">pipeline.rs</span>、<span class="mono">stt/deepgram.rs</span>、<span class="mono">audio/capture.rs</span>。</li>
+      <li><b>nerd-dictation</b>：<a href="https://github.com/ideasman42/nerd-dictation">github.com/ideasman42/nerd-dictation</a>；<span class="mono">readme.rst</span>、<span class="mono">nerd-dictation</span>。</li>
+      <li><b>Voice Stack 本地文档</b>：<span class="mono">docs/modules/asr.md</span>、<span class="mono">docs/modules/ui.md</span>、<span class="mono">docs/product/voice-stack-5.0.md</span>、<span class="mono">docs/contracts/capture.md</span>。</li>
+    </ul>
+    <p class="small" style="margin-top:12px">除 Voice Stack 的 p256 基准外，本文没有做跨项目同机实测；竞品的延迟、内存、准确率数字均未作为结论依据。源码事实以 2026-12-09 的浅克隆 HEAD 为准。</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <span>Voice Stack · Architecture Review · 2026-12-09</span>
+    <span>源码级对比，不做跨项目性能排序</span>
+  </div>
+</footer>
+
+</body>
+</html>
