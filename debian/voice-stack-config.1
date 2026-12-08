@@ -1,0 +1,22 @@
+.TH VOICE-STACK-CONFIG 1 "2026-12-09" "Voice Stack 5.0.0~alpha1" "User Commands"
+.SH NAME
+voice-stack-config \- 配置 Voice Stack 的 API Key
+.SH SYNOPSIS
+.B voice-stack-config
+[\fB\-\-check\fR] [\fB\-\-key-stdin\fR] [\fB\-\-show-path\fR]
+.SH DESCRIPTION
+默认交互式写入 API Key，优先使用系统密钥环；密钥环不可用时回退到
+~/.config/voice-stack/voice-ui.env（目录 700、文件 600）。
+.SH OPTIONS
+.TP
+.B \-\-check
+只检查是否已配置，不输出 Key。
+.TP
+.B \-\-key-stdin
+从标准输入读取 Key，适合脚本。
+.TP
+.B \-\-show-path
+打印配置文件路径。
+.SH SEE ALSO
+.BR voice-stack (1),
+.BR voice-stack-status (1)

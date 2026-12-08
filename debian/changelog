@@ -1,0 +1,9 @@
+voice-stack (5.0.0~alpha1-1) unstable; urgency=medium
+
+  * First binary package for Deepin 25.
+  * Ship the UI, settings, keyring helper, private ASR/capture libraries,
+    Fcitx5 target broker addon, systemd user unit and XDG autostart entry.
+  * API keys are intentionally not embedded; use voice-stack-config or the
+    settings page after installation.
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Wed, 09 Dec 2026 04:30:00 +0800

@@ -1,0 +1,19 @@
+Voice Stack 首次安装
+====================
+
+1. 安装后不会自动写入任何用户的 API Key，也不会替用户启动服务。
+
+2. 每个用户首次使用前执行：
+
+     voice-stack-config
+     voice-stack-status
+
+3. 安装或升级 Fcitx5 addon 后，需要重启 Fcitx5 或重新登录：
+
+     fcitx5-remote -e; sleep 2; fcitx5 -r -d
+
+4. 本包中的 voicebroker addon 依赖构建机上的 Fcitx5 core 版本；跨发行版
+   安装时请使用对应发行版重新构建的包，不要把 Deepin 25 的二进制直接
+   装到 Debian 12 或 Ubuntu 24.04。
+
+5. 卸载不会删除 ~/.config/voice-stack 或系统密钥环中的条目。

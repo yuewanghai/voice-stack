@@ -101,12 +101,12 @@ if(UNIX AND NOT APPLE)
         endif()
     endif()
 endif()
-# 安装后运行库放在 <prefix>/lib/voice-stack，二进制在 <prefix>/bin；
-# RUNPATH 用 $ORIGIN 相对定位，不能把构建树的绝对路径带进系统安装。
+# 安装后真实二进制放在 <prefix>/lib/voice-stack，公开入口是 <prefix>/bin/voice-stack-ui。
+# RUNPATH 用 $ORIGIN 定位同目录的私有 Rust 运行库，不能把构建树绝对路径带进包。
 set_target_properties(voice-ui PROPERTIES
-    INSTALL_RPATH "$ORIGIN/../lib/voice-stack"
+    INSTALL_RPATH "$ORIGIN"
 )
-install(TARGETS voice-ui RUNTIME DESTINATION bin COMPONENT ui)
+install(TARGETS voice-ui RUNTIME DESTINATION lib/voice-stack COMPONENT ui)
 if(TARGET voice_delivery_atspi)
     target_link_libraries(voice-ui PRIVATE voice_delivery_atspi)
     target_compile_definitions(voice-ui PRIVATE VOICE_UI_HAVE_ATSPI=1)
@@ -222,7 +222,7 @@ if(VOICE_UI_WITH_FCITX5_ADDON)
         target_compile_definitions(voicebroker PRIVATE VOICE_HAVE_X11=1)
     endif()
     target_compile_features(voicebroker PRIVATE cxx_std_20)
-    install(TARGETS voicebroker LIBRARY DESTINATION lib/fcitx5 COMPONENT addon)
+    install(TARGETS voicebroker LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fcitx5 COMPONENT addon)
     install(FILES fcitx5/voicebroker.conf DESTINATION share/fcitx5/addon COMPONENT addon)
 endif()
 

@@ -27,4 +27,10 @@ if [[ -z "${DASHSCOPE_API_KEY:-}" ]]; then
     exit 78
 fi
 
-exec "$SELF_DIR/voice-ui" --real --broker "$@"
+# deb 布局：真实二进制在 ../lib/voice-stack/voice-ui；/usr/local 旧布局回退到同目录。
+UI_BIN="$SELF_DIR/../lib/voice-stack/voice-ui"
+if [[ ! -x "$UI_BIN" ]]; then
+    UI_BIN="$SELF_DIR/voice-ui"
+fi
+
+exec "$UI_BIN" --real --broker "$@"

@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+	rm -rf build/deb-ui debian/voice-stack
+
+override_dh_auto_configure:
+	@echo "voice-stack: custom build; see debian/build.sh"
+
+override_dh_auto_build:
+	bash debian/build.sh
+
+override_dh_auto_test:
+	@echo "voice-stack: tests are run separately; skip dh_auto_test"
+
+override_dh_auto_install:
+	bash debian/stage.sh
+
+# 私有库不进入系统 shlibs，不参与其他包的依赖计算。
+override_dh_makeshlibs:
+	:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(CURDIR)/debian/voice-stack/usr/lib/voice-stack
+
+# 安装只放 unit，不替用户 enable/start；首次登录由 XDG autostart 拉起。
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable
+

@@ -1,0 +1,7 @@
+debian/voice-stack.1
+debian/voice-stack-config.1
+debian/voice-stack-status.1
+debian/voice-stack-ui.1
+debian/voice-stack-settings.1
+debian/voice-stack-keyring.1
+debian/voice-stack-autostart.1

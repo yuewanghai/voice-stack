@@ -1,0 +1,20 @@
+.TH VOICE-STACK 1 "2026-12-09" "Voice Stack 5.0.0~alpha1" "User Commands"
+.SH NAME
+voice-stack \- Linux 原生按压式语音输入
+.SH SYNOPSIS
+.B voice-stack-ui
+[\fB\-\-real\fR] [\fB\-\-broker\fR]
+.SH DESCRIPTION
+Voice Stack 通过 Fcitx5 addon 把流式 ASR 结果提交到当前焦点输入框。
+用户按住录音快捷键说话，松开后提交文本。真实二进制位于
+/usr/lib/voice-stack/voice-ui，公开入口为 /usr/bin/voice-stack-ui。
+.SH FILES
+.TP
+.B ~/.config/voice-stack/voice-ui.env
+可选的本地配置；DASHSCOPE_API_KEY 也可以通过系统密钥环保存。
+.TP
+.B /usr/lib/systemd/user/voice-stack-ui.service
+用户级服务单元，由 XDG autostart 拉起。
+.SH SEE ALSO
+.BR voice-stack-config (1),
+.BR voice-stack-status (1)

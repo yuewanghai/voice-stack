@@ -1,0 +1,38 @@
+Source: voice-stack
+Section: sound
+Priority: optional
+Maintainer: yuewanghai <yuewanghai@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               g++,
+               pkg-config,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               libfcitx5core-dev,
+               libpipewire-0.3-dev,
+               libspa-0.2-dev,
+               libsecret-1-dev,
+               libx11-dev,
+               libxcb1-dev,
+               cargo,
+               rustc
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: voice-stack
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends},
+         fcitx5 (>= 5.1.12),
+         qml6-module-qtquick,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript
+Recommends: pipewire, gnome-keyring | kwalletmanager
+Description: Linux-native push-to-talk voice input
+ Voice Stack provides a low-latency, streaming cloud ASR input method for
+ Linux desktops. It uses a Fcitx5 addon as the text target broker, PipeWire
+ for capture, and a Qt Quick capsule for recording feedback.
+ .
+ The package includes the UI, settings application, system keyring helper,
+ private ASR and capture libraries, the Fcitx5 addon and a systemd user unit.
+ The API key is not stored in the package; configure it per user after
+ installation.

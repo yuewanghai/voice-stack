@@ -1,0 +1,36 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: voice-stack
+Source: local source tree, no public upstream URL yet.
+
+Files: *
+Copyright: 2026 yuewanghai
+License: Proprietary
+ This package contains proprietary software. All rights reserved.
+ .
+ Redistribution of the unmodified binary package is permitted for testing
+ and evaluation. Modification, reverse engineering, or redistribution of
+ the proprietary ASR core requires prior written permission from the
+ copyright holder.
+ .
+ See /usr/share/doc/voice-stack/NOTICE and the files under
+ /usr/share/doc/voice-stack/licenses for third-party notices.
+
+Files: src/asr/third_party/soxr/*
+Copyright: 2007-2018 Rob Sykes
+License: LGPL-2.1+
+ This library is free software; you can redistribute it and/or modify it
+ under the terms of the GNU Lesser General Public License as published by
+ the Free Software Foundation; either version 2.1 of the License, or (at
+ your option) any later version.
+ .
+ On Debian systems, the complete text of the GNU Lesser General Public
+ License version 2.1 can be found in /usr/share/common-licenses/LGPL-2.1.
+
+Files: src/asr/third_party/libfvad/*
+Copyright: 2011-2018 Google Inc.
+License: BSD-3-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the conditions in the
+ BSD-3-Clause license are met.
+ .
+ See the upstream source for the full license text.

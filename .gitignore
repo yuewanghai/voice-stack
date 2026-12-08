@@ -54,3 +54,16 @@ config/local.env
 
 # 本地性能基准输出（原始 JSONL，不进 git）
 .perf/
+
+# Debian packaging build outputs
+debian/voice-stack/
+debian/debhelper-build-stamp
+debian/files
+debian/*.debhelper
+debian/*.debhelper.log
+debian/*.substvars
+debian/*.postinst.debhelper
+debian/*.postrm.debhelper
+*.deb
+*.buildinfo
+*.changes

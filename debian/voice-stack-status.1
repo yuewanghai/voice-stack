@@ -1,0 +1,16 @@
+.TH VOICE-STACK-STATUS 1 "2026-12-09" "Voice Stack 5.0.0~alpha1" "User Commands"
+.SH NAME
+voice-stack-status \- 检查 Voice Stack 运行状态
+.SH SYNOPSIS
+.B voice-stack-status
+[\fB\-\-quiet\fR]
+.SH DESCRIPTION
+检查 Fcitx5、voicebroker addon、UI 进程、broker socket、连接状态和 API Key
+配置。只输出状态，不输出 Key。
+.SH OPTIONS
+.TP
+.B \-\-quiet
+不打印正常状态行，只用退出码表示结果。
+.SH SEE ALSO
+.BR voice-stack (1),
+.BR voice-stack-config (1)
