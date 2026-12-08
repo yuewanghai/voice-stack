@@ -57,7 +57,7 @@ typedef struct qwen_capture qwen_capture;
  * 默认配置：
  *   {
  *     "ring_ms":        1024,     // 环容量；必须是 2 的幂样本数（1024ms=16384 样本）
- *     "preroll_ms":     512,      // begin 时回捞的历史音频长度（0–640，32 ms 网格）
+ *     "preroll_ms":     256,      // begin 时回捞的历史音频长度（0–640，32 ms 网格）
  *     "resampler":      "sw",     // 5.0 只实现 "sw"；"pw" 返回 1002，不静默降级
  *     "target_rate":    16000,    // 只接受 16000，其他值返回 1002
  *     "target_channels":1,

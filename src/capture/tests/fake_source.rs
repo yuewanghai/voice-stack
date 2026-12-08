@@ -175,9 +175,9 @@ fn dropped_bytes_on_ring_overflow_is_bytes() {
 
 #[test]
 fn cfg_tail_grid_and_bounds() {
-    // 默认：pre-roll 2 帧、tail 2 帧。
+    // 默认：pre-roll 8 帧、tail 8 帧。
     let d = qwen_capture::Cfg::default();
-    assert_eq!(d.preroll_ms, 512);
+    assert_eq!(d.preroll_ms, 256);
     assert_eq!(d.tail_ms, 256);
 
     // 非 32 ms 整数倍向下取整，不报错（真实值进 stats）。

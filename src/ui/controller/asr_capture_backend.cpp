@@ -103,7 +103,7 @@ bool AsrCaptureBackend::initialize(QString *error)
         // 8 s 必须覆盖“旧 final + commit + 下一段 run-task”的最坏窗口；
         // 仅 1024 ms 会在预开麦等待时触发 capture 的 1014 自止损。
         captureConfig.insert(QStringLiteral("ring_ms"), 8192);
-        captureConfig.insert(QStringLiteral("preroll_ms"), 512);
+        captureConfig.insert(QStringLiteral("preroll_ms"), 256);
     }
 
     const QByteArray asrBytes = compact(asrConfig);

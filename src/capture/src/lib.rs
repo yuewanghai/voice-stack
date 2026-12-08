@@ -63,7 +63,7 @@ impl Default for Cfg {
     fn default() -> Self {
         Cfg {
             ring_ms: 1024,
-            preroll_ms: 512,
+            preroll_ms: 256,
             tail_ms: 256,
             resampler: ResamplerKind::Sw,
         }
