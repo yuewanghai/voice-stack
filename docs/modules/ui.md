@@ -23,12 +23,12 @@ scope: src/ui
 | Fcitx5 addon（Client） | 已实现，已在本机 Fcitx5 5.1.12 加载 | `src/ui/fcitx5/voice_broker_addon.cpp` |
 | Broker 文本交付 | 已实现，真实 commit 已验证 | `src/ui/broker/broker_text_delivery.*` |
 | AT-SPI / libei / 剪贴板 sink | 未实现 | — |
-| 契约测试 | QtTest 42 passed（UI 35 + broker 7） | `src/ui/tests/ui_contract_test.cpp`、`broker_test.cpp` |
+| 契约测试 | QtTest 49 passed（UI 35 + broker 7 + snapshot 7） | `src/ui/tests/` |
 
 已做的验证：
 
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4` 通过。
-- `ctest --test-dir build/ui --output-on-failure`：2/2 passed（UI 17 + broker 7）。
+- `ctest --test-dir build/ui --output-on-failure`：3/3 passed（UI 35 + broker 7 + snapshot 7）。
 - `QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo` 可加载 QML，无 QML 绑定错误。
 - `voicebroker` addon 在 Fcitx5 5.1.12 中加载，`voicebroker: connected to voice-stack UI`。
 - 真实链路验证：`voice-ui --broker` + Fcitx5 addon + `zenity --entry`，按 F8 后目标输入框收到 `你好，这是语音输入的测试文本。`，addon 日志记录 `commitString` 已发送。
@@ -505,6 +505,17 @@ signals:
 
 非 QML 的 C++ 接口：`setTargetTicket(TargetTicket)`、`sessionState()`、`targetTicket()`、`lastDelivery()`。它们给 addon/测试用，不暴露给 QML。
 
+### 7.1 快照解码与文本累积
+
+`VoiceSessionController` 不再直接读 ASR 快照 JSON。`session_snapshot.*` 提供两层纯逻辑：
+
+- `SnapshotFrame decodeSnapshot(const QJsonObject &)`：把 `seq/state/level/composing/committed_tail/ended_seq/last_error` 解成只读结构；`decodeSnapshotJson()` 只给 Mock/兼容后端的 JSON 通道用。
+- `SnapshotTextAccumulator`：负责 `seq` 去重、`composing.text` 更新、`committed_tail` 按 `sid` 去重追加，以及 `endedSeq`。它不碰会话状态、定时器或文本交付。
+
+Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acceptSequence()` 做代际过滤，再处理 `Cancelling` 终端态，之后 `applyText()` 拿增量并更新 `partialText/finalText`，最后按 `state` 驱动 Arming/Recording/Finalizing/Error。这样快照格式变化只影响解码器，Controller 的状态机边界更清楚。
+
+`voice-ui-snapshot-tests` 单独覆盖解码、旧 `seq` 丢弃、`sid` 去重、空 `composing` 保留旧 partial、`endedSeq` 记录。
+
 ## 8. 后端与测试
 
 ### 8.1 MockBackend
@@ -535,7 +546,7 @@ signals:
 
 ### 8.4 测试
 
-`ctest` 输出 2/2 passed；QtTest 合计 42 passed：
+`ctest` 输出 3/3 passed；QtTest 合计 49 passed：
 
 **UI 契约测试 35 passed**（含 `initTestCase/cleanupTestCase`）：
 
@@ -555,6 +566,14 @@ signals:
 14. Cancelling 期间松手，idle 后不凭空开会话。
 15. commit 在途时取消被忽略。
 16. 真实后端的对象快照通道 `snapshotObject` 能完成一次正常会话交付（`objectSnapshotPathDeliversOnce`）。
+
+**Snapshot 解码测试 7 passed**（5 个用例 + `initTestCase/cleanupTestCase`）：
+
+1. `seq/state/level/composing/committed_tail/ended_seq/last_error` 字段解码。
+2. 旧 `seq` 整帧丢弃。
+3. `committed_tail` 按 `sid` 去重，新增句追加换行。
+4. 空 `composing.text` 保留上一帧 partial。
+5. `endedSeq` 记录。
 
 **Broker 集成测试 7 passed**（5 个用例 + `initTestCase/cleanupTestCase`）：
 

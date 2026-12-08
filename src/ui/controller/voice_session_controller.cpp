@@ -1,11 +1,10 @@
 #include "voice_session_controller.h"
 
+#include "session_snapshot.h"
+
 #include <QDateTime>
 #include <QDebug>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QPointer>
 #include <QTimer>
 
@@ -76,7 +75,12 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
 
     if (m_backend) {
         connect(m_backend, &VoiceBackend::snapshotObject,
-                this, [this](const QJsonObject &root) { applySnapshot(root); });
+                this, [this](const QJsonObject &root) {
+                    const SnapshotFrame frame = decodeSnapshot(root);
+                    if (frame.valid) {
+                        applySnapshot(frame);
+                    }
+                });
         connect(m_backend, &VoiceBackend::snapshotJson,
                 this, &VoiceSessionController::onSnapshotJson);
         connect(m_backend, &VoiceBackend::backendError,
@@ -636,13 +640,13 @@ void VoiceSessionController::onCancelTimeout()
 
 void VoiceSessionController::onSnapshotJson(const QString &json)
 {
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        onBackendError(1010, QStringLiteral("快照 JSON 解析失败: %1").arg(parseError.errorString()));
+    QString parseError;
+    const SnapshotFrame frame = decodeSnapshotJson(json, &parseError);
+    if (!frame.valid) {
+        onBackendError(1010, QStringLiteral("快照 JSON 解析失败: %1").arg(parseError));
         return;
     }
-    applySnapshot(doc.object());
+    applySnapshot(frame);
 }
 
 void VoiceSessionController::onBackendError(int code, const QString &detail)
@@ -811,9 +815,7 @@ void VoiceSessionController::clearSessionText()
     m_finalText.clear();
     m_level = 0;
     m_elapsedMs = 0;
-    m_lastSeq = -1;
-    m_endedSeq = 0;
-    m_committedById.clear();
+    m_snapshotText.reset();
     m_finished = false;
     emit partialChanged();
     emit finalTextChanged();
@@ -874,17 +876,13 @@ void VoiceSessionController::failSession(int code,
     }
 }
 
-void VoiceSessionController::applySnapshot(const QJsonObject &root)
+void VoiceSessionController::applySnapshot(const SnapshotFrame &frame)
 {
-    const int seq = root.value(QStringLiteral("seq")).toInt(-1);
-    if (seq >= 0) {
-        if (seq <= m_lastSeq) {
-            return;
-        }
-        m_lastSeq = seq;
+    if (!m_snapshotText.acceptSequence(frame.seq)) {
+        return;
     }
 
-    const QString asrState = root.value(QStringLiteral("state")).toString();
+    const QString asrState = frame.state;
     // Cancelling 是终端过渡态：旧任务的 finishing/streaming 不能把它拉回
     // Finalizing/Recording，更不能把已清掉的文本重新拼回来。
     if (m_state == SessionState::Cancelling) {
@@ -894,48 +892,26 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
         return;
     }
 
-    const int level = root.value(QStringLiteral("level")).toInt(0);
-    if (level != m_level) {
-        m_level = level;
+    if (frame.level != m_level) {
+        m_level = frame.level;
         emit levelChanged();
     }
 
-    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
-    if (!composing.isEmpty()) {
-        const QString text = composing.value(QStringLiteral("text")).toString();
-        if (!text.isEmpty() && text != m_partialText) {
-            if (m_partialText.isEmpty()) {
-                qInfo().noquote() << "voice-ui: evt first_partial" << QDateTime::currentMSecsSinceEpoch();
-            }
-            m_partialText = text;
-            emit partialChanged();
+    const SnapshotTextAccumulator::TextChange textChange = m_snapshotText.applyText(frame);
+    if (textChange.partialChanged) {
+        if (m_partialText.isEmpty()) {
+            qInfo().noquote() << "voice-ui: evt first_partial" << QDateTime::currentMSecsSinceEpoch();
         }
+        m_partialText = textChange.partialText;
+        emit partialChanged();
     }
-
-    const QJsonArray tail = root.value(QStringLiteral("committed_tail")).toArray();
-    for (const QJsonValue &value : tail) {
-        const QJsonObject sentence = value.toObject();
-        const int sid = sentence.value(QStringLiteral("sid")).toInt(0);
-        const QString text = sentence.value(QStringLiteral("text")).toString();
-        if (sid <= 0 || text.isEmpty() || m_committedById.contains(sid)) {
-            continue;
-        }
-        m_committedById.insert(sid, text);
-        if (!m_finalText.isEmpty() && !m_finalText.endsWith(QLatin1Char('\n'))) {
-            m_finalText += QLatin1Char('\n');
-        }
-        m_finalText += text;
+    if (textChange.finalChanged) {
+        m_finalText = textChange.finalText;
         emit finalTextChanged();
     }
 
-    const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
-    if (endedSeq > 0) {
-        m_endedSeq = endedSeq;
-    }
-
-    const QJsonObject lastError = root.value(QStringLiteral("last_error")).toObject();
-    const int errorCode = lastError.value(QStringLiteral("code")).toInt(0);
-    const QString errorMessage = lastError.value(QStringLiteral("msg")).toString();
+    const int errorCode = frame.errorCode;
+    const QString errorMessage = frame.errorMessage;
 
     if (asrState == QStringLiteral("starting")) {
         return;
@@ -982,7 +958,7 @@ void VoiceSessionController::applySnapshot(const QJsonObject &root)
             finishCancel();
             return;
         }
-        if (m_state == SessionState::Finalizing || m_endedSeq > 0) {
+        if (m_state == SessionState::Finalizing || m_snapshotText.endedSeq() > 0) {
             finishSession();
         } else if (m_state == SessionState::Arming && !m_sessionActive) {
             setState(SessionState::Idle);

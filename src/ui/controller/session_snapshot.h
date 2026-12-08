@@ -1,0 +1,72 @@
+#ifndef VOICE_UI_SESSION_SNAPSHOT_H
+#define VOICE_UI_SESSION_SNAPSHOT_H
+
+#include <QHash>
+#include <QJsonObject>
+#include <QString>
+#include <QVector>
+
+namespace voice::ui {
+
+/**
+ * 一帧 ASR 快照的只读视图。
+ *
+ * 解析从 VoiceSessionController 拆出：Controller 不再直接读 JSON 字段，
+ * 只消费这个结构并驱动状态机。这样快照格式变化只影响解码器。
+ */
+struct CommittedSentence {
+    int sid = 0;
+    QString text;
+};
+
+struct SnapshotFrame {
+    bool valid = false;
+    int seq = -1;
+    QString state;
+    int level = 0;
+    QString composingText;
+    int endedSeq = 0;
+    int errorCode = 0;
+    QString errorMessage;
+    QVector<CommittedSentence> committedTail;
+};
+
+SnapshotFrame decodeSnapshot(const QJsonObject &root);
+SnapshotFrame decodeSnapshotJson(const QString &json, QString *error = nullptr);
+
+/**
+ * 快照文本累积器：seq 去重、composing 更新、committed_tail 按 sid 去重追加。
+ *
+ * 它只维护文本和 endedSeq，不碰会话状态、定时器或交付。
+ */
+class SnapshotTextAccumulator {
+public:
+    struct TextChange {
+        bool partialChanged = false;
+        bool finalChanged = false;
+        QString partialText;
+        QString finalText;
+    };
+
+    // 返回 false 表示 seq 比已应用的旧，整帧应丢弃。
+    bool acceptSequence(int seq);
+    // 调用前必须先 acceptSequence；这里只更新 composing/committed/endedSeq。
+    TextChange applyText(const SnapshotFrame &frame);
+    void reset();
+
+    QString partialText() const { return m_partialText; }
+    QString finalText() const { return m_finalText; }
+    int endedSeq() const { return m_endedSeq; }
+    int lastSeq() const { return m_lastSeq; }
+
+private:
+    int m_lastSeq = -1;
+    int m_endedSeq = 0;
+    QString m_partialText;
+    QString m_finalText;
+    QHash<int, QString> m_committedById;
+};
+
+} // namespace voice::ui
+
+#endif // VOICE_UI_SESSION_SNAPSHOT_H

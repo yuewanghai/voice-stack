@@ -1,12 +1,12 @@
 #ifndef VOICE_UI_VOICE_SESSION_CONTROLLER_H
 #define VOICE_UI_VOICE_SESSION_CONTROLLER_H
 
+#include "session_snapshot.h"
 #include "text_delivery.h"
 #include "ui_contract.h"
 #include "voice_backend.h"
 
 #include <QHash>
-#include <QJsonObject>
 #include <QObject>
 #include <QTimer>
 #include <QVector>
@@ -117,7 +117,7 @@ private:
     void startSession(bool overlap = false);
     void beginSplit(qint64 eventMonoMs);
     void discardRapidSession();
-    void applySnapshot(const QJsonObject &root);
+    void applySnapshot(const SnapshotFrame &frame);
     void finishSession();
     void deliverFinal();
     void handleDelivery(const DeliveryResult &result);
@@ -159,11 +159,8 @@ private:
     void settleAndMaybeRestart();
     void clearRestartPending();
 
-    qint64 m_lastSeq = -1;
-    QHash<int, QString> m_committedById;
-    int m_endedSeq = 0;
-    bool m_finished = false;
-    // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
+    SnapshotTextAccumulator m_snapshotText;
+    bool m_finished = false;    // UI 已经请求后端启动、尚未 end/cancel。用于区分“首帧 idle 快照”和“会话真的结束”。
     bool m_sessionActive = false;
     // Cancelling 期间用户又按了 F8：等 idle 后直接开新会话，而不是把这次按键丢掉。
     bool m_restartPending = false;

@@ -8,6 +8,12 @@
 - `snapshotObject(QJsonObject)` 保留给真实后端；`snapshotJson` 保留给 Mock/兼容后端；两路信号共用 `applySnapshot`，按 `seq` 去重。
 - 回归：UI CTest 2/2 passed（`voice-ui-tests`、`voice-ui-broker-tests`），新增对象快照通道用例 `objectSnapshotPathDeliversOnce`。
 
+### Controller 拆出快照解码与文本累积
+- 新增 `session_snapshot.*`：`SnapshotFrame` 承载一帧只读字段，`SnapshotTextAccumulator` 负责 `seq` 去重、`composing` 更新、`committed_tail` 按 `sid` 去重追加和 `endedSeq`。
+- `VoiceSessionController` 不再直接读 `seq/composing/committed_tail/last_error`，`applySnapshot(const SnapshotFrame &)` 只消费结构并驱动状态机；`snapshotJson` 通道的解析也走 `decodeSnapshotJson()`。
+- 新增 `voice-ui-snapshot-tests`：覆盖字段解码、旧 `seq` 丢弃、`sid` 去重、空 `composing` 保留旧 partial、`endedSeq` 记录。
+- 回归：UI 3 组测试全过（`voice-ui-tests`、`voice-ui-broker-tests`、`voice-ui-snapshot-tests`）。
+
 ### 采集 pre-roll 自适应裁切
 - `preroll_ms` 改为 64 ms 网格；不再“全静音发 0、有语音整段 256 ms”，改为按 16 ms 子窗选“结束点距按键 ≤64 ms”的连续语音后缀。
 - 噪声底取按键前约 1 s 的 20 分位，门限为底噪 +9.5 dB / +5 dB，并保留绝对下限；峰值路径用于接住短促辅音。

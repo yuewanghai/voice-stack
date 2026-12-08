@@ -111,7 +111,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 </tr>
 <tr>
 <td>契约测试</td>
-<td>QtTest 42 passed（UI 35 + broker 7）</td>
+<td>QtTest 49 passed（UI 35 + broker 7 + snapshot 7）</td>
 <td><code>src/ui/tests/ui_contract_test.cpp</code>、<code>broker_test.cpp</code></td>
 </tr>
 </tbody>
@@ -119,7 +119,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <p>已做的验证：</p>
 <ul>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code> 通过。</li>
-<li><code>ctest --test-dir build/ui --output-on-failure</code>：2/2 passed（UI 17 + broker 7）。</li>
+<li><code>ctest --test-dir build/ui --output-on-failure</code>：3/3 passed（UI 35 + broker 7 + snapshot 7）。</li>
 <li><code>QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --demo</code> 可加载 QML，无 QML 绑定错误。</li>
 <li><code>voicebroker</code> addon 在 Fcitx5 5.1.12 中加载，<code>voicebroker: connected to voice-stack UI</code>。</li>
 <li>真实链路验证：<code>voice-ui --broker</code> + Fcitx5 addon + <code>zenity --entry</code>，按 F8 后目标输入框收到 <code>你好，这是语音输入的测试文本。</code>，addon 日志记录 <code>commitString</code> 已发送。</li>
@@ -857,6 +857,14 @@ signals:
   void deliveryEvent(const QString &amp;outcome, const QString &amp;detail);
 </code></pre>
 <p>非 QML 的 C++ 接口：<code>setTargetTicket(TargetTicket)</code>、<code>sessionState()</code>、<code>targetTicket()</code>、<code>lastDelivery()</code>。它们给 addon/测试用，不暴露给 QML。</p>
+<h3 id="71">7.1 快照解码与文本累积</h3>
+<p><code>VoiceSessionController</code> 不再直接读 ASR 快照 JSON。<code>session_snapshot.*</code> 提供两层纯逻辑：</p>
+<ul>
+<li><code>SnapshotFrame decodeSnapshot(const QJsonObject &amp;)</code>：把 <code>seq/state/level/composing/committed_tail/ended_seq/last_error</code> 解成只读结构；<code>decodeSnapshotJson()</code> 只给 Mock/兼容后端的 JSON 通道用。</li>
+<li><code>SnapshotTextAccumulator</code>：负责 <code>seq</code> 去重、<code>composing.text</code> 更新、<code>committed_tail</code> 按 <code>sid</code> 去重追加，以及 <code>endedSeq</code>。它不碰会话状态、定时器或文本交付。</li>
+</ul>
+<p>Controller 的 <code>applySnapshot(const SnapshotFrame &amp;)</code> 只消费结构：先 <code>acceptSequence()</code> 做代际过滤，再处理 <code>Cancelling</code> 终端态，之后 <code>applyText()</code> 拿增量并更新 <code>partialText/finalText</code>，最后按 <code>state</code> 驱动 Arming/Recording/Finalizing/Error。这样快照格式变化只影响解码器，Controller 的状态机边界更清楚。</p>
+<p><code>voice-ui-snapshot-tests</code> 单独覆盖解码、旧 <code>seq</code> 丢弃、<code>sid</code> 去重、空 <code>composing</code> 保留旧 partial、<code>endedSeq</code> 记录。</p>
 <h2 id="8">8. 后端与测试</h2>
 <h3 id="81-mockbackend">8.1 MockBackend</h3>
 <p><code>MockBackend</code> 产生与真实快照同形的 JSON，并记录调用顺序：</p>
@@ -880,7 +888,7 @@ signals:
 </ul>
 <p><code>--broker</code> 与 <code>--real</code> 可以同时使用：ASR/capture 走真实 C ABI，文本交付走 <code>BrokerTextDelivery</code>。本机已验证 Mock ASR + 真实 Fcitx5 commit，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用虚拟麦克风而不是物理麦克风，桌面焦点由测试脚本守护。</p>
 <h3 id="84">8.4 测试</h3>
-<p><code>ctest</code> 输出 2/2 passed；QtTest 合计 42 passed：</p>
+<p><code>ctest</code> 输出 3/3 passed；QtTest 合计 49 passed：</p>
 <p><strong>UI 契约测试 35 passed</strong>（含 <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
 <li><code>begin</code> 先于 <code>start</code>、<code>end</code> 先于 <code>stop</code>。</li>
@@ -899,6 +907,14 @@ signals:
 <li>Cancelling 期间松手，idle 后不凭空开会话。</li>
 <li>commit 在途时取消被忽略。</li>
 <li>真实后端的对象快照通道 <code>snapshotObject</code> 能完成一次正常会话交付（<code>objectSnapshotPathDeliversOnce</code>）。</li>
+<p><strong>Snapshot 解码测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
+<ol>
+<li><code>seq/state/level/composing/committed_tail/ended_seq/last_error</code> 字段解码。</li>
+<li>旧 <code>seq</code> 整帧丢弃。</li>
+<li><code>committed_tail</code> 按 <code>sid</code> 去重，新增句追加换行。</li>
+<li>空 <code>composing.text</code> 保留上一帧 partial。</li>
+<li><code>endedSeq</code> 记录。</li>
+</ol>
 </ol>
 <p><strong>Broker 集成测试 7 passed</strong>（5 个用例 + <code>initTestCase/cleanupTestCase</code>）：</p>
 <ol>
