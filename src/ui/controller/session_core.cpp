@@ -1066,6 +1066,7 @@ void SessionCore::handleDelivery(const DeliveryResult &result)
     m_lastDelivery = result;
     m_deliveryOutcome = outcomeName(result.outcome);
     m_deliveryDetail = result.detail;
+    qInfo().noquote() << "voice-ui: delivery" << m_deliveryOutcome << m_deliveryDetail;
     publishUiState();
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
 

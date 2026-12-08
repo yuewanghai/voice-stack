@@ -315,7 +315,10 @@ private:
         QString detail;
 
         InputContext *context = m_context.get();
-        if (!context || !context->hasFocus()) {
+        if (qgetenv("VOICE_BROKER_FORCE_COMMIT_UNAVAILABLE") == "1") {
+            outcome = QStringLiteral("TargetUnavailable");
+            detail = QStringLiteral("测试注入：强制 commit 失败");
+        } else if (!context || !context->hasFocus()) {
             outcome = QStringLiteral("TargetUnavailable");
             detail = QStringLiteral("目标输入框已失焦");
         } else if (ticketId != m_ticketId || focusEpoch != m_focusEpoch) {
@@ -503,7 +506,8 @@ private:
         ensureTicket();
         FCITX_INFO() << "voicebroker: F8 press"
                      << "pid=" << m_targetPid
-                     << "window=" << m_targetWindowId.toStdString();
+                     << "window=" << m_targetWindowId.toStdString()
+                     << "sensitive=" << (isSensitive() ? 1 : 0);
 
         QJsonObject press;
         press.insert(QStringLiteral("type"), QStringLiteral("press"));
@@ -660,6 +664,13 @@ private:
         m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
     }
 
+    bool isSensitive() const
+    {
+        InputContext *context = m_context.get();
+        return context
+               && context->capabilityFlags().test(fcitx::CapabilityFlag::PasswordOrSensitive);
+    }
+
     QJsonObject ticketJson() const
     {
         InputContext *context = m_context.get();
@@ -671,10 +682,7 @@ private:
         ticket.insert(QStringLiteral("pid"), static_cast<double>(m_targetPid));
         ticket.insert(QStringLiteral("window_id"), m_targetWindowId);
         ticket.insert(QStringLiteral("focus_epoch"), static_cast<double>(m_focusEpoch));
-        ticket.insert(QStringLiteral("sensitive"),
-                      context
-                          && context->capabilityFlags().test(
-                              fcitx::CapabilityFlag::PasswordOrSensitive));
+        ticket.insert(QStringLiteral("sensitive"), isSensitive());
         ticket.insert(QStringLiteral("created_at"),
                       m_ticketCreatedAt.toString(Qt::ISODateWithMs));
         ticket.insert(QStringLiteral("expires_at"),

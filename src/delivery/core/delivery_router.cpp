@@ -1,6 +1,7 @@
 #include "delivery_router.h"
 
 #include <QDateTime>
+#include <QDebug>
 #include <QPointer>
 
 #include <algorithm>
@@ -218,6 +219,8 @@ void DeliveryRouter::handleAttemptResult(const std::shared_ptr<RequestState> &st
     if (normalized.text.isEmpty()) {
         normalized.text = state->text;
     }
+    qInfo().noquote() << "voice-delivery: attempt" << m_lastSinkName
+                      << static_cast<int>(normalized.outcome) << normalized.detail;
 
     switch (normalized.outcome) {
     case Outcome::Inserted:

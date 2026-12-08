@@ -39,6 +39,9 @@ using GObjectRefFn = void *(*)(void *);
 using GObjectUnrefFn = void (*)(void *);
 using GErrorFreeFn = void (*)(GError *);
 
+// AtspiStateType 的实际值：EDITABLE=7，FOCUSABLE=11，FOCUSED=12。
+// 已在 GTK4 zenity 的 text 节点上用 libatspi 直接验证：可编辑节点状态为
+// [7, 11, 12]；按钮通常只有 [11]，因此 12 才表示 focused。
 constexpr GInt kStateEditable = 7;
 constexpr GInt kStateFocused = 12;
 
@@ -236,7 +239,9 @@ private:
         const Guint pid = m_getProcessId(node, &error);
         clearError(error);
         error = nullptr;
-        if (pid != 0 && targetPid != 0 && pid != targetPid) {
+        // 根 desktop 节点的 pid 是 at-spi2-registryd，不是目标进程；
+        // 只能在 depth>0 的 application 节点上做 pid 剪枝，否则整棵树都遍历不到。
+        if (depth > 0 && pid != 0 && targetPid != 0 && pid != targetPid) {
             return {};
         }
 

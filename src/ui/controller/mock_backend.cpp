@@ -1,5 +1,6 @@
 #include "mock_backend.h"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,6 +16,13 @@ const char *kPartials[] = {
     "你好，这是语音输入",
     "你好，这是语音输入的测试文本",
 };
+
+QString finalTextOverride()
+{
+    const QByteArray override = qgetenv("VOICE_MOCK_FINAL_TEXT");
+    return override.isEmpty() ? QString::fromUtf8(kFinalText)
+                              : QString::fromUtf8(override);
+}
 } // namespace
 
 MockBackend::MockBackend(QObject *parent)
@@ -294,7 +302,7 @@ void MockBackend::finishToIdle()
 {
     m_partialTimer.stop();
     m_ending = false;
-    publish(QStringLiteral("idle"), QString(), QString::fromUtf8(kFinalText), 1, 1);
+    publish(QStringLiteral("idle"), QString(), finalTextOverride(), 1, 1);
 }
 
 } // namespace voice::ui

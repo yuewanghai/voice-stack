@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>交付链路补充验收</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>交付链路补充验收</h1>
+  <div class="sub">AT-SPI / Compositor / 敏感输入框 / 系统级加载</div>
+  <div class="tags"><span class="tag">验收</span><span class="tag">Fcitx5</span><span class="tag">交付</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="fcitx5">Fcitx5 交付链路补充验收报告</h1>
+<p>日期：2026-12-08<br>
+环境：Deepin 25 / X11 / Fcitx5 5.1.12 / Qt 6.8.0<br>
+范围：AT-SPI、Compositor、真实 TargetUnavailable、敏感输入框、系统级 addon 加载</p>
+<h2 id="_1">结论</h2>
+<p>除 GTK4 密码框外，已实现的交付路径均完成真实验收。AT-SPI、Compositor、剪贴板兜底和 Qt6 密码框阻断都有目标侧回读证据，不是只看 UI 日志。系统级 addon 的“无环境变量加载”机制已跑通，但当前系统目录里的 <code>libvoicebroker.so</code> 还是旧二进制，需要用 <code>--system</code> 脚本更新到本轮构建。</p>
+<h2 id="_2">验收矩阵</h2>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>结果</th>
+<th>证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AT-SPI 真实注入</td>
+<td>通过</td>
+<td>UI <code>delivery Inserted AT-SPI 光标处插入</code>；目标剪贴板回读 <code>你好，这是语音输入的测试文本。</code></td>
+</tr>
+<tr>
+<td>Compositor 真实注入</td>
+<td>通过</td>
+<td>UI <code>delivery Inserted xdotool type 完成</code>；目标文件回读 <code>hello voice delivery</code></td>
+</tr>
+<tr>
+<td>真实 Fcitx5 commit 失败 → 剪贴板</td>
+<td>通过</td>
+<td>addon 强制 <code>TargetUnavailable</code>；UI <code>ProtocolSink 3 → ClipboardSink 2 → CopiedFallback</code>；剪贴板回读完整文本</td>
+</tr>
+<tr>
+<td>Qt6 密码框敏感阻断</td>
+<td>通过</td>
+<td>addon <code>sensitive=1</code>；UI <code>SensitiveBlocked</code>；无 <code>committed</code>；剪贴板仍为 <code>SENTINEL</code></td>
+</tr>
+<tr>
+<td>假 ticket 敏感阻断</td>
+<td>通过</td>
+<td><code>commit_count=0</code>；UI <code>SensitiveBlocked</code></td>
+</tr>
+<tr>
+<td>GTK4 <code>zenity --password</code></td>
+<td>失败</td>
+<td>addon <code>sensitive=0</code>，随后 <code>committed15chars</code>，文本被写入密码框</td>
+</tr>
+<tr>
+<td>系统级 addon 无环境变量加载</td>
+<td>机制通过</td>
+<td>不带 <code>FCITX_ADDON_DIRS</code> 启动，<code>Loaded addon voicebroker</code> + <code>connected</code> + F8 <code>committed15chars</code></td>
+</tr>
+<tr>
+<td>全量回归</td>
+<td>通过</td>
+<td><code>ctest</code> 11/11，17.85 s</td>
+</tr>
+</tbody>
+</table>
+<h2 id="gtk4">关键发现：GTK4 密码框未上报敏感</h2>
+<p>同一套 addon 和 UI：</p>
+<ul>
+<li>Qt6 <code>QLineEdit::Password</code>：<code>sensitive=1</code>，<code>SensitiveBlocked</code>，剪贴板未被污染。</li>
+<li>GTK4 <code>zenity --password</code>：<code>sensitive=0</code>，<code>committed15chars</code>，文本实际进入密码框。</li>
+</ul>
+<p>进一步检查：</p>
+<ul>
+<li><code>zenity</code> 4.0.2 链接的是 <code>libgtk-4.so.1</code>。</li>
+<li>Fcitx5 GTK4 前端模块存在 <code>gtk_text_get_visibility</code>、<code>notify::input-purpose</code>、<code>fcitx_g_client_set_capability</code> 相关符号，但在这个密码框上没有把 <code>PasswordOrSensitive</code> 传到 addon。</li>
+<li>AT-SPI 侧普通输入框和密码框的 <code>role</code> 都是 <code>text</code>（枚举 61），默认文本属性也没有可用的 password 标记，不能靠 AT-SPI 属性可靠补救。</li>
+</ul>
+<p>结论：这是 Fcitx5 GTK4 前端的敏感能力缺口，不是 <code>BrokerTextDelivery</code> / <code>DeliveryRouter</code> 的 <code>SensitiveBlocked</code> 逻辑问题。Qt5/Qt6 路径已阻断；GTK4 路径目前无法保证。</p>
+<h2 id="_3">系统级安装</h2>
+<p><code>tools/install_fcitx_addon.sh</code> 已增加 <code>--system</code>：</p>
+<pre><code class="language-bash">./tools/install_fcitx_addon.sh --system
+fcitx5-remote -e
+sleep 2
+fcitx5 -r -d
+</code></pre>
+<p>写入：</p>
+<ul>
+<li><code>/usr/lib/x86_64-linux-gnu/fcitx5/libvoicebroker.so</code></li>
+<li><code>/usr/share/fcitx5/addon/voicebroker.conf</code></li>
+</ul>
+<p>系统级安装后不需要 <code>FCITX_ADDON_DIRS</code>，所有用户可用。本次已用<strong>现有</strong>系统级 addon 验证加载和 F8 提交；但系统文件 sha256 为 <code>46debbf...</code>，本轮构建为 <code>786ce44...</code>，需要用 <code>--system</code> 更新，更新动作需要 root 授权，当前 agent shell 被 <code>NoNewPrivs</code> 限制，无法直接 sudo。</p>
+<h2 id="_4">当前边界</h2>
+<ul>
+<li>Wayland/libei/Portal 注入未验收：当前是 X11 会话；Compositor 在 <code>XDG_SESSION_TYPE=wayland</code> 时直接不可用。</li>
+<li><code>voice-triggerd</code> 全局触发未实现。</li>
+<li>AT-SPI 依赖 <code>org.a11y.Bus</code>；当前桌面可用，但无可访问性总线的精简桌面需要降级。</li>
+<li>真实 <code>TargetUnavailable</code> 本次由 addon 环境开关强制触发，不是“目标窗口在 commit 前被销毁”的有机场景；链路本身是真实 addon → 真实 UI → 真实剪贴板。</li>
+<li>GTK4 密码框敏感缺口未修复，建议单独立项，优先评估 Fcitx5 GTK4 前端补丁或独立的敏感目标探测。</li>
+</ul>
+<h2 id="_5">建议下一步</h2>
+<ol>
+<li>用 <code>--system</code> 更新系统 addon，并检查 <code>sha256</code> 与 <code>build/ui/libvoicebroker.so</code> 一致。</li>
+<li>决定 GTK4 密码框缺口是否在本项目内修：可选“补 Fcitx5 GTK4 前端”或“接受为已知限制并在 UI 提示”。</li>
+<li>Wayland 验收需要真实 Wayland 会话；在此之前不要把 Wayland 标为已支持。</li>
+</ol>
+</section></main></body></html>

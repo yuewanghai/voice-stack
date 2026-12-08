@@ -81,7 +81,20 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 - `--real` 只替换 ASR/capture；文本交付由 `--broker` 决定。两者都开才是“真实 ASR + 真实 commit”。
 - 若只要 mock 构建：`cmake -S src/ui -B build/ui-mock -DVOICE_UI_WITH_REAL_BACKEND=OFF`。
 
-### 安装 addon（本机测试）
+### 安装 addon
+
+系统级安装（推荐，所有用户可用，不需要环境变量）：
+
+```bash
+./tools/install_fcitx_addon.sh --system
+fcitx5-remote -e
+sleep 2
+fcitx5 -r -d
+```
+
+脚本会通过 `sudo` 写入 `/usr/lib/x86_64-linux-gnu/fcitx5` 和 `/usr/share/fcitx5/addon`，并备份旧 `.so`。
+
+用户级安装（只对当前用户可见）：
 
 ```bash
 ./tools/install_fcitx_addon.sh
@@ -124,5 +137,8 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - `m_deliveryInFlight` 时不接受取消：commit 已发出，不能撤回目标框里已写入的文字。
 - `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 因设置页未实现，暂显示“知道了”。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。
+- X11 下 `pid/window_id` 已接通；AT-SPI 在真实桌面上已完成注入验收，但仍默认关闭，需显式 `VOICE_DELIVERY_ENABLE_ATSPI=1`。
+- Compositor 仅在 `VOICE_DELIVERY_ENABLE_COMPOSITOR=1`、X11、`xdotool`、纯 ASCII 时启用；真实 Qt 目标已验收。
+- 已知缺口：Fcitx5 GTK4 前端（如 `zenity --password`）不会上报 `PasswordOrSensitive`，addon 看到 `sensitive=0`，目前无法保证这类 GTK4 密码框被阻断；Qt5/Qt6 密码框会上报 `sensitive=1`。这属于前端能力缺口，不是交付路由的 `SensitiveBlocked` 逻辑问题。
 
-未实现：AT-SPI 真实桌面验收、Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、设置页、每会话 nonce。X11 的 `pid`/`window_id` 已接通；AT-SPI 仍是可选后端，默认关闭。详见 `docs/modules/ui.md`。
+未实现/未验收：Wayland/libei/Portal 注入、`voice-triggerd` 全局触发、设置页、每会话 nonce、GTK4 密码框敏感检测。X11、AT-SPI、Compositor、剪贴板兜底与 Qt 密码框已验收；详见 `docs/reports/fcitx-delivery-acceptance-2026-12-08.md`。
