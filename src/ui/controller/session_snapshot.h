@@ -23,6 +23,9 @@ struct SnapshotFrame {
     bool valid = false;
     int seq = -1;
     QString state;
+    // ASR 只在状态变化帧和心跳帧里带 level；纯文本帧没有这个字段。
+    // 解析时必须区分“没有 level”和“level=0”，否则文本帧会把电平清零。
+    bool hasLevel = false;
     int level = 0;
     QString composingText;
     int endedSeq = 0;

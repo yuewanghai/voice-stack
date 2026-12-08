@@ -13,7 +13,10 @@ SnapshotFrame decodeSnapshot(const QJsonObject &root)
     frame.valid = true;
     frame.seq = root.value(QStringLiteral("seq")).toInt(-1);
     frame.state = root.value(QStringLiteral("state")).toString();
-    frame.level = root.value(QStringLiteral("level")).toInt(0);
+    if (root.contains(QStringLiteral("level"))) {
+        frame.hasLevel = true;
+        frame.level = root.value(QStringLiteral("level")).toInt(0);
+    }
     frame.endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
 
     const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();

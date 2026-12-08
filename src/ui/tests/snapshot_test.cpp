@@ -12,6 +12,7 @@ class SessionSnapshotTest : public QObject {
 
 private slots:
     void decodeFields();
+    void missingLevelIsDistinctFromZero();
     void rejectsStaleSequence();
     void dedupesCommittedSid();
     void keepsPartialWhenComposingEmpty();
@@ -47,6 +48,7 @@ void SessionSnapshotTest::decodeFields()
     QVERIFY(frame.valid);
     QCOMPARE(frame.seq, 42);
     QCOMPARE(frame.state, QStringLiteral("streaming"));
+    QVERIFY(frame.hasLevel);
     QCOMPARE(frame.level, 7);
     QCOMPARE(frame.composingText, QStringLiteral("正在识别"));
     QCOMPARE(frame.endedSeq, 3);
@@ -55,6 +57,23 @@ void SessionSnapshotTest::decodeFields()
     QCOMPARE(frame.committedTail.size(), 1);
     QCOMPARE(frame.committedTail.first().sid, 12);
     QCOMPARE(frame.committedTail.first().text, QStringLiteral("第一句"));
+}
+
+void SessionSnapshotTest::missingLevelIsDistinctFromZero()
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("seq"), 43);
+    root.insert(QStringLiteral("state"), QStringLiteral("streaming"));
+    root.insert(QStringLiteral("level"), 0);
+    SnapshotFrame zero = decodeSnapshot(root);
+    QVERIFY(zero.hasLevel);
+    QCOMPARE(zero.level, 0);
+
+    root.remove(QStringLiteral("level"));
+    SnapshotFrame missing = decodeSnapshot(root);
+    QVERIFY(missing.valid);
+    QVERIFY(!missing.hasLevel);
+    QCOMPARE(missing.level, 0);
 }
 
 void SessionSnapshotTest::rejectsStaleSequence()

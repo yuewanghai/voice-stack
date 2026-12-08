@@ -936,7 +936,7 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
         return;
     }
 
-    if (frame.level != m_level) {
+    if (frame.hasLevel && frame.level != m_level) {
         m_level = frame.level;
         publishUiState();
     }
