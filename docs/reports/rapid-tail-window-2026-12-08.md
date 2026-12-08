@@ -2,7 +2,7 @@
 status: report
 version: 5.0.0-alpha.1
 date: 2026-12-08
-verified_commit: working-tree
+verified_commit: b297445
 scope: tail 观察窗、切分与 rapid 短按丢弃的实现与回归
 ---
 
