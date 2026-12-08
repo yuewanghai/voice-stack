@@ -4,20 +4,26 @@ set -euo pipefail
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack"
 CONFIG="$CONFIG_DIR/voice-ui.env"
 DEFAULT_ENDPOINT="wss://dashscope.aliyuncs.com/api-ws/v1/inference"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KEYRING="$SELF_DIR/voice-stack-keyring"
 
 usage() {
     cat <<'EOF'
 用法:
-  voice-stack-config             交互填写 API Key，写入 ~/.config/voice-stack/voice-ui.env
-  voice-stack-config --check     检查配置是否存在且 Key 非空
+  voice-stack-config             交互填写 API Key，优先写入系统密钥环
+  voice-stack-config --check     检查密钥环或本地配置中是否有 Key
   voice-stack-config --key-stdin 从标准输入读取 Key，适合脚本/安装向导
   voice-stack-config --show-path 只打印配置文件路径
 
-配置文件权限为 600。不要把它提交到仓库。
+密钥环不可用时回退到 ~/.config/voice-stack/voice-ui.env（权限 600）。
+不要把它提交到仓库。
 EOF
 }
 
 key_valid() {
+    if [[ -x "$KEYRING" ]] && "$KEYRING" has >/dev/null 2>&1; then
+        return 0
+    fi
     [[ -r "$CONFIG" ]] || return 1
     local value
     value="$(sed -n 's/^DASHSCOPE_API_KEY=//p' "$CONFIG" | tail -1)"
@@ -39,9 +45,19 @@ write_key() {
     mkdir -p "$CONFIG_DIR"
     chmod 700 "$CONFIG_DIR"
     umask 077
-    printf 'DASHSCOPE_API_KEY=%s\nQWEN_ASR_ENDPOINT=%s\n' "$key" "$endpoint" > "$CONFIG"
+    local stored_in_keyring=0
+    if [[ -x "$KEYRING" ]] && printf '%s' "$key" | "$KEYRING" set >/dev/null 2>&1; then
+        stored_in_keyring=1
+        printf 'DASHSCOPE_API_KEY=\nQWEN_ASR_ENDPOINT=%s\n' "$endpoint" > "$CONFIG"
+    else
+        printf 'DASHSCOPE_API_KEY=%s\nQWEN_ASR_ENDPOINT=%s\n' "$key" "$endpoint" > "$CONFIG"
+    fi
     chmod 600 "$CONFIG"
-    echo "已写入: $CONFIG"
+    if [[ "$stored_in_keyring" -eq 1 ]]; then
+        echo "已写入系统密钥环: $CONFIG"
+    else
+        echo "已写入: $CONFIG（密钥环不可用，已回退到本地文件）"
+    fi
 }
 
 restart_ui_if_available() {

@@ -121,11 +121,69 @@ Rectangle {
 
             SettingsCard {
                 heading: "语音服务"
-                hint: "API Key 仅保存在本机配置文件中，权限 600，不会写入日志或上传到其他位置。"
+                hint: "内置唯一识别模型，不提供 Endpoint 编辑。API Key 优先保存在系统密钥环；密钥环不可用时回退到权限 0600 的本地文件。"
 
                 Column {
                     width: parent.width
-                    spacing: 8
+                    spacing: 12
+
+                    Rectangle {
+                        width: parent.width
+                        height: 78
+                        radius: 10
+                        color: "#F7F9FC"
+                        border.width: 1
+                        border.color: "#E6E9EF"
+
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 3
+
+                            Text {
+                                text: "内置模型"
+                                color: root.muted
+                                font.pixelSize: 11
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: settingsController.modelName
+                                color: root.ink
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Row {
+                                width: parent.width
+                                spacing: 6
+
+                                Text {
+                                    text: "阿里云百炼 · 唯一内置，不支持切换"
+                                    color: root.muted
+                                    font.pixelSize: 11
+                                }
+
+                                Text {
+                                    id: modelLink
+                                    text: "打开控制台 ↗"
+                                    color: "#4D6BFE"
+                                    font.pixelSize: 11
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        anchors.margins: -4
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: Qt.openUrlExternally(settingsController.modelUrl)
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Text {
                         text: "API Key"
@@ -137,6 +195,7 @@ Rectangle {
                     SettingsField {
                         id: keyField
                         password: true
+                        showToggle: true
                         text: ""
                         placeholderText: settingsController.hasKey
                                          ? "已配置 " + settingsController.apiKeyMasked + "，留空不修改"
@@ -145,25 +204,17 @@ Rectangle {
 
                     Text {
                         width: parent.width
-                        text: "当前配置：" + settingsController.configPath
+                        text: "存储位置：" + settingsController.keyStorageLabel
+                        color: root.muted
+                        font.pixelSize: 11
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "配置文件：" + settingsController.configPath
                         color: root.muted
                         font.pixelSize: 11
                         elide: Text.ElideMiddle
-                    }
-
-                    Item { width: 1; height: 4 }
-
-                    Text {
-                        text: "Endpoint"
-                        color: root.ink
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    SettingsField {
-                        id: endpointField
-                        text: settingsController.endpoint
-                        placeholderText: "wss://dashscope.aliyuncs.com/api-ws/v1/inference"
                     }
                 }
             }
@@ -240,7 +291,7 @@ Rectangle {
                         label: "保存"
                         primary: false
                         onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text,
+                            if (settingsController.save(root.selectedTheme, keyField.text,
                                                         recordingHotkeyField.text, settingsHotkeyField.text))
                                 keyField.text = ""
                         }
@@ -250,7 +301,7 @@ Rectangle {
                         label: "保存并重启"
                         primary: true
                         onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text, endpointField.text,
+                            if (settingsController.save(root.selectedTheme, keyField.text,
                                                         recordingHotkeyField.text, settingsHotkeyField.text)) {
                                 keyField.text = ""
                                 settingsController.restartService()

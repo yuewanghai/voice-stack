@@ -102,7 +102,7 @@ int main(int argc, char *argv[])
         return 2;
     }
 
-    view.resize(680, 720);
+    view.resize(680, snapshotMode ? 980 : 720);
     if (!snapshotMode && activationServer.isListening()) {
         QObject::connect(&activationServer, &QLocalServer::newConnection, &app,
                          [&activationServer, &view]() {

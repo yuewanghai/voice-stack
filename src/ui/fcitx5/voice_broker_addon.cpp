@@ -394,7 +394,7 @@ private:
         } else {
             context->commitString(text.toStdString());
             outcome = QStringLiteral("Inserted");
-            detail = QStringLiteral("commitString 已发送");
+            detail = QStringLiteral("已插入");
             FCITX_INFO() << "voicebroker: committed" << text.size() << "chars";
             m_pressed = false;
         }

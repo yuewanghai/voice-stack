@@ -10,6 +10,7 @@ say() {
     [[ "$QUIET" -eq 1 ]] || printf '%s\n' "$*"
 }
 
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack/voice-ui.env"
 UID_NUM="$(id -u)"
 SOCKET="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM}/voice-stack-ui-$UID_NUM.sock"
@@ -67,15 +68,17 @@ else
     status_line "connection" "FAIL" "socket 没有已建立连接"
 fi
 
-# 5. 配置：只检查是否存在，不输出 Key
+# 5. 配置：只检查是否存在，不输出 Key。优先看系统密钥环。
 key_value=""
 if [[ -r "$CONFIG" ]]; then
     key_value="$(sed -n 's/^DASHSCOPE_API_KEY=//p' "$CONFIG" | tail -1)"
 fi
 if [[ -n "$key_value" ]]; then
     status_line "config" "OK" "$CONFIG"
+elif [[ -x "$SELF_DIR/voice-stack-keyring" ]]     && "$SELF_DIR/voice-stack-keyring" has >/dev/null 2>&1; then
+    status_line "config" "OK" "系统密钥环"
 else
-    status_line "config" "FAIL" "运行 voice-stack-config"
+    status_line "config" "FAIL" "运行 voice-stack-config 或打开设置"
 fi
 
 if command -v systemctl >/dev/null 2>&1 \

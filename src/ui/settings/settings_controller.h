@@ -11,7 +11,6 @@ class SettingsController : public QObject
     Q_OBJECT
 
     Q_PROPERTY(QString theme READ theme WRITE setTheme NOTIFY themeChanged)
-    Q_PROPERTY(QString endpoint READ endpoint WRITE setEndpoint NOTIFY endpointChanged)
     Q_PROPERTY(QString apiKeyMasked READ apiKeyMasked NOTIFY keyChanged)
     Q_PROPERTY(bool hasKey READ hasKey NOTIFY keyChanged)
     Q_PROPERTY(QString recordingHotkey READ recordingHotkey NOTIFY hotkeysChanged)
@@ -19,6 +18,9 @@ class SettingsController : public QObject
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString keyStorageLabel READ keyStorageLabel NOTIFY keyChanged)
+    Q_PROPERTY(QString modelName READ modelName CONSTANT)
+    Q_PROPERTY(QString modelUrl READ modelUrl CONSTANT)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
     Q_PROPERTY(QString settingsPath READ settingsPath CONSTANT)
 
@@ -28,11 +30,11 @@ public:
     QString theme() const { return m_theme; }
     void setTheme(const QString &theme);
 
-    QString endpoint() const { return m_endpoint; }
-    void setEndpoint(const QString &endpoint);
-
     QString apiKeyMasked() const { return m_apiKeyMasked; }
     bool hasKey() const { return m_hasKey; }
+    QString keyStorageLabel() const;
+    QString modelName() const;
+    QString modelUrl() const;
 
     QString recordingHotkey() const { return m_recordingHotkey; }
     QString settingsHotkey() const { return m_settingsHotkey; }
@@ -47,7 +49,6 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE bool save(const QString &theme,
                           const QString &apiKey,
-                          const QString &endpoint,
                           const QString &recordingHotkey,
                           const QString &settingsHotkey);
     Q_INVOKABLE void checkStatus();
@@ -55,7 +56,6 @@ public:
 
 signals:
     void themeChanged();
-    void endpointChanged();
     void keyChanged();
     void hotkeysChanged();
     void statusTextChanged();
@@ -79,6 +79,7 @@ private:
     QString m_theme = QStringLiteral("classic");
     QString m_endpoint;
     QString m_key;
+    QString m_keyStorage = QStringLiteral("env");
     QString m_apiKeyMasked;
     bool m_hasKey = false;
     QString m_recordingHotkey = QStringLiteral("F8");

@@ -7,6 +7,18 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick Widgets Test)
 
+option(VOICE_UI_WITH_KEYRING "使用 libsecret / Secret Service 保存 API Key" ON)
+set(VOICE_UI_HAVE_LIBSECRET 0)
+if(VOICE_UI_WITH_KEYRING)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
+        if(LIBSECRET_FOUND)
+            set(VOICE_UI_HAVE_LIBSECRET 1)
+        endif()
+    endif()
+endif()
+
 qt_standard_project_setup()
 # 本项目没有 .ui 文件；但 broker_protocol.h 里的 "ui_contract.h"
 # 会被 AUTOUIC 误判成 contract.ui 的 include。显式关闭 AUTOUIC。
@@ -56,10 +68,22 @@ target_include_directories(voice_ui_core PUBLIC
 )
 target_link_libraries(voice_ui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Network voice_delivery_core)
 
+add_library(voice_secret STATIC
+    secret/secret_store.cpp
+    secret/secret_store.h
+)
+target_include_directories(voice_secret PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/secret)
+target_link_libraries(voice_secret PUBLIC Qt6::Core)
+target_compile_definitions(voice_secret PUBLIC VOICE_UI_HAVE_LIBSECRET=${VOICE_UI_HAVE_LIBSECRET})
+if(VOICE_UI_HAVE_LIBSECRET)
+    target_link_libraries(voice_secret PUBLIC PkgConfig::LIBSECRET)
+endif()
+
 add_executable(voice-ui app/main.cpp app/tray_icon.cpp)
 target_include_directories(voice-ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(voice-ui PRIVATE
     voice_ui_core
+    voice_secret
     voice_delivery_core
     voice_delivery_qt
     Qt6::Qml
@@ -100,6 +124,7 @@ target_include_directories(voice-stack-settings PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/settings
 )
 target_link_libraries(voice-stack-settings PRIVATE
+    voice_secret
     Qt6::Core
     Qt6::Gui
     Qt6::Network
@@ -110,6 +135,10 @@ set_target_properties(voice-stack-settings PROPERTIES
     INSTALL_RPATH "$ORIGIN/../lib"
 )
 install(TARGETS voice-stack-settings RUNTIME DESTINATION bin COMPONENT ui)
+
+add_executable(voice-stack-keyring app/keyring_main.cpp)
+target_link_libraries(voice-stack-keyring PRIVATE voice_secret Qt6::Core)
+install(TARGETS voice-stack-keyring RUNTIME DESTINATION bin COMPONENT ui)
 
 qt_add_resources(voice-stack-settings "settings_qml"
     PREFIX "/"
@@ -124,7 +153,7 @@ qt_add_resources(voice-stack-settings "settings_qml"
 
 add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp)
 target_include_directories(voice-stack-settings-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/settings)
-target_link_libraries(voice-stack-settings-tests PRIVATE Qt6::Core Qt6::Test)
+target_link_libraries(voice-stack-settings-tests PRIVATE voice_secret Qt6::Core Qt6::Test)
 add_test(NAME voice-stack-settings-tests COMMAND voice-stack-settings-tests)
 
 add_executable(voice-ui-tests tests/ui_contract_test.cpp)

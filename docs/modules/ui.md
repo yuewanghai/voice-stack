@@ -475,7 +475,9 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 `partial` 三套主题共用 `TailText.qml`：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。
 
-**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、API Key/Endpoint 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
+**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、唯一内置模型卡片、API Key 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。语音服务不再暴露 Endpoint 编辑：模型固定为 `Qwen-Audio-3.1-ASR-Flash-Message`，旁边提供百炼控制台链接；底层仍保留 `QWEN_ASR_ENDPOINT` 覆盖能力，便于测试或私有网关。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
+
+**API Key 存储**：优先写入系统 Secret Service（libsecret），由 `voice-stack-keyring` CLI 与 Qt 设置后端共用同一 schema；密钥环不可用、未解锁或构建时未启用 libsecret 时，回退到权限 0600 的 `voice-ui.env`。设置页显示当前实际存储位置。迁移是惰性的：首次保存时把旧 env Key 写入密钥环并清空 env 中的 Key；`voice-stack-ui` 启动脚本在 env 为空时从密钥环读取，`voice-stack-status` 也会识别密钥环中的 Key。
 
 **常驻入口**：`voice-ui` 进程内只创建 `TrayIcon`，不再创建 `DesktopBadge` 或任何桌面浮动角标。托盘位于 Deepin dock 的折叠区，菜单提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置。它只做 `openSettings()` 的启动入口，不持有会话状态，也不是独立进程。设置窗口本身单实例，重复点击托盘不会堆出多个窗口。
 
@@ -615,7 +617,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 | Wayland 未验证 | layer-shell/全局热键行为未知 | X11 先验收；Wayland 单独立项 |
 | 真实 ASR + 真实 commit 只覆盖单一桌面 | 已在 X11 + Fcitx5 5.1.12 + 虚拟麦克风跑通一次；桌面焦点抢占、其他 toolkit/Wayland 未覆盖 | 独立 X session + 物理麦克风 + 多桌面矩阵复测 |
 | 端侧静音门控缺失 | 无语音 6 s 新增约 185 KB 上传；增加成本与隐私面 | 用户已决定 5.0 不做 VAD 门控；只保留旁路能量/静音观测，不切音频、不替代服务端降噪。若后续要做，先以只读指标验证收益 |
-| 设置 UI 仍缺输入设备枚举 | 主题/快捷键/Key/Endpoint/状态/重启已可用；麦克风设备选择仍需 CLI 或环境变量 | 在现有 `voice-stack-settings` 上追加设备枚举；快捷键冲突检测仍可加强（当前只拦同键与裸字母/数字） |
+| 设置 UI 仍缺输入设备枚举 | 主题/快捷键/Key/状态/重启已可用；麦克风设备选择仍需 CLI 或环境变量 | 在现有 `voice-stack-settings` 上追加设备枚举；快捷键冲突检测仍可加强（当前只拦同键与裸字母/数字） |
 | 焦点宽限只覆盖单一 X11 目标 | 多桌面/Wayland/不同 toolkit 的 FocusIn/Out 时序未验证 | 保持 400 ms；多桌面矩阵复测，必要时按 toolkit 调参 |
 | 断网/拔麦恢复只做了 1014 注入 | 1014 已能上报并热键重试；1006/1007 跨任务恢复、物理 DM30 热插拔未验收 | 断网 3 s、拔插 DM30、服务端 idle 三类注入；ASR 当前重连只恢复链路，不恢复旧 task |
 | 打包未定 | 宿主 addon 与 UI 进程分发方式未定 | 先原生包，再评估 Flatpak |
@@ -625,7 +627,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 ### 9.1 后续加固优先级
 
 1. **P0 断网恢复语义**：ASR 现有重连只恢复链路、不恢复旧 task；要明确“本次放弃/下次重开”，补 1006/1007 与物理 DM30 注入。
-2. **P1 设置页后续**：主题、快捷键、API Key、Endpoint、状态与重启已落地；输入设备枚举仍需补。
+2. **P1 设置页后续**：主题、快捷键、API Key/密钥环、唯一内置模型卡片、状态与重启已落地；输入设备枚举仍需补。
 3. **P1 热键冲突检测**：录音/设置快捷键已可配置；与 OpenLess、系统全局快捷键的跨应用冲突仍未探测。
 4. **P1 指标闭环**：首字延迟、尾字延迟、commit 成功率、丢帧/丢字节、租约续期次数。
 5. **P1 打包与守护**：addon 安装/卸载、用户级服务守护；UI 单实例已落地，剩余是分发和自启动。

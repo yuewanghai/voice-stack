@@ -52,6 +52,9 @@ Item {
     Connections {
         target: voiceController
         function onDeliveryEvent(outcome, detail) {
+            // 成功插入是常态，不再弹 toast；只在剪贴板兜底/失败时提示。
+            if (outcome === "Inserted" || outcome === "None")
+                return
             if (!detail || detail.length === 0)
                 return
             toastText.text = detail

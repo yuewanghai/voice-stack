@@ -1,4 +1,5 @@
 #include "settings_controller.h"
+#include "secret_store.h"
 
 #include <QDir>
 #include <QFile>
@@ -176,6 +177,23 @@ SettingsController::SettingsController(QObject *parent)
     refresh();
 }
 
+QString SettingsController::keyStorageLabel() const
+{
+    if (m_keyStorage == QLatin1String("keyring"))
+        return QStringLiteral("系统密钥环（Secret Service）");
+    return QStringLiteral("本地配置文件（0600）");
+}
+
+QString SettingsController::modelName() const
+{
+    return QStringLiteral("Qwen-Audio-3.1-ASR-Flash-Message");
+}
+
+QString SettingsController::modelUrl() const
+{
+    return QStringLiteral("https://bailian.console.aliyun.com/");
+}
+
 QString SettingsController::configPath() const
 {
     return QDir(configRoot()).filePath(QStringLiteral("voice-stack/voice-ui.env"));
@@ -194,21 +212,12 @@ void SettingsController::setTheme(const QString &theme)
     emit themeChanged();
 }
 
-void SettingsController::setEndpoint(const QString &endpoint)
-{
-    if (m_endpoint == endpoint)
-        return;
-    m_endpoint = endpoint;
-    emit endpointChanged();
-}
-
 void SettingsController::refresh()
 {
     readSettings();
     readEnv();
     updateMask();
     emit themeChanged();
-    emit endpointChanged();
     emit hotkeysChanged();
     setMessage(QStringLiteral("已读取本地配置"));
 }
@@ -245,20 +254,33 @@ void SettingsController::readEnv()
     m_key.clear();
     m_endpoint = kDefaultEndpoint;
 
+    QString envKey;
     QFile file(configPath());
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-
-    while (!file.atEnd()) {
-        const QString line = QString::fromUtf8(file.readLine()).trimmed();
-        if (line.startsWith(QLatin1String("DASHSCOPE_API_KEY="))) {
-            m_key = unquote(line.mid(QStringLiteral("DASHSCOPE_API_KEY=").size()));
-        } else if (line.startsWith(QLatin1String("QWEN_ASR_ENDPOINT="))) {
-            const QString value =
-                unquote(line.mid(QStringLiteral("QWEN_ASR_ENDPOINT=").size()));
-            if (!value.isEmpty())
-                m_endpoint = value;
+    if (file.open(QIODevice::ReadOnly)) {
+        while (!file.atEnd()) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.startsWith(QLatin1String("DASHSCOPE_API_KEY="))) {
+                envKey = unquote(line.mid(QStringLiteral("DASHSCOPE_API_KEY=").size()));
+            } else if (line.startsWith(QLatin1String("QWEN_ASR_ENDPOINT="))) {
+                const QString value =
+                    unquote(line.mid(QStringLiteral("QWEN_ASR_ENDPOINT=").size()));
+                if (!value.isEmpty())
+                    m_endpoint = value;
+            }
         }
+    }
+
+    QString keyringError;
+    const QString keyringKey = SecretStore::lookupApiKey(&keyringError);
+    if (!keyringKey.isEmpty()) {
+        m_key = keyringKey;
+        m_keyStorage = QStringLiteral("keyring");
+    } else if (!envKey.isEmpty()) {
+        m_key = envKey;
+        m_keyStorage = QStringLiteral("env");
+    } else {
+        m_keyStorage = SecretStore::isAvailable() ? QStringLiteral("keyring")
+                                                  : QStringLiteral("env");
     }
 }
 
@@ -312,7 +334,6 @@ bool SettingsController::writeSettings(const QString &theme,
 
 bool SettingsController::save(const QString &theme,
                               const QString &apiKey,
-                              const QString &endpoint,
                               const QString &recordingHotkey,
                               const QString &settingsHotkey)
 {
@@ -321,14 +342,6 @@ bool SettingsController::save(const QString &theme,
         && normalizedTheme != QLatin1String("ribbon")
         && normalizedTheme != QLatin1String("aurora")) {
         setMessage(QStringLiteral("保存失败：未知主题"));
-        return false;
-    }
-
-    const QString normalizedEndpoint = endpoint.trimmed();
-    if (normalizedEndpoint.isEmpty()
-        || (!normalizedEndpoint.startsWith(QLatin1String("ws://"))
-            && !normalizedEndpoint.startsWith(QLatin1String("wss://")))) {
-        setMessage(QStringLiteral("保存失败：Endpoint 必须以 ws:// 或 wss:// 开头"));
         return false;
     }
 
@@ -360,21 +373,34 @@ bool SettingsController::save(const QString &theme,
         setMessage(QStringLiteral("保存失败：无法写入 ") + settingsPath());
         return false;
     }
-    if (!writeEnv(key, normalizedEndpoint)) {
+
+    // 优先写入系统密钥环；不可用时回退到 0600 的本地 env 文件。
+    QString storage = QStringLiteral("env");
+    QString envKey = key;
+    QString keyringError;
+    if (SecretStore::storeApiKey(key, &keyringError)) {
+        storage = QStringLiteral("keyring");
+        envKey.clear();
+    }
+
+    if (!writeEnv(envKey, m_endpoint)) {
         setMessage(QStringLiteral("保存失败：无法写入 ") + configPath());
         return false;
     }
 
     m_theme = normalizedTheme;
-    m_endpoint = normalizedEndpoint;
     m_key = key;
+    m_keyStorage = storage;
     m_recordingHotkey = normalizedRecording;
     m_settingsHotkey = normalizedSettings;
     updateMask();
     emit themeChanged();
-    emit endpointChanged();
     emit hotkeysChanged();
-    setMessage(QStringLiteral("已保存；点击“重启服务”后生效"));
+    if (storage == QLatin1String("keyring")) {
+        setMessage(QStringLiteral("已保存到系统密钥环；点击“重启服务”后生效"));
+    } else {
+        setMessage(QStringLiteral("已保存到本地配置文件（0600）；点击“重启服务”后生效"));
+    }
     return true;
 }
 

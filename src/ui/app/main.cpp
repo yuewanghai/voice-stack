@@ -5,6 +5,7 @@
 #include "delivery/protocol_sink.h"
 #include "delivery/router_text_delivery.h"
 #include "mock_text_delivery.h"
+#include "secret_store.h"
 #include "voice_session_controller.h"
 #include "tray_icon.h"
 
@@ -109,6 +110,18 @@ int main(int argc, char *argv[])
     std::unique_ptr<VoiceBackend> backend;
     if (parser.isSet(realOption)) {
 #ifdef VOICE_UI_HAS_REAL_BACKEND
+        // 服务由 systemd 启动时可能只有 env 文件；直接运行时补一次密钥环读取。
+        if (qgetenv("DASHSCOPE_API_KEY").isEmpty()) {
+            QString keyringError;
+            const QString key = SecretStore::lookupApiKey(&keyringError);
+            if (!key.isEmpty()) {
+                qputenv("DASHSCOPE_API_KEY", key.toUtf8());
+            }
+        }
+        if (qgetenv("DASHSCOPE_API_KEY").isEmpty()) {
+            qCritical("voice-ui: 未配置 API Key，请运行 voice-stack-config 或打开设置");
+            return 78;
+        }
         backend = std::make_unique<AsrCaptureBackend>();
 #else
         qCritical("voice-ui 编译时未启用 real backend");
