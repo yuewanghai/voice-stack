@@ -88,11 +88,14 @@ SessionCore::SessionCore(VoiceBackend *backend,
     // 2 s 覆盖 1.5 s + 一次 capture_end 尾部；比 300 ms 更不容易在旧任务未收尾时撞 1003。
     m_cancelTimer.setSingleShot(true);
     m_cancelTimer.setInterval(2000);
+    // 5 ms 检测帧，轮询取 10 ms：控制线程只做一次原子读，开销可忽略。
+    m_provisionalTimer.setInterval(10);
 
     // QTimer 是 QObject 子对象；SessionCore 整体 moveToThread 时定时器必须跟着走，
     // 否则定时器仍绑在 GUI 线程，QTimer::start 会从错误线程调用。
     for (QTimer *timer : {&m_uiTimer, &m_levelTimer, &m_leaseTimer, &m_finalizeTimer,
-                          &m_resumeTimer, &m_armingTimer, &m_cancelTimer}) {
+                          &m_resumeTimer, &m_armingTimer, &m_cancelTimer,
+                          &m_provisionalTimer}) {
         timer->setParent(this);
     }
 
@@ -103,6 +106,7 @@ SessionCore::SessionCore(VoiceBackend *backend,
     connect(&m_resumeTimer, &QTimer::timeout, this, &SessionCore::onResumeTimeout);
     connect(&m_armingTimer, &QTimer::timeout, this, &SessionCore::onArmingTimeout);
     connect(&m_cancelTimer, &QTimer::timeout, this, &SessionCore::onCancelTimeout);
+    connect(&m_provisionalTimer, &QTimer::timeout, this, &SessionCore::onProvisionalTick);
 
     m_deferred = std::make_unique<DeferredDeliveryQueue>(
         [this](const QString &text, const TargetTicket &target,
@@ -387,6 +391,7 @@ void SessionCore::startSession(bool overlap)
     m_endStarted = false;
     m_splitPending = false;
     m_shortDiscard = false;
+    m_provisionalPreviousTarget = overlapAllowed ? m_sessionTarget : TargetTicket{};
     m_sessionTarget = m_target;
     clearSessionText();
     clearError();
@@ -394,7 +399,21 @@ void SessionCore::startSession(bool overlap)
     setState(SessionState::Arming);
     qInfo().noquote() << "voice-ui: evt start_session" << QDateTime::currentMSecsSinceEpoch();
 
-    const int rc = rapidStart ? m_backend->beginSessionRapid() : m_backend->beginSession();
+    m_provisionalActive = false;
+    m_provisionalHadVoice = false;
+    m_provisionalOnsetMs = -1;
+    const bool provisional = m_backend && m_backend->supportsProvisional();
+    int rc = 0;
+    if (provisional) {
+        // 只开采集、做 WS 预连接；第一个有效能量帧到达后才 dispatch(run-task)。
+        rc = m_backend->beginProvisional();
+        if (rc == 0) {
+            m_provisionalActive = true;
+            m_provisionalTimer.start();
+        }
+    } else {
+        rc = rapidStart ? m_backend->beginSessionRapid() : m_backend->beginSession();
+    }
     if (rc != 0) {
         // begin 失败时后端可能仍留着上一任务（例如 1003）；必须 cancel 收口，
         // 否则 UI 已报错、ASR 还占着麦克风，下一次按 F8 也恢复不了。
@@ -407,7 +426,9 @@ void SessionCore::startSession(bool overlap)
     publishUiState();
     m_uiTimer.start();
     m_leaseTimer.start();
-    m_armingTimer.start();
+    if (!provisional) {
+        m_armingTimer.start();
+    }
 }
 
 void SessionCore::onHotkeyReleased()
@@ -419,6 +440,16 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
 {
     if (eventMonoMs == 0) {
         eventMonoMs = monotonicMs();
+    }
+    if (m_sessionActive && m_sessionPressMonoMs > 0
+        && static_cast<qint64>(eventMonoMs) < m_sessionPressMonoMs) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("stale_release")},
+            {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+            {QStringLiteral("release_mono"), static_cast<double>(eventMonoMs)},
+            {QStringLiteral("press_mono"), static_cast<double>(m_sessionPressMonoMs)},
+        });
+        return;
     }
     m_keyDown = false;
     ++m_probeReleaseCount;
@@ -442,6 +473,20 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
     m_probeLastReleaseMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt release" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
+
+    // provisional 收口：release 时再看一眼能量。有能量就提交（即使刚按下就松开，
+    // 只要检测到有效帧就不因按住时长丢弃）；整个窗口没有能量则本地丢弃，
+    // 不产生 run-task，也不产生 WebSocket 会话。
+    if (m_sessionActive && m_provisionalActive) {
+        if (!commitProvisionalIfNeeded()) {
+            discardProvisionalSession();
+            return;
+        }
+        if (m_state == SessionState::Error) {
+            return;
+        }
+    }
+
     // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
     // 等旧 final 后补一段 start→stop；短按则当作误触，放弃预开采集。
     if (m_state == SessionState::Finalizing) {
@@ -490,7 +535,7 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
     setState(SessionState::Finalizing);
 
     // rapid 新会话的短按：不进入 tail，直接丢弃，不交付文本。
-    if (m_rapidSession && !m_shortDiscard) {
+    if (m_rapidSession && !m_shortDiscard && !m_provisionalHadVoice) {
         const qint64 held = static_cast<qint64>(eventMonoMs) - m_sessionPressMonoMs;
         if (held >= 0 && held < kRapidMinHoldMs) {
             qInfo().noquote() << "voice-ui: evt rapid_discard" << held
@@ -680,6 +725,8 @@ void SessionCore::resetTimingState()
     m_splitPending = false;
     m_splitReleased = false;
     m_resumeTimer.stop();
+    m_provisionalTimer.stop();
+    m_provisionalActive = false;
 }
 
 void SessionCore::beginCancelTransition()
@@ -791,6 +838,121 @@ void SessionCore::onUiTick()
         failSession(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"),
                     ErrorAction::Dismiss);
     }
+}
+
+void SessionCore::onProvisionalTick()
+{
+    if (!m_sessionActive || !m_provisionalActive || !m_backend) {
+        m_provisionalTimer.stop();
+        return;
+    }
+    const int onset = m_backend->provisionalVoiceOnsetMs();
+    if (onset < 0) {
+        return;
+    }
+    m_provisionalHadVoice = true;
+    m_provisionalOnsetMs = onset;
+    const int rc = m_backend->commitProvisional();
+    if (rc == 0) {
+        m_provisionalActive = false;
+        m_provisionalTimer.stop();
+        m_armingTimer.start();
+        setState(SessionState::Recording);
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("provisional_commit_ui")},
+            {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+            {QStringLiteral("onset_ms"), onset},
+            {QStringLiteral("hold_ms"),
+             static_cast<double>(monotonicMs() - static_cast<quint64>(m_sessionPressMonoMs))},
+        });
+        return;
+    }
+    // 1003 是“当前不可提交”，可能刚好撞上旧任务收尾；下一拍再试，别把 UI 打进 Error。
+    if (rc == 1003) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("provisional_commit_busy")},
+            {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("onset_ms"), onset},
+        });
+        return;
+    }
+    m_provisionalActive = false;
+    m_provisionalTimer.stop();
+    failSession(rc, errorUserText(rc),
+                QStringLiteral("commitProvisional rc=%1").arg(rc),
+                actionForErrorCode(rc));
+}
+
+bool SessionCore::commitProvisionalIfNeeded()
+{
+    if (!m_provisionalActive || !m_backend) {
+        return m_provisionalHadVoice;
+    }
+    const int onset = m_backend->provisionalVoiceOnsetMs();
+    if (onset >= 0) {
+        m_provisionalHadVoice = true;
+        m_provisionalOnsetMs = onset;
+    }
+    if (!m_provisionalHadVoice) {
+        return false;
+    }
+    const int rc = m_backend->commitProvisional();
+    if (rc != 0) {
+        m_provisionalActive = false;
+        m_provisionalTimer.stop();
+        failSession(rc, errorUserText(rc),
+                    QStringLiteral("commitProvisional rc=%1").arg(rc),
+                    actionForErrorCode(rc));
+        return true;
+    }
+    m_provisionalActive = false;
+    m_provisionalTimer.stop();
+    m_armingTimer.start();
+    setState(SessionState::Recording);
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("provisional_commit_ui")},
+        {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+        {QStringLiteral("onset_ms"), m_provisionalOnsetMs},
+        {QStringLiteral("at"), QStringLiteral("release")},
+    });
+    return true;
+}
+
+void SessionCore::discardProvisionalSession()
+{
+    if (!m_provisionalActive) {
+        return;
+    }
+    m_provisionalActive = false;
+    m_provisionalTimer.stop();
+    m_uiTimer.stop();
+    m_leaseTimer.stop();
+    m_armingTimer.stop();
+    if (m_backend) {
+        m_backend->discardProvisional();
+    }
+    m_sessionActive = false;
+    m_shortDiscard = true;
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("provisional_discard_ui")},
+        {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+        {QStringLiteral("hold_ms"),
+         static_cast<double>(monotonicMs() - static_cast<quint64>(m_sessionPressMonoMs))},
+    });
+
+    // 热备 provisional 没有能量时要恢复旧 target；旧 final 仍可能晚到。
+    if (m_provisionalPreviousTarget.isValid()) {
+        m_sessionTarget = m_provisionalPreviousTarget;
+        m_provisionalPreviousTarget = TargetTicket{};
+        setState(SessionState::Finalizing);
+        // 旧任务的 final 还在路上；恢复 UI 轮询才能收口，不能停在 Arming。
+        m_uiTimer.start();
+        m_finalizeTimer.start();
+        return;
+    }
+    setState(SessionState::Idle);
+    settleAndMaybeRestart();
 }
 
 void SessionCore::onLeaseTick()

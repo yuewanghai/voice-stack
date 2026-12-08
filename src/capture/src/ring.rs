@@ -24,6 +24,10 @@ pub const DEFAULT_CAPACITY_SAMPLES: usize = 16_384;
 /// 32 ms 预读的样本数（1024 ms 容量的 1/32）。仅用于测试对齐。
 pub const SAMPLE_RATE: u64 = 16_000;
 
+/// 语音起点检测帧长（5 ms @16k）。只用于判断“是否开始有声”，
+/// 不做识别；命中点就是该帧在绝对样本轴上的起点，不把前面的静音带进去。
+pub const VOICE_ONSET_FRAME_SAMPLES: usize = 80;
+
 /// 把毫秒折算成样本数（16 kHz 域）。
 pub const fn ms_to_samples(ms: u64) -> u64 {
     ms * SAMPLE_RATE / 1000
@@ -82,6 +86,10 @@ pub struct Ring {
     r: Padded,
     /// pre-roll 下限：锁屏等隐私边界推进到当时写位置，之后 seek 不得回退到它之前。
     floor: Padded,
+    /// 本次 provisional 的起点；onset 是相对这条绝对样本轴记录的。
+    voice_epoch_start: Padded,
+    /// 本次 provisional 第一个有效能量帧的绝对起点；`u64::MAX` 表示尚未检测到。
+    voice_onset: Padded,
     /// 定容样本区，长度恒为 2 的幂。
     ///
     /// 用 `UnsafeCell` 是因为生产者在写、消费者在读，两者在 Rust 的类型系统里
@@ -109,6 +117,8 @@ impl Ring {
             w: Padded::new(0),
             r: Padded::new(0),
             floor: Padded::new(0),
+            voice_epoch_start: Padded::new(0),
+            voice_onset: Padded::new(u64::MAX),
             buf: UnsafeCell::new(vec![0i16; cap].into_boxed_slice()),
             cap,
             mask: cap - 1,
@@ -177,8 +187,37 @@ impl Ring {
         }
 
         let new_w = w + kept.len() as u64;
+        // 只在本轮 provisional 尚未命中时扫描；一旦命中就不再扫，避免 RT 线程
+        // 对后续每条音频都做平方和。命中位置取帧起点，不回溯到静音区。
+        let mut onset_candidate = None;
+        if self.voice_onset.0.load(Ordering::Relaxed) == u64::MAX {
+            let kept_start = new_w.saturating_sub(kept.len() as u64);
+            for (i, chunk) in kept.chunks_exact(VOICE_ONSET_FRAME_SAMPLES).enumerate() {
+                let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
+                let rms = (sum / chunk.len() as f64).sqrt();
+                let peak = chunk
+                    .iter()
+                    .map(|&x| x.unsigned_abs() as f64)
+                    .fold(0.0, f64::max);
+                // 低阈值负责弱起音，峰值路径负责短促清辅音；宁可多触发一次任务，
+                // 也不把首字切掉。真正的空段由上层在松手时丢弃。
+                if rms >= 90.0 || peak >= 500.0 {
+                    onset_candidate =
+                        Some(kept_start + (i * VOICE_ONSET_FRAME_SAMPLES) as u64);
+                    break;
+                }
+            }
+        }
         // Release：保证上面的缓冲写入对看到 new_w 的消费者可见。
         self.w.0.store(new_w, Ordering::Release);
+        if let Some(pos) = onset_candidate {
+            let _ = self.voice_onset.0.compare_exchange(
+                u64::MAX,
+                pos,
+                Ordering::Release,
+                Ordering::Relaxed,
+            );
+        }
 
         // 维持不变量 w - r <= cap：溢出时由**生产者**单向推进 r（只前不退）。
         // 这是 write 里唯一碰 r 的地方；正常路径 r 完全由消费者掌管。
@@ -250,6 +289,57 @@ impl Ring {
         let new_r = (r + n as u64).min(w);
         // Release：保证"已消费"这件事对生产者可见（它据此算覆盖量）。
         self.r.0.store(new_r, Ordering::Release);
+    }
+
+    /// 开始一轮 provisional：把当前写位置作为绝对起点，清掉上一轮命中。
+    ///
+    /// 只由控制线程在按下时调用。生产者在同一时刻可能正在写；旧写入即使把
+    /// onset 抢在 reset 之后写进来，也会因为落在 `voice_epoch_start` 之前而被
+    /// `voice_onset_ms` 判为无效，不会把上一段误算成本段。
+    pub fn reset_voice_marker(&self) {
+        let w = self.w.0.load(Ordering::Acquire);
+        self.voice_onset.0.store(u64::MAX, Ordering::Release);
+        self.voice_epoch_start.0.store(w, Ordering::Release);
+    }
+
+    /// 本次 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 None。
+    pub fn voice_onset_ms(&self) -> Option<u64> {
+        let onset = self.voice_onset.0.load(Ordering::Acquire);
+        if onset == u64::MAX {
+            return None;
+        }
+        let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
+        if onset < epoch {
+            return None;
+        }
+        Some((onset - epoch) * 1000 / SAMPLE_RATE)
+    }
+
+    /// 把读指针定位到本次首个能量帧的起点，可选向前留 `lead_ms` 的帧边界保护。
+    ///
+    /// 不回溯到 `voice_epoch_start`、隐私 floor 或 ring 可用窗口之前。返回定位后
+    /// 的绝对样本位置；尚未检测到能量时返回 None，读指针不变。
+    pub fn seek_voice_onset(&self, lead_ms: u64) -> Option<u64> {
+        let onset = self.voice_onset.0.load(Ordering::Acquire);
+        if onset == u64::MAX {
+            return None;
+        }
+        let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
+        if onset < epoch {
+            return None;
+        }
+        let w = self.w.0.load(Ordering::Acquire);
+        let floor = self.floor.0.load(Ordering::Acquire);
+        let ring_floor = w.saturating_sub(self.cap as u64);
+        let lead = ms_to_samples(lead_ms);
+        let target = onset
+            .saturating_sub(lead)
+            .max(epoch)
+            .max(floor)
+            .max(ring_floor)
+            .min(w);
+        self.r.0.store(target, Ordering::Release);
+        Some(target)
     }
 
     /// 当前可读窗口里是否有超过 `threshold` 的 20 ms 帧（RMS，S16 绝对值）。
@@ -839,6 +929,40 @@ mod tests {
         );
         ring.trim_to(0);
         assert_eq!(ring.available(), 0, "keep=0 等价清空");
+    }
+
+
+    #[test]
+    fn voice_marker_finds_first_energy_frame() {
+        let ring = Ring::new(16_384);
+        ring.write(&vec![0i16; 1_600]); // 100 ms 旧音频，不能算进本轮
+        ring.reset_voice_marker();
+        ring.write(&vec![0i16; 800]); // 50 ms 前导静音
+        let mut speech = vec![0i16; 800];
+        for (i, x) in speech.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { 800 } else { -800 };
+        }
+        ring.write(&speech);
+
+        assert_eq!(ring.voice_onset_ms(), Some(50));
+        let pos = ring.seek_voice_onset(0).expect("应能定位到能量起点");
+        assert_eq!(pos, 2_400, "100 ms 旧音频 + 50 ms 静音后才是起点");
+        assert_eq!(ring.read_pos(), pos);
+    }
+
+    #[test]
+    fn voice_marker_reset_ignores_previous_speech() {
+        let ring = Ring::new(16_384);
+        let mut speech = vec![0i16; 800];
+        for (i, x) in speech.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { 800 } else { -800 };
+        }
+        ring.write(&speech);
+        // 构造后写入的语音会自然命中；provisional 的语义由 reset 重新划界。
+        ring.reset_voice_marker();
+        ring.write(&vec![0i16; 1_600]);
+        assert!(ring.voice_onset_ms().is_none(), "reset 后的静音不能触发");
+        assert!(ring.seek_voice_onset(0).is_none(), "无能量时读指针不应移动");
     }
 
     #[test]

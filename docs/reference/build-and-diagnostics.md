@@ -46,7 +46,7 @@ cd ../..
 bash tools/simtest/run_matrix.sh
 ```
 
-基线：ASR 97 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 20 unit + 8 integration passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
+基线：ASR 97 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 22 unit + 8 integration passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
 
 ## 4. 真机探针
 
@@ -113,6 +113,25 @@ journalctl --user -u voice-stack-ui.service -o cat \
 | `tail_stop` | tail 结束后补发的旧 `stop` |
 
 排查快速重按时，重点看 `err1003_total`、`deferred_drop_total`、`task_dispatch` 的 `start/stop` 对，以及 `end_now` 是否在 `ending=true` 时仍返回 0。探针只记录状态与计数，不记录音频或文本正文。
+
+### 6.2 provisional 能量门
+
+按下后不再立即 `run-task`：控制器先进入 provisional，只开采集/复用 prearm、只做 WS `prewarm`；首个有效能量帧出现后才提交，并从该帧起点开始送音频。这样空按、误触、极短空会话不会创建 ASR 任务，也不会产生 WebSocket 会话碎片。
+
+| `evt` | 含义 |
+| --- | --- |
+| `provisional_begin` | 进入 provisional；`slot`、`previous_slot`、采集是否已开 |
+| `provisional_commit` | 首个能量帧命中，后端已裁到 `onset_ms` 并 `dispatch(start)` |
+| `provisional_commit_ui` | 控制器看到提交成功；`at=tick/release`、`onset_ms`、按住时长 |
+| `provisional_commit_busy` | 提交撞上 1003，下一拍重试；不升级为 UI Error |
+| `provisional_discard` | 整个按压窗口没有有效能量；`reason=no_voice` 或热备 `route_back` |
+| `stale_release` | 旧段 release 晚到，事件时间早于本次 press；被丢弃，不结束新段 |
+
+能量检测在 capture 写入路径按 5 ms 帧完成，命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在按下点先 reset 一次，`beginProvisional` 接管时不再 reset，避免丢掉等待旧 final 期间说的第二段开头。
+
+provisional 期间 `qwen_capture_set_defer_consume(1)` 暂停 drain 消费，但 ring 继续写、读指针不动，也不会触发“begin 后无成功 feed”的采集看门狗。提交时先裁到 onset，dispatch 成功后再置回 0；丢弃时先置回 0 再 route/end。这样长按数秒后才开口也不会被采集层误判为设备掉线。
+
+验证口径：空按 450 ms 只出现 `provisional_begin` → `provisional_discard`，不得出现 `task_dispatch cmd=start`；注入有效测试音后必须出现 `provisional_commit` 与 `task_dispatch cmd=start`。`provisional_discard` 的 `route_back` 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。
 
 ## 7. 安全
 

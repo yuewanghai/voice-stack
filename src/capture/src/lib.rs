@@ -199,6 +199,10 @@ pub struct Capture {
     /// 消费阀门：false 时 drain 不调用 `feed_pcm`，但 ring 仍继续写。
     /// 恢复时只移动读指针丢弃暂停期积压，不擦除 pre-roll 样本。
     feed_enabled: AtomicBool,
+    /// provisional 等待阀门：true 时 drain 暂停消费，但不清 ring、不算“无首帧”。
+    /// 用于按下到首个能量帧之间 ASR 任务尚未 run-task 的窗口，避免采集看门狗
+    /// 把正常的静默等待误判为“任务没起来”而关麦。
+    defer_consume: AtomicBool,
     /// 本次会话的 pre-roll / tail（样本毫秒）。begin_ex 可覆盖全局配置；
     /// 快速重按用 0/0，让旧 tail 与新 pre-roll 都按 release/press 截断。
     session_preroll_ms: AtomicU64,
@@ -266,6 +270,7 @@ impl Capture {
             feed_fn: AtomicUsize::new(0),
             active: Arc::new(AtomicBool::new(true)),
             feed_enabled: AtomicBool::new(true),
+            defer_consume: AtomicBool::new(false),
             session_preroll_ms: AtomicU64::new(cfg.preroll_ms as u64),
             session_tail_ms: AtomicU64::new(cfg.tail_ms as u64),
             tail_cut: AtomicBool::new(false),
@@ -492,6 +497,11 @@ impl Capture {
         }
     }
 
+    fn set_defer_consume_impl(&self, on: bool) -> c_int {
+        self.defer_consume.store(on, Ordering::Release);
+        OK
+    }
+
     fn set_active_impl(&self, on: bool) -> c_int {
         let was = self.feed_enabled.swap(on, Ordering::AcqRel);
         if was != on {
@@ -521,6 +531,11 @@ impl Capture {
 
     pub fn set_active(&self, on: bool) -> c_int {
         self.set_active_impl(on)
+    }
+
+    /// provisional 等待：true 时暂停 drain 消费但保留 ring；false 恢复消费。
+    pub fn set_defer_consume(&self, on: bool) -> c_int {
+        self.set_defer_consume_impl(on)
     }
 
     /// 隐私边界：锁屏/隐藏时调用，禁止此前的音频进入后续 pre-roll。
@@ -586,6 +601,28 @@ impl Capture {
 
     pub fn is_active(&self) -> bool {
         self.feed_enabled.load(Ordering::Acquire)
+    }
+
+    /// 开始一轮 provisional：以当前写位置为绝对起点，清掉上一轮语音命中。
+    pub fn reset_voice_marker(&self) {
+        self.ring.reset_voice_marker();
+    }
+
+    /// 本轮 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 -1。
+    pub fn voice_onset_ms(&self) -> i32 {
+        match self.ring.voice_onset_ms() {
+            Some(ms) => ms.min(i32::MAX as u64) as i32,
+            None => -1,
+        }
+    }
+
+    /// 把读指针裁到首个能量帧起点。尚未检测到能量时返回 -1，读指针不变。
+    pub fn trim_to_voice_onset(&self, lead_ms: i32) -> i32 {
+        let lead = lead_ms.max(0) as u64;
+        match self.ring.seek_voice_onset(lead) {
+            Some(_) => self.voice_onset_ms(),
+            None => -1,
+        }
     }
 
     pub fn stats_json(&self) -> String {
@@ -920,10 +957,28 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
     let mut last_rc: c_int = 0;
     let mut stop_stream = false;
     let mut feed_generation = cap.feed_generation.load(Ordering::Acquire);
+    let mut deferred = false;
 
     loop {
         if stop.load(Ordering::Relaxed) || cap.stop_drain.load(Ordering::Relaxed) {
             break;
+        }
+        // provisional 的能量门：ASR 还没有 run-task，drain 不能拿 1003 反复
+        // 撞门，也不能让“begin 后无成功 feed”的看门狗把采集关掉。这里只暂停，
+        // ring 仍由 RT 线程继续写，提交后再从 onset 位置正常消费。
+        if cap.defer_consume.load(Ordering::Acquire) {
+            if !deferred {
+                deferred = true;
+                started = std::time::Instant::now();
+                last_fed_at = std::time::Instant::now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(DRAIN_IDLE_MS));
+            continue;
+        }
+        if deferred {
+            deferred = false;
+            started = std::time::Instant::now();
+            last_fed_at = std::time::Instant::now();
         }
         // begin 接管收尾窗口后 bound 会换成新句柄；必须每轮重读，
         // 否则 route/热接管只改了原子变量，drain 仍喂旧 ASR。
@@ -1302,6 +1357,14 @@ pub unsafe extern "C" fn qwen_capture_set_active(cap: *mut qwen_capture, active:
 
 /// 锁屏/隐私边界：把当前写位置设为 pre-roll 下限，之后 seek 不得回捞更早音频。
 #[no_mangle]
+pub unsafe extern "C" fn qwen_capture_set_defer_consume(cap: *mut qwen_capture, defer: c_int) -> c_int {
+    guard(|| match handle(cap) {
+        None => ERR_INVALID_HANDLE,
+        Some(h) => h.inner.set_defer_consume(defer != 0),
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn qwen_capture_mark_preroll_floor(cap: *mut qwen_capture) -> c_int {
     guard(|| match handle(cap) {
         None => ERR_INVALID_HANDLE,
@@ -1310,6 +1373,43 @@ pub unsafe extern "C" fn qwen_capture_mark_preroll_floor(cap: *mut qwen_capture)
 }
 
 /// 空闲裁剪：只保留最近 keep_ms；录音/收尾中返回 1003。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_reset_voice_marker(cap: *mut qwen_capture) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner.reset_voice_marker();
+        OK
+    })
+}
+
+/// 本轮 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 -1。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_voice_onset_ms(cap: *mut qwen_capture) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner.voice_onset_ms() as c_int
+    })
+}
+
+/// 把读指针裁到首个能量帧起点；`lead_ms` 为帧边界保护，传 0 表示严格从起点开始。
+/// 尚未检测到能量时返回 -1，读指针不变；成功返回 onset 距起点的毫秒数。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_trim_to_voice(
+    cap: *mut qwen_capture,
+    lead_ms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner.trim_to_voice_onset(lead_ms) as c_int
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn qwen_capture_trim_idle(cap: *mut qwen_capture, keep_ms: c_int) -> c_int {
     guard(|| match handle(cap) {

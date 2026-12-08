@@ -36,6 +36,11 @@ public:
     int beginSessionRapid() override;
     int prearmSession() override;
     void discardPrearm() override;
+    bool supportsProvisional() const override { return true; }
+    int beginProvisional() override;
+    int commitProvisional() override;
+    void discardProvisional() override;
+    int provisionalVoiceOnsetMs() const override;
     int endAndStop() override;
     int endAndStopWithTail(int tailMs) override;
     int endAndStopNow() override;
@@ -104,6 +109,15 @@ private:
     QTimer m_idlePolicyTimer;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。
     bool m_prearmed = false;
+    // 本轮已开采集但尚未 dispatch(run-task)。与 m_prearmed 的区别：
+    // provisional 是“按下后等第一个能量帧”，有明确的提交/丢弃生命周期。
+    bool m_provisional = false;
+    // prearmSession 已经在按下点重置过本轮能量标记；provisional 接管时不能
+    // 再 reset 一次，否则会丢掉“旧 final 等待期间”已经说出的第二段开头。
+    bool m_prearmMarkerArmed = false;
+    // provisional 若通过双句柄热备切到了新槽，这里记住旧槽；丢弃时要路由回去，
+    // 不能让仍在收尾的旧任务失去 PCM。
+    int m_provisionalPreviousSlot = -1;
     // 设置页的“实时采集”；关闭后每次会话结束都真正挂起 PipeWire 流。
     bool m_realtimeCapture = true;
     bool m_captureSuspended = false;

@@ -152,6 +152,54 @@ public:
     }
 };
 
+class ProvisionalBackend : public VoiceBackend {
+public:
+    QStringList calls;
+    int onset = -1;
+    bool active = false;
+
+    bool initialize(QString *error) override { if (error) error->clear(); return true; }
+    void shutdown() override { active = false; }
+    bool supportsProvisional() const override { return true; }
+    int beginProvisional() override
+    {
+        calls << QStringLiteral("begin_provisional");
+        return 0;
+    }
+    int commitProvisional() override
+    {
+        calls << QStringLiteral("commit_provisional");
+        active = true;
+        return 0;
+    }
+    void discardProvisional() override
+    {
+        calls << QStringLiteral("discard_provisional");
+        active = false;
+    }
+    int provisionalVoiceOnsetMs() const override { return onset; }
+    int beginSession() override
+    {
+        calls << QStringLiteral("begin_session");
+        active = true;
+        return 0;
+    }
+    int endAndStop() override
+    {
+        calls << QStringLiteral("end_and_stop");
+        active = false;
+        return 0;
+    }
+    int discardActive() override
+    {
+        calls << QStringLiteral("discard_active");
+        active = false;
+        return 0;
+    }
+    int cancel() override { active = false; return 0; }
+    int lease() override { return 0; }
+};
+
 class UiContractTest : public QObject {
     Q_OBJECT
 
@@ -192,6 +240,9 @@ private slots:
     void cancelIgnoresLateFinishingSnapshot();
     void delayedReleaseSkipsExpiredGrace();
     void splitFallbackKeepsRapidMode();
+    void provisionalNoVoiceSkipsRunTask();
+    void provisionalVoiceCommitsFromOnset();
+    void staleReleaseDoesNotEndNewProvisional();
 
 private:
     static quint64 monoNow();
@@ -829,6 +880,67 @@ void UiContractTest::splitFallbackKeepsRapidMode()
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QVERIFY(m_backend->calls().contains(QStringLiteral("begin_session_rapid")));
 }
+
+void UiContractTest::provisionalNoVoiceSkipsRunTask()
+{
+    ProvisionalBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTest::qWait(40);
+    QCOMPARE(controller.state(), QStringLiteral("Arming"));
+    controller.onHotkeyReleasedAt(650);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+
+    QVERIFY(backend.calls.contains(QStringLiteral("begin_provisional")));
+    QVERIFY(backend.calls.contains(QStringLiteral("discard_provisional")));
+    QVERIFY(!backend.calls.contains(QStringLiteral("begin_session")));
+    QVERIFY(!backend.calls.contains(QStringLiteral("commit_provisional")));
+}
+
+void UiContractTest::staleReleaseDoesNotEndNewProvisional()
+{
+    ProvisionalBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Arming"));
+    // 旧段的 release 因 UI 阻塞晚到，物理时间早于本次 press：不能结束新段。
+    controller.onHotkeyReleasedAt(400);
+    QTest::qWait(30);
+    QCOMPARE(controller.state(), QStringLiteral("Arming"));
+    QVERIFY(!backend.calls.contains(QStringLiteral("discard_provisional")));
+
+    controller.onHotkeyReleasedAt(700);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+    QVERIFY(backend.calls.contains(QStringLiteral("discard_provisional")));
+}
+
+void UiContractTest::provisionalVoiceCommitsFromOnset()
+{
+    ProvisionalBackend backend;
+    backend.onset = 12;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("commit_provisional")));
+    QVERIFY(!backend.calls.contains(QStringLiteral("begin_session")));
+
+    controller.onHotkeyReleasedAt(900);
+    QTRY_COMPARE(backend.calls.contains(QStringLiteral("end_and_stop")), true);
+    QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+}
+
 
 QTEST_GUILESS_MAIN(UiContractTest)
 #include "ui_contract_test.moc"

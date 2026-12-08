@@ -78,7 +78,7 @@ cargo test
 cd ../..
 bash tools/simtest/run_matrix.sh
 </code></pre>
-<p>基线：ASR 97 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 20 unit + 8 integration passed；矩阵 14/14。采集的 <code>abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不纳入 <code>cargo test</code> 计数。</p>
+<p>基线：ASR 97 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 22 unit + 8 integration passed；矩阵 14/14。采集的 <code>abi_smoke.c</code>、<code>header_smoke.c</code>、<code>symbol_probe.c</code> 是 C 侧探针，需单独编译，不纳入 <code>cargo test</code> 计数。</p>
 <h2 id="4">4. 真机探针</h2>
 <p>mock 云端（不需要密钥）：</p>
 <pre><code class="language-bash">bash tools/dev_probe/run_real.sh 10 mock
@@ -196,6 +196,45 @@ bash tools/dev_probe/run_real.sh 10 cloud
 </tbody>
 </table>
 <p>排查快速重按时，重点看 <code>err1003_total</code>、<code>deferred_drop_total</code>、<code>task_dispatch</code> 的 <code>start/stop</code> 对，以及 <code>end_now</code> 是否在 <code>ending=true</code> 时仍返回 0。探针只记录状态与计数，不记录音频或文本正文。</p>
+<h3 id="62">6.2 provisional 能量门</h3>
+<p>按下后不再立即 <code>run-task</code>：控制器先进入 provisional，只开采集/复用 prearm、只做 WS <code>prewarm</code>；首个有效能量帧出现后才提交，并从该帧起点开始送音频。这样空按、误触、极短空会话不会创建 ASR 任务，也不会产生 WebSocket 会话碎片。</p>
+<table>
+<thead>
+<tr>
+<th><code>evt</code></th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>provisional_begin</code></td>
+<td>进入 provisional；<code>slot</code>、<code>previous_slot</code>、采集是否已开</td>
+</tr>
+<tr>
+<td><code>provisional_commit</code></td>
+<td>首个能量帧命中，后端已裁到 <code>onset_ms</code> 并 <code>dispatch(start)</code></td>
+</tr>
+<tr>
+<td><code>provisional_commit_ui</code></td>
+<td>控制器看到提交成功；<code>at=tick/release</code>、<code>onset_ms</code>、按住时长</td>
+</tr>
+<tr>
+<td><code>provisional_commit_busy</code></td>
+<td>提交撞上 1003，下一拍重试；不升级为 UI Error</td>
+</tr>
+<tr>
+<td><code>provisional_discard</code></td>
+<td>整个按压窗口没有有效能量；<code>reason=no_voice</code> 或热备 <code>route_back</code></td>
+</tr>
+<tr>
+<td><code>stale_release</code></td>
+<td>旧段 release 晚到，事件时间早于本次 press；被丢弃，不结束新段</td>
+</tr>
+</tbody>
+</table>
+<p>能量检测在 capture 写入路径按 5 ms 帧完成，命中点取帧起点，不向前回溯已确认的静音。<code>qwen_capture_voice_onset_ms</code> 只读轮询，<code>qwen_capture_trim_to_voice</code> 在 <code>run-task</code> 前移动读指针。<code>prearmSession</code> 会在按下点先 reset 一次，<code>beginProvisional</code> 接管时不再 reset，避免丢掉等待旧 final 期间说的第二段开头。</p>
+<p>provisional 期间 <code>qwen_capture_set_defer_consume(1)</code> 暂停 drain 消费，但 ring 继续写、读指针不动，也不会触发“begin 后无成功 feed”的采集看门狗。提交时先裁到 onset，dispatch 成功后再置回 0；丢弃时先置回 0 再 route/end。这样长按数秒后才开口也不会被采集层误判为设备掉线。</p>
+<p>验证口径：空按 450 ms 只出现 <code>provisional_begin</code> → <code>provisional_discard</code>，不得出现 <code>task_dispatch cmd=start</code>；注入有效测试音后必须出现 <code>provisional_commit</code> 与 <code>task_dispatch cmd=start</code>。<code>provisional_discard</code> 的 <code>route_back</code> 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。</p>
 <h2 id="7">7. 安全</h2>
 <ul>
 <li>真实密钥只放 <code>config/local.env</code>，已被 <code>.gitignore</code> 排除。</li>

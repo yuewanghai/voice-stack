@@ -235,6 +235,18 @@ int qwen_capture_is_ending(qwen_capture *cap);
 int qwen_capture_set_active(qwen_capture *cap, int active);
 
 /**
+ * provisional 等待阀门：defer=1 时 drain 暂停向 ASR 喂帧，但 ring 继续写、
+ * 不移动读指针，也不触发“begin 后无成功 feed”的采集看门狗。
+ *
+ * 用于“按下后尚未检测到首个能量帧、run-task 还没发”的窗口。提交前必须
+ * 置回 0，让 drain 从 `qwen_capture_trim_to_voice` 定位的 onset 开始消费。
+ * 该接口不清空 ring，不改变 stream 状态。
+ *
+ * @return 0 / 1001
+ */
+int qwen_capture_set_defer_consume(qwen_capture *cap, int defer);
+
+/**
  * 隐私边界：把当前写位置设为 pre-roll 下限。
  *
  * 之后 `qwen_capture_begin` 的 seek_preroll 不会回捞这条线之前的音频。
@@ -243,6 +255,38 @@ int qwen_capture_set_active(qwen_capture *cap, int active);
  * @return 0 / 1001
  */
 int qwen_capture_mark_preroll_floor(qwen_capture *cap);
+
+/**
+ * provisional 起点：以当前写位置为绝对零点，清掉上一轮“首个能量帧”命中。
+ *
+ * 每次按下只调用一次。它不是 pre-roll，也不改读指针；只让后续
+ * `qwen_capture_voice_onset_ms` / `qwen_capture_trim_to_voice` 把本轮新写入的
+ * 音频当成候选区间，避免把上一段会话的尾音算进来。
+ *
+ * @return 0 / 1001
+ */
+int qwen_capture_reset_voice_marker(qwen_capture *cap);
+
+/**
+ * 本轮 provisional 首个有效能量帧距起点的毫秒数。
+ *
+ * 检测在生产者写入路径完成，按 5 ms 帧扫描；命中点取该帧起点，不向前回溯静音。
+ * 尚未检测到有效能量返回 -1。该接口只读，可在控制线程按 10–20 ms 轮询。
+ *
+ * @return >=0 毫秒 / -1 尚未命中 / 1001 cap 为空
+ */
+int qwen_capture_voice_onset_ms(qwen_capture *cap);
+
+/**
+ * 把读指针裁到本轮首个能量帧起点，用于 `run-task` 提交时只送有声区间。
+ *
+ * `lead_ms` 是帧边界保护，通常传 0；即使传正数，也不会早于 provisional 起点、
+ * 隐私 floor 或 ring 可回捞窗口。尚未命中能量时返回 -1 且读指针不变。
+ * 该调用只移动读指针，不清样本；应在真正 dispatch `run-task` 前调用一次。
+ *
+ * @return >=0 onset 毫秒 / -1 尚未命中 / 1001 cap 为空
+ */
+int qwen_capture_trim_to_voice(qwen_capture *cap, int lead_ms);
 
 /**
  * 空闲裁剪：只保留最近 `keep_ms` 毫秒音频，更早的样本在逻辑上丢弃。

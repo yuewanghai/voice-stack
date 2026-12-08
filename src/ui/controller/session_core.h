@@ -104,6 +104,7 @@ private slots:
     void onArmingTimeout();
     void onCancelTimeout();
     void onLevelTick();
+    void onProvisionalTick();
 
 private:
     void setState(SessionState state);
@@ -118,6 +119,8 @@ private:
     void startSession(bool overlap = false);
     void beginSplit(qint64 eventMonoMs);
     void discardRapidSession();
+    bool commitProvisionalIfNeeded();
+    void discardProvisionalSession();
     void applySnapshot(const SnapshotFrame &frame);
     void finishSession();
     void deliverFinal();
@@ -153,6 +156,8 @@ private:
     QTimer m_resumeTimer;
     QTimer m_armingTimer;
     QTimer m_cancelTimer;
+    // provisional 能量门：按下后等第一个有效能量帧，检测到才 dispatch(run-task)。
+    QTimer m_provisionalTimer;
 
     void settleAndMaybeRestart();
     void clearRestartPending();
@@ -178,6 +183,12 @@ private:
     qint64 m_sessionPressMonoMs = 0;
     qint64 m_currentPressMonoMs = 0;
     int m_resumeWindowMs = 0;
+
+    bool m_provisionalActive = false;
+    bool m_provisionalHadVoice = false;
+    int m_provisionalOnsetMs = -1;
+    // 热备 provisional 被丢弃时，恢复旧会话的 target，避免旧 final 写进新目标。
+    TargetTicket m_provisionalPreviousTarget;
 
     // 结构化探针：只记录状态迁移与计数，不记录音频/文本正文。
     quint64 m_probeSessionSeq = 0;

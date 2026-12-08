@@ -450,7 +450,215 @@ int AsrCaptureBackend::prearmSession()
     }
     qInfo("voice-ui: capture prearm ok");
     m_prearmed = true;
+    // 按下点就是 provisional 的能量零点：旧 final 等待期间说的话也必须算进
+    // 第二段。这里先 reset，beginProvisional 接管时不再重复 reset。
+    qwen_capture_mark_preroll_floor(m_capture);
+    qwen_capture_reset_voice_marker(m_capture);
+    m_prearmMarkerArmed = true;
+    // 旧 final 未完成，run-task 还不能发；暂停消费，保留 ring。
+    qwen_capture_set_defer_consume(m_capture, 1);
     return 0;
+}
+
+int AsrCaptureBackend::beginProvisional()
+{
+    if (!m_asr[0] || !m_asr[1] || !m_asr[2] || !m_capture) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+    if (m_active || m_provisional) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+    if (m_privacyLocked) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+
+    // 有旧任务正在收尾且池里有 ready 槽时，和普通 overlap 一样先切到新槽；
+    // 区别只是这里不 dispatch(run-task)，等第一个能量帧再提交。
+    const int previous = canStartOverlap() ? m_activeSlot : -1;
+    int slot = m_activeSlot;
+    if (previous >= 0) {
+        const int nextSlot = findReadySlot();
+        if (nextSlot < 0) {
+            return QWEN_ASR_ERR_INVALID_STATE;
+        }
+        slot = nextSlot;
+        m_draining[previous] = true;
+        m_activeSlot = slot;
+        resetSlotText(slot);
+    }
+
+    int rc = 0;
+    const bool adoptPrearm = previous < 0 && m_prearmed && m_captureRecording;
+    if (adoptPrearm) {
+        // prearm 已经把采集开在同槽；这里只接管，不再 begin 一次。
+        m_prearmed = false;
+        rc = routeTo(slot);
+    } else if (m_captureRecording) {
+        rc = routeTo(slot);
+    } else {
+        rc = beginCaptureOn(slot, true);
+    }
+    if (rc != 0) {
+        if (previous >= 0) {
+            m_activeSlot = previous;
+            m_draining[previous] = false;
+        }
+        m_active = false;
+        m_provisional = false;
+        return rc;
+    }
+
+    // 旧 tail 还在跑时，新采集已经接管同一条流；先把旧 stop 交掉，避免它继续
+    // 吃新段音频。这个 handoff 和普通 overlap 完全同义。
+    if (m_endStopPending) {
+        dispatchSlot(m_endSlot, simpleCommand("stop"));
+        qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
+                          << QDateTime::currentMSecsSinceEpoch();
+        m_endStopPending = false;
+        m_endSlot = -1;
+        m_captureEndTimer.stop();
+    }
+
+    // 按键前的音频不算本轮：推进隐私 floor 并重置能量起点。此后 ring 里
+    // 只把新写入的样本当候选，避免上一段尾音误触发。
+    // 但 prearmSession 已在按下点 reset 过；接管时不能再 reset，否则会丢掉
+    // 用户在等待旧 final 期间已经说出的第二段开头。
+    if (!adoptPrearm || !m_prearmMarkerArmed) {
+        qwen_capture_mark_preroll_floor(m_capture);
+        qwen_capture_reset_voice_marker(m_capture);
+    }
+    m_prearmMarkerArmed = false;
+
+    m_provisional = true;
+    m_provisionalPreviousSlot = previous;
+    m_active = false;
+    m_prearmed = false;
+    // 还没有 run-task；drain 暂停，不能把静默等待算成“无首帧”而关麦。
+    qwen_capture_set_defer_consume(m_capture, 1);
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("provisional_begin")},
+        {QStringLiteral("slot"), slot},
+        {QStringLiteral("previous_slot"), previous},
+        {QStringLiteral("recording"), m_captureRecording},
+        {QStringLiteral("ending"), m_captureEnding},
+    });
+    return 0;
+}
+
+int AsrCaptureBackend::commitProvisional()
+{
+    if (!m_provisional || !m_capture || m_active) {
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+    // 从第一个有效能量帧起点送音频；不把已经确认的静音送给服务端。
+    const int onset = qwen_capture_trim_to_voice(m_capture, 0);
+    if (onset < 0) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("provisional_commit_reject")},
+            {QStringLiteral("reason"), QStringLiteral("no_onset")},
+            {QStringLiteral("slot"), m_activeSlot},
+        });
+        return QWEN_ASR_ERR_INVALID_STATE;
+    }
+
+    const int slot = m_activeSlot;
+    if (m_endStopPending) {
+        dispatchSlot(m_endSlot, simpleCommand("stop"));
+        qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
+                          << QDateTime::currentMSecsSinceEpoch();
+        m_endStopPending = false;
+        m_endSlot = -1;
+        m_captureEndTimer.stop();
+    }
+    const QByteArray start = startCommand();
+    qInfo().noquote() << "voice-ui: evt asr_dispatch_start" << QDateTime::currentMSecsSinceEpoch();
+    const int rc = dispatchSlot(slot, start);
+    qInfo().noquote() << "voice-ui: evt asr_dispatch_return" << QDateTime::currentMSecsSinceEpoch();
+    if (rc != 0) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("provisional_commit_error")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("rc"), rc},
+            {QStringLiteral("onset_ms"), onset},
+        });
+        // 任务没启动成功，采集也要停干净，避免 drain 继续往未启动的任务喂帧。
+        qwen_capture_mark_preroll_floor(m_capture);
+        qwen_capture_end_async_ex(m_capture, 0);
+        m_captureRecording = false;
+        m_captureEnding = true;
+        m_captureEndTimer.start();
+        m_provisional = false;
+        m_provisionalPreviousSlot = -1;
+        qwen_capture_set_defer_consume(m_capture, 0);
+        return rc;
+    }
+
+    m_taskActive[slot] = true;
+    m_awaitingStart[slot] = true;
+    m_active = true;
+    m_provisional = false;
+    m_provisionalPreviousSlot = -1;
+    // run-task 已发出；恢复 drain，从 trim_to_voice 定位的 onset 开始喂。
+    qwen_capture_set_defer_consume(m_capture, 0);
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("provisional_commit")},
+        {QStringLiteral("slot"), slot},
+        {QStringLiteral("onset_ms"), onset},
+    });
+    return 0;
+}
+
+void AsrCaptureBackend::discardProvisional()
+{
+    if (!m_provisional) {
+        return;
+    }
+    // 丢弃不是提交：先恢复消费，再 route/end，避免 defer 状态泄漏到下一段。
+    qwen_capture_set_defer_consume(m_capture, 0);
+    const int previous = m_provisionalPreviousSlot;
+    m_provisional = false;
+    m_provisionalPreviousSlot = -1;
+
+    // 双句柄热备时，旧任务还在收尾；丢弃本轮新槽后应把采集路由回旧槽，
+    // 否则旧任务剩下的音频会被错误地留在新槽。
+    if (previous >= 0 && m_captureRecording) {
+        if (routeTo(previous) == 0) {
+            m_activeSlot = previous;
+            m_draining[previous] = false;
+            m_active = false;
+            probeEvent(QJsonObject{
+                {QStringLiteral("evt"), QStringLiteral("provisional_discard")},
+                {QStringLiteral("slot"), previous},
+                {QStringLiteral("reason"), QStringLiteral("route_back")},
+            });
+            return;
+        }
+    }
+
+    if (m_captureRecording) {
+        // 整个按压窗口没有有效能量：推进隐私 floor，停采集，但不 dispatch stop。
+        qwen_capture_mark_preroll_floor(m_capture);
+        qwen_capture_end_async_ex(m_capture, 0);
+        m_captureRecording = false;
+        m_captureEnding = true;
+        m_captureEndTimer.start();
+    }
+    m_active = false;
+    m_prearmed = false;
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("provisional_discard")},
+        {QStringLiteral("slot"), m_activeSlot},
+        {QStringLiteral("reason"), QStringLiteral("no_voice")},
+        {QStringLiteral("ending"), m_captureEnding},
+    });
+}
+
+int AsrCaptureBackend::provisionalVoiceOnsetMs() const
+{
+    if (!m_provisional || !m_capture) {
+        return -1;
+    }
+    return qwen_capture_voice_onset_ms(m_capture);
 }
 
 void AsrCaptureBackend::discardPrearm()
@@ -458,10 +666,12 @@ void AsrCaptureBackend::discardPrearm()
     if (!m_prearmed || m_active || !m_capture) {
         return;
     }
+    qwen_capture_set_defer_consume(m_capture, 0);
     qwen_capture_end_async(m_capture);
     m_captureRecording = false;
     m_captureEnding = true;
     m_prearmed = false;
+    m_prearmMarkerArmed = false;
     m_captureEndTimer.start();
 }
 
@@ -920,6 +1130,8 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
         }
         m_captureEnding = false;
         m_captureRecording = true;
+        // 默认恢复消费；provisional 路径会在返回前立刻置 defer=1。
+        qwen_capture_set_defer_consume(m_capture, 0);
         if (m_endStopPending && m_endSlot >= 0) {
             // 新会话已接管采集流；旧句柄的 tail 不再继续，优先保第二段开头。
             dispatchSlot(m_endSlot, simpleCommand("stop"));

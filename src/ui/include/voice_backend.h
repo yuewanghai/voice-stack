@@ -38,6 +38,25 @@ public:
     virtual int prearmSession() { return 0; }
     /** 放弃预开采集（按下后又松开、旧会话失败等）。默认空实现。 */
     virtual void discardPrearm() {}
+
+    /**
+     * 按下后的 provisional 阶段：只准备采集/WS，不 dispatch(run-task)。
+     * 默认退回 beginSession()，让旧后端保持“按下即开始”的语义。
+     */
+    virtual bool supportsProvisional() const { return false; }
+    virtual int beginProvisional() { return beginSession(); }
+    /**
+     * 首个有效能量帧出现后提交：后端应先把读指针裁到能量起点，再 dispatch(start)。
+     * 默认无操作；旧后端在 beginProvisional 时已经启动任务，不需要补提交。
+     */
+    virtual int commitProvisional() { return 0; }
+    /**
+     * 丢弃 provisional（整个按压窗口没有有效能量）。默认按 discardActive() 处理。
+     * 实现方不得在这里 dispatch(stop) 一个从未启动的任务。
+     */
+    virtual void discardProvisional() { discardActive(); }
+    /** 本轮 provisional 首个能量帧距起点的毫秒数；未命中返回 -1。默认 -1。 */
+    virtual int provisionalVoiceOnsetMs() const { return -1; }
     /** 必须先 capture_end，再 dispatch(stop)。 */
     virtual int endAndStop() = 0;
     /**
