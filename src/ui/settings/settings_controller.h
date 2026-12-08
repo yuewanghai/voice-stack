@@ -18,6 +18,8 @@ class SettingsController : public QObject
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(bool autostartEnabled READ autostartEnabled NOTIFY systemTogglesChanged)
+    Q_PROPERTY(bool watchdogEnabled READ watchdogEnabled NOTIFY systemTogglesChanged)
     Q_PROPERTY(QString keyStorageLabel READ keyStorageLabel NOTIFY keyChanged)
     Q_PROPERTY(QString modelName READ modelName CONSTANT)
     Q_PROPERTY(QString modelUrl READ modelUrl CONSTANT)
@@ -42,6 +44,8 @@ public:
     QString statusText() const { return m_statusText; }
     QString message() const { return m_message; }
     bool busy() const { return m_busy; }
+    bool autostartEnabled() const { return m_autostartEnabled; }
+    bool watchdogEnabled() const { return m_watchdogEnabled; }
 
     QString configPath() const;
     QString settingsPath() const;
@@ -53,6 +57,8 @@ public:
                           const QString &settingsHotkey);
     Q_INVOKABLE void checkStatus();
     Q_INVOKABLE void restartService();
+    Q_INVOKABLE void setAutostartEnabled(bool enabled);
+    Q_INVOKABLE void setWatchdogEnabled(bool enabled);
 
 signals:
     void themeChanged();
@@ -61,6 +67,7 @@ signals:
     void statusTextChanged();
     void messageChanged();
     void busyChanged();
+    void systemTogglesChanged();
 
 private:
     void setMessage(const QString &message);
@@ -75,6 +82,10 @@ private:
     void updateMask();
     QString statusBinary() const;
     void finishStatusProcess(int exitCode, QProcess::ExitStatus status);
+    void refreshSystemToggles();
+    bool runUserSystemctl(const QStringList &args, QString *output = nullptr) const;
+    QString autostartOverridePath() const;
+    QString watchdogDropInPath() const;
 
     QString m_theme = QStringLiteral("classic");
     QString m_endpoint;
@@ -87,6 +98,8 @@ private:
     QString m_statusText;
     QString m_message;
     bool m_busy = false;
+    bool m_autostartEnabled = true;
+    bool m_watchdogEnabled = true;
 
     QProcess m_statusProcess;
 };

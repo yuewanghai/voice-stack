@@ -76,6 +76,51 @@ quint64 monotonicMs()
 // 同一 InputContext 在宽限内回来则继续本次录音，超过才向 UI 取消。
 constexpr int kFocusGraceMs = 400;
 
+Key parseHotkey(const QString &value)
+{
+    if (value == QLatin1String("Control"))
+        return Key(FcitxKey_Control_L);
+    if (value == QLatin1String("Alt"))
+        return Key(FcitxKey_Alt_L);
+    if (value == QLatin1String("Shift"))
+        return Key(FcitxKey_Shift_L);
+    if (value == QLatin1String("Super"))
+        return Key(FcitxKey_Super_L);
+    return Key(value.toStdString());
+}
+
+bool keyMatches(const Key &event, const Key &configured)
+{
+    if (!configured.isValid())
+        return false;
+    if (configured.isModifier()) {
+        const auto sym = configured.sym();
+        if (sym == FcitxKey_Control_L || sym == FcitxKey_Control_R)
+            return event.sym() == FcitxKey_Control_L || event.sym() == FcitxKey_Control_R;
+        if (sym == FcitxKey_Alt_L || sym == FcitxKey_Alt_R)
+            return event.sym() == FcitxKey_Alt_L || event.sym() == FcitxKey_Alt_R;
+        if (sym == FcitxKey_Shift_L || sym == FcitxKey_Shift_R)
+            return event.sym() == FcitxKey_Shift_L || event.sym() == FcitxKey_Shift_R;
+        if (sym == FcitxKey_Super_L || sym == FcitxKey_Super_R
+            || sym == FcitxKey_Meta_L || sym == FcitxKey_Meta_R)
+            return event.sym() == FcitxKey_Super_L || event.sym() == FcitxKey_Super_R
+                   || event.sym() == FcitxKey_Meta_L || event.sym() == FcitxKey_Meta_R;
+    }
+    return event.check(configured);
+}
+
+bool modifierOnlyConflict(const QString &a, const QString &b)
+{
+    auto modifierOnly = [](const QString &value) {
+        return value == QLatin1String("Control") || value == QLatin1String("Alt")
+               || value == QLatin1String("Shift") || value == QLatin1String("Super");
+    };
+    auto uses = [](const QString &value, const QString &modifier) {
+        return value == modifier || value.startsWith(modifier + QLatin1Char('+'));
+    };
+    return (modifierOnly(a) && uses(b, a)) || (modifierOnly(b) && uses(a, b));
+}
+
 class VoiceBrokerAddon : public AddonInstance {
 public:
     explicit VoiceBrokerAddon(AddonManager *manager)
@@ -139,14 +184,17 @@ private:
             }
         }
 
-        fcitx::Key recordingKey(recording.toStdString());
+        fcitx::Key recordingKey = parseHotkey(recording);
         if (!recordingKey.isValid())
             recordingKey = fcitx::Key(FcitxKey_F8);
-        fcitx::Key settingsKey(settings.toStdString());
-        if (!settingsKey.isValid())
-            settingsKey = fcitx::Key("Control+Alt+V");
-        if (settingsKey.normalize() == recordingKey.normalize())
-            settingsKey = fcitx::Key("Control+Alt+V");
+        fcitx::Key settingsKey = parseHotkey(settings);
+        // 设置键只用单个修饰键会在每次按 Ctrl/Alt 时弹窗，视为无效配置。
+        if (!settingsKey.isValid() || settingsKey.isModifier())
+            settingsKey = parseHotkey(QStringLiteral("Control+Alt+V"));
+        if (modifierOnlyConflict(recording, settings))
+            settingsKey = fcitx::Key();
+        else if (settingsKey.normalize() == recordingKey.normalize())
+            settingsKey = parseHotkey(QStringLiteral("Control+Alt+V"));
         if (settingsKey.normalize() == recordingKey.normalize()) {
             // 配置文件被手工改成同一个键时，宁可关闭设置键，也不要让录音键被抢走。
             settingsKey = fcitx::Key();
@@ -497,7 +545,7 @@ private:
         const fcitx::Key key = keyEvent.key().normalize();
         // 设置快捷键：只在按下时发一次，自动重复和 release 都吃掉，
         // 避免长按弹出多个设置请求。
-        if (m_settingsKey.isValid() && key.check(m_settingsKey)) {
+        if (m_settingsKey.isValid() && keyMatches(key, m_settingsKey)) {
             keyEvent.filterAndAccept();
             if (keyEvent.isRelease()) {
                 m_settingsKeyHeld = false;
@@ -533,7 +581,7 @@ private:
             sendCancel();
             return;
         }
-        if (!m_recordingKey.isValid() || !key.check(m_recordingKey)) {
+        if (!m_recordingKey.isValid() || !keyMatches(key, m_recordingKey)) {
             return;
         }
         const quint64 eventMs = monotonicMs();

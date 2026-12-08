@@ -220,6 +220,42 @@ Rectangle {
             }
 
             SettingsCard {
+                heading: "启动与守护"
+                hint: "开机自启通过桌面自启动入口实现；守护由 systemd 在异常退出时自动拉起。两项都只影响当前用户。"
+
+                Column {
+                    width: parent.width
+                    spacing: 10
+
+                    Row {
+                        spacing: 10
+
+                        SettingsButton {
+                            label: settingsController.autostartEnabled ? "开机自启：开" : "开机自启：关"
+                            primary: settingsController.autostartEnabled
+                            onActivated: settingsController.setAutostartEnabled(
+                                             !settingsController.autostartEnabled)
+                        }
+
+                        SettingsButton {
+                            label: settingsController.watchdogEnabled ? "异常拉起：开" : "异常拉起：关"
+                            primary: settingsController.watchdogEnabled
+                            onActivated: settingsController.setWatchdogEnabled(
+                                             !settingsController.watchdogEnabled)
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "关闭开机自启会写入当前用户的 autostart 覆盖文件；关闭异常拉起会写 systemd drop-in，下次服务启动生效。"
+                        color: root.muted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
+            SettingsCard {
                 heading: "运行状态"
                 hint: "状态自检会检查 Fcitx5 进程、addon 是否加载、UI 进程、socket 与配置文件。"
 

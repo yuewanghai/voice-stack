@@ -19,6 +19,17 @@ const QString kDefaultEndpoint =
 const QString kDefaultRecordingHotkey = QStringLiteral("F8");
 const QString kDefaultSettingsHotkey = QStringLiteral("Control+Alt+V");
 
+bool isModifierOnlyHotkey(const QString &value)
+{
+    return value == QLatin1String("Control") || value == QLatin1String("Alt")
+           || value == QLatin1String("Shift") || value == QLatin1String("Super");
+}
+
+bool hotkeyUsesModifier(const QString &value, const QString &modifier)
+{
+    return value == modifier || value.startsWith(modifier + QLatin1Char('+'));
+}
+
 QString normalizeHotkey(const QString &input, QString *error)
 {
     const QString value = input.trimmed();
@@ -57,6 +68,11 @@ QString normalizeHotkey(const QString &input, QString *error)
     }
 
     if (key.isEmpty()) {
+        // 允许单个修饰键作为快捷键；多个修饰键（如 Control+Alt）不合法，
+        // 因为它们没有明确的“主按键”，容易和其它快捷键产生歧义。
+        if (modifiers.size() == 1) {
+            return modifiers.first();
+        }
         if (error)
             *error = QStringLiteral("快捷键缺少主按键");
         return {};
@@ -219,6 +235,7 @@ void SettingsController::refresh()
     updateMask();
     emit themeChanged();
     emit hotkeysChanged();
+    refreshSystemToggles();
     setMessage(QStringLiteral("已读取本地配置"));
 }
 
@@ -362,6 +379,18 @@ bool SettingsController::save(const QString &theme,
         setMessage(QStringLiteral("保存失败：录音快捷键和设置快捷键不能相同"));
         return false;
     }
+    // 单个修饰键只用于录音。设置键若也只用 Ctrl/Alt，会在每次按修饰键时弹窗。
+    if (isModifierOnlyHotkey(normalizedSettings)) {
+        setMessage(QStringLiteral("保存失败：设置快捷键不能只用单个修饰键"));
+        return false;
+    }
+    if ((isModifierOnlyHotkey(normalizedRecording)
+         && hotkeyUsesModifier(normalizedSettings, normalizedRecording))
+        || (isModifierOnlyHotkey(normalizedSettings)
+            && hotkeyUsesModifier(normalizedRecording, normalizedSettings))) {
+        setMessage(QStringLiteral("保存失败：单个修饰键不能与另一个快捷键共用同一个修饰键"));
+        return false;
+    }
 
     const QString key = apiKey.trimmed().isEmpty() ? m_key : apiKey.trimmed();
     if (key.isEmpty()) {
@@ -482,6 +511,129 @@ void SettingsController::restartService()
     }
     setMessage(QStringLiteral("已请求重启服务；稍后会自动检查状态"));
     QTimer::singleShot(1200, this, &SettingsController::checkStatus);
+}
+
+bool SettingsController::runUserSystemctl(const QStringList &args, QString *output) const
+{
+    const QString systemctl = QStandardPaths::findExecutable(QStringLiteral("systemctl"));
+    if (systemctl.isEmpty())
+        return false;
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(systemctl, QStringList{QStringLiteral("--user")} + args);
+    if (!process.waitForStarted(1000))
+        return false;
+    process.waitForFinished(3000);
+    if (output)
+        *output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+}
+
+QString SettingsController::autostartOverridePath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+           + QStringLiteral("/autostart/voice-stack-ui.desktop");
+}
+
+QString SettingsController::watchdogDropInPath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+           + QStringLiteral("/systemd/user/voice-stack-ui.service.d/restart.conf");
+}
+
+void SettingsController::refreshSystemToggles()
+{
+    const QString systemAutostart =
+        QStringLiteral("/etc/xdg/autostart/voice-stack-ui.desktop");
+    const QString override = autostartOverridePath();
+
+    bool hiddenOverride = false;
+    QFile overrideFile(override);
+    if (overrideFile.open(QIODevice::ReadOnly)) {
+        const QString content = QString::fromUtf8(overrideFile.readAll());
+        hiddenOverride = content.contains(QStringLiteral("X-Voice-Stack-Override=true"))
+                         && content.contains(QStringLiteral("Hidden=true"));
+    }
+
+    if (QFileInfo::exists(systemAutostart)) {
+        m_autostartEnabled = !hiddenOverride;
+    } else if (QFileInfo::exists(override)) {
+        m_autostartEnabled = !hiddenOverride;
+    } else {
+        QString output;
+        runUserSystemctl({QStringLiteral("is-enabled"), QStringLiteral("voice-stack-ui.service")},
+                         &output);
+        m_autostartEnabled = output.contains(QStringLiteral("enabled"));
+    }
+
+    m_watchdogEnabled = true;
+    QFile dropIn(watchdogDropInPath());
+    if (dropIn.open(QIODevice::ReadOnly)) {
+        const QString content = QString::fromUtf8(dropIn.readAll());
+        if (content.contains(QStringLiteral("Restart=no")))
+            m_watchdogEnabled = false;
+    }
+    emit systemTogglesChanged();
+}
+
+void SettingsController::setAutostartEnabled(bool enabled)
+{
+    const QString override = autostartOverridePath();
+    QDir().mkpath(QFileInfo(override).absolutePath());
+
+    if (enabled) {
+        QFile existing(override);
+        if (existing.open(QIODevice::ReadOnly)
+            && QString::fromUtf8(existing.readAll()).contains(
+                   QStringLiteral("X-Voice-Stack-Override=true"))) {
+            existing.close();
+            QFile::remove(override);
+        }
+
+        // 系统级安装已经提供 /etc/xdg/autostart；只有缺它时才补 per-user 入口。
+        if (!QFileInfo::exists(QStringLiteral("/etc/xdg/autostart/voice-stack-ui.desktop"))
+            && !QFileInfo::exists(override)) {
+            const QString autostartBin =
+                QStandardPaths::findExecutable(QStringLiteral("voice-stack-autostart"));
+            const QString exec = autostartBin.isEmpty()
+                                     ? QStringLiteral("/usr/local/bin/voice-ui --real --broker")
+                                     : autostartBin;
+            const QString desktop =
+                QStringLiteral("[Desktop Entry]\nType=Application\nName=Voice Stack\n"
+                               "Comment=Linux 原生语音输入\nExec=") + exec
+                + QStringLiteral("\nTerminal=false\nNoDisplay=true\n"
+                                 "X-GNOME-Autostart-enabled=true\n");
+            writePrivateFile(override, desktop.toUtf8());
+        }
+        runUserSystemctl({QStringLiteral("enable"), QStringLiteral("voice-stack-ui.service")});
+        setMessage(QStringLiteral("已开启开机自启；下次登录生效"));
+    } else {
+        const QString desktop =
+            QStringLiteral("[Desktop Entry]\nType=Application\nName=Voice Stack\n"
+                           "Hidden=true\nX-Voice-Stack-Override=true\n"
+                           "X-GNOME-Autostart-enabled=false\n");
+        writePrivateFile(override, desktop.toUtf8());
+        runUserSystemctl({QStringLiteral("disable"), QStringLiteral("voice-stack-ui.service")});
+        setMessage(QStringLiteral("已关闭开机自启；当前服务不受影响"));
+    }
+    refreshSystemToggles();
+}
+
+void SettingsController::setWatchdogEnabled(bool enabled)
+{
+    const QString path = watchdogDropInPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    const QString content = enabled
+        ? QStringLiteral("[Service]\nRestart=on-failure\nRestartSec=2\n")
+        : QStringLiteral("[Service]\nRestart=no\nRestartSec=2\n");
+    if (!writePrivateFile(path, content.toUtf8())) {
+        setMessage(QStringLiteral("保存失败：无法写入守护配置"));
+        return;
+    }
+    runUserSystemctl({QStringLiteral("daemon-reload")});
+    setMessage(enabled ? QStringLiteral("已开启异常退出自动拉起；下次服务启动生效")
+                       : QStringLiteral("已关闭异常退出自动拉起；下次服务启动生效"));
+    refreshSystemToggles();
 }
 
 void SettingsController::setMessage(const QString &message)

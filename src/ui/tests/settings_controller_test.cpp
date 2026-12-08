@@ -17,6 +17,8 @@ private slots:
     void savesThemeAndKeyWithoutExposingKey();
     void keepsKeyWhenFieldIsEmpty();
     void rejectsUnknownThemeAndBadHotkeys();
+    void acceptsSingleModifierHotkey();
+    void rejectsModifierOnlyConflict();
     void normalizesHotkeysAndWritesThem();
 };
 
@@ -128,6 +130,39 @@ void SettingsControllerTest::rejectsUnknownThemeAndBadHotkeys()
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
                              QStringLiteral("F8"), QStringLiteral("F8")));
     QVERIFY(controller.message().contains(QStringLiteral("相同")));
+}
+
+void SettingsControllerTest::acceptsSingleModifierHotkey()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QVERIFY(controller.save(QStringLiteral("classic"), QString(),
+                            QStringLiteral("Ctrl"),
+                            QStringLiteral("F9")));
+    QCOMPARE(controller.recordingHotkey(), QStringLiteral("Control"));
+    QCOMPARE(controller.settingsHotkey(), QStringLiteral("F9"));
+}
+
+void SettingsControllerTest::rejectsModifierOnlyConflict()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("Control"),
+                             QStringLiteral("Control+Alt+V")));
+    QVERIFY(controller.message().contains(QStringLiteral("共用")));
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("F8"),
+                             QStringLiteral("Control")));
+    QVERIFY(controller.message().contains(QStringLiteral("设置快捷键")));
 }
 
 void SettingsControllerTest::normalizesHotkeysAndWritesThem()

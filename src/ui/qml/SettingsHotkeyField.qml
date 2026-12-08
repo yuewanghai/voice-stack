@@ -7,6 +7,7 @@ Rectangle {
 
     property string text: ""
     property string placeholderText: "点击后按下快捷键"
+    property var heldModifiers: []
 
     width: parent ? parent.width : 400
     height: 46
@@ -16,6 +17,21 @@ Rectangle {
     color: "#FFFFFF"
     border.width: 1
     border.color: root.activeFocus ? "#4D6BFE" : "#DFE4EC"
+
+    onActiveFocusChanged: {
+        if (!activeFocus)
+            heldModifiers = []
+    }
+
+    function modifierName(key) {
+        switch (key) {
+        case Qt.Key_Control: return "Control"
+        case Qt.Key_Alt: return "Alt"
+        case Qt.Key_Shift: return "Shift"
+        case Qt.Key_Meta: return "Super"
+        default: return ""
+        }
+    }
 
     function keyName(event) {
         const key = event.key
@@ -64,11 +80,15 @@ Rectangle {
         }
         if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
             root.text = ""
+            root.heldModifiers = []
             event.accepted = true
             return
         }
-        if (event.key === Qt.Key_Control || event.key === Qt.Key_Shift
-            || event.key === Qt.Key_Alt || event.key === Qt.Key_Meta) {
+        const modifier = root.modifierName(event.key)
+        if (modifier) {
+            if (root.heldModifiers.indexOf(modifier) < 0)
+                root.heldModifiers = root.heldModifiers.concat([modifier])
+            root.text = root.heldModifiers.join("+")
             event.accepted = true
             return
         }
@@ -79,18 +99,30 @@ Rectangle {
             return
         }
 
-        const parts = []
-        if (event.modifiers & Qt.ControlModifier)
-            parts.push("Control")
-        if (event.modifiers & Qt.AltModifier)
-            parts.push("Alt")
-        if (event.modifiers & Qt.ShiftModifier)
-            parts.push("Shift")
-        if (event.modifiers & Qt.MetaModifier)
-            parts.push("Super")
+        const parts = root.heldModifiers.slice()
+        if (parts.length === 0) {
+            if (event.modifiers & Qt.ControlModifier)
+                parts.push("Control")
+            if (event.modifiers & Qt.AltModifier)
+                parts.push("Alt")
+            if (event.modifiers & Qt.ShiftModifier)
+                parts.push("Shift")
+            if (event.modifiers & Qt.MetaModifier)
+                parts.push("Super")
+        }
         parts.push(name)
         root.text = parts.join("+")
         event.accepted = true
+    }
+
+    Keys.onReleased: (event) => {
+        const modifier = root.modifierName(event.key)
+        if (modifier) {
+            root.heldModifiers = root.heldModifiers.filter(function (item) {
+                return item !== modifier
+            })
+            event.accepted = true
+        }
     }
 
     Text {
