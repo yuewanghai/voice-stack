@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Stack · .deb 打包策略</title>
+<style>
+  :root{
+    --bg:#f4f6f7;
+    --paper:#ffffff;
+    --ink:#17202a;
+    --muted:#5d6b78;
+    --line:#dbe2e8;
+    --teal:#0f766e;
+    --teal-weak:#e7f4f1;
+    --amber:#a16207;
+    --amber-weak:#fdf4df;
+    --red:#b42318;
+    --red-weak:#fdeceb;
+    --indigo:#4338ca;
+    --indigo-weak:#edebfd;
+    --shadow:0 12px 34px rgba(23,32,42,.065);
+    --radius:16px;
+    --sans:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --mono:"JetBrains Mono","SFMono-Regular","Cascadia Code","Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{max-width:100%;overflow-x:hidden}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.72}
+  a{color:var(--teal);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 28px}
+  header.hero{border-bottom:1px solid var(--line);padding:54px 0 38px;background:
+    radial-gradient(800px 340px at 88% -10%,rgba(67,56,202,.13),transparent 60%),
+    radial-gradient(620px 320px at 4% 12%,rgba(15,118,110,.13),transparent 62%),
+    #fff}
+  .kicker{display:inline-flex;align-items:center;gap:8px;color:var(--teal);font-size:12px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--teal);display:inline-block}
+  h1{font-size:clamp(28px,4vw,44px);line-height:1.18;letter-spacing:-.02em;margin:16px 0 12px}
+  .lede{max-width:820px;margin:0;color:var(--muted);font-size:16px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.76);font-size:12px;color:var(--muted)}
+  .chip b{color:var(--ink);font-weight:700}
+  .status{background:var(--amber-weak);border-color:#efd8a9;color:var(--amber);font-weight:700}
+  nav.topnav{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.93);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  nav.topnav .wrap{display:flex;gap:4px;overflow-x:auto;padding-top:10px;padding-bottom:10px}
+  nav.topnav a{white-space:nowrap;padding:7px 10px;border-radius:9px;color:var(--muted);font-size:13px;font-weight:650}
+  nav.topnav a:hover{background:var(--teal-weak);color:var(--teal);text-decoration:none}
+  main{padding:38px 0 62px}
+  section{margin-bottom:44px}
+  .sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+  h2{font-size:23px;line-height:1.32;margin:0 0 4px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:14px;margin:0}
+  .num{font-family:var(--mono);font-size:12px;color:var(--teal);background:var(--teal-weak);border-radius:8px;padding:4px 8px;white-space:nowrap}
+  .panel{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px}
+  .grid{display:grid;gap:14px}
+  .grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  @media(max-width:900px){.grid.two,.grid.three{grid-template-columns:1fr}}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow)}
+  .card h3{font-size:15px;margin:0 0 8px;line-height:1.45}
+  .card p{margin:0;color:var(--muted);font-size:13.5px}
+  .callout{border-left:4px solid var(--teal);background:linear-gradient(90deg,var(--teal-weak),#fff 46%);border-radius:12px;padding:15px 18px;margin:16px 0}
+  .callout.warn{border-left-color:var(--amber);background:linear-gradient(90deg,var(--amber-weak),#fff 46%)}
+  .callout.bad{border-left-color:var(--red);background:linear-gradient(90deg,var(--red-weak),#fff 46%)}
+  .callout strong{display:block;margin-bottom:4px}
+  .callout p{margin:0;color:var(--muted);font-size:14px}
+  .tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.04em;padding:3px 7px;border-radius:6px;margin-bottom:8px}
+  .tag.teal{background:var(--teal-weak);color:var(--teal)}
+  .tag.amber{background:var(--amber-weak);color:var(--amber)}
+  .tag.red{background:var(--red-weak);color:var(--red)}
+  .tag.indigo{background:var(--indigo-weak);color:var(--indigo)}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;min-width:720px;font-size:13px}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f8fafb;font-size:12.5px;font-weight:750;color:#33414f}
+  tr:last-child td{border-bottom:0}
+  td span,th span{display:inline}
+  code.inline{font-family:var(--mono);font-size:12px;background:#f1f4f6;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  pre{background:#101820;color:#d7e0e8;border-radius:12px;padding:15px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.62;margin:12px 0 0}
+  .code-label{display:block;color:var(--muted);font-size:12px;font-weight:700;margin:14px 0 0}
+  ul{margin:8px 0 0;padding-left:20px}
+  li{margin:5px 0;color:var(--muted)}
+  li b{color:var(--ink)}
+  .flow{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
+  .node{flex:1 1 140px;min-width:130px;background:#fbfcfd;border:1px solid var(--line);border-radius:12px;padding:12px 13px}
+  .node b{display:block;font-size:13px;line-height:1.35;margin-bottom:3px}
+  .node span{display:block;color:var(--muted);font-size:11.5px;line-height:1.45}
+  .arrow{display:flex;align-items:center;justify-content:center;color:var(--teal);font-weight:800;font-size:18px;min-width:18px}
+  @media(max-width:900px){.flow{flex-direction:column;gap:0}.flow .arrow{transform:rotate(90deg);min-height:18px}.flow .node{min-width:0;width:100%;flex:0 0 auto}}
+  details{border:1px solid var(--line);border-radius:12px;background:#fbfcfd;padding:12px 14px;margin-top:12px}
+  summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:650}
+  .rec{display:grid;grid-template-columns:56px 1fr;gap:12px;align-items:start;padding:15px;border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:10px}
+  .rec .grade{font-family:var(--mono);font-weight:800;font-size:12px;color:#fff;background:var(--ink);border-radius:8px;padding:7px 8px;text-align:center}
+  .rec h3{font-size:15px;margin:0 0 4px}
+  .rec p{margin:0;color:var(--muted);font-size:13.5px}
+  .footer{border-top:1px solid var(--line);padding:24px 0 44px;color:var(--muted);font-size:13px}
+  .footer .wrap{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .small{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="kicker"><span class="dot"></span>Packaging Specification / Design Draft</span>
+    <h1>Voice Stack · <span style="font-family:var(--mono);font-size:.86em">.deb</span> 打包策略</h1>
+    <p class="lede">把安装、服务、配置、升级、卸载的边界重新划清。包管理器管程序，用户管配置；root 不替用户启停服务；每个发行版单独构建。</p>
+    <div class="meta">
+      <span class="chip status">设计稿 · 尚未实现</span>
+      <span class="chip"><b>版本</b> 5.0.0-alpha.1</span>
+      <span class="chip"><b>基线</b> b569e0b</span>
+      <span class="chip"><b>范围</b> Deepin 25 / Debian / Ubuntu</span>
+    </div>
+  </div>
+</header>
+
+<nav class="topnav">
+  <div class="wrap">
+    <a href="#principles">原则</a>
+    <a href="#matrix">支持矩阵</a>
+    <a href="#boundary">包边界</a>
+    <a href="#layout">文件布局</a>
+    <a href="#deps">依赖</a>
+    <a href="#build">构建</a>
+    <a href="#service">服务与首启</a>
+    <a href="#config">配置与密钥</a>
+    <a href="#migration">迁移与卸载</a>
+    <a href="#acceptance">验收</a>
+    <a href="#release">发布</a>
+    <a href="#open">待决</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<section id="principles">
+  <div class="sec-head">
+    <div><h2>六条原则</h2><p class="sub">先把边界定死，再谈目录和脚本。</p></div>
+    <span class="num">00 / Principles</span>
+  </div>
+
+  <div class="callout">
+    <strong>`.deb` 不是把 `install_voice_stack.sh` 包一层。</strong>
+    <p>它是一套独立的安装系统：包管理器管程序，用户管配置；root 不替用户启停服务；每个发行版单独构建。</p>
+  </div>
+
+  <div class="grid three">
+    <div class="card"><span class="tag teal">01</span><h3>不做一个通用 deb</h3><p>Qt、Fcitx5、Rust 版本在 Deepin 25、Debian 12、Ubuntu 24.04 之间不一致，必须在目标发行版的干净环境里分别构建。</p></div>
+    <div class="card"><span class="tag teal">02</span><h3>不打包 Qt</h3><p>Qt 动态链接目标发行版；只打包 <code class="inline">libqwen_asr.so.4</code>、<code class="inline">libqwen_capture.so.4</code> 这两个私有 Rust 库。</p></div>
+    <div class="card"><span class="tag teal">03</span><h3>postinst 不碰用户 session</h3><p><code class="inline">systemctl --user</code> 由用户登录后的 autostart 或用户自己执行；root 安装脚本不能假装能管理所有用户的服务。</p></div>
+  </div>
+
+  <div class="grid three" style="margin-top:14px">
+    <div class="card"><span class="tag amber">04</span><h3>API Key 不进 deb</h3><p>首次使用走 <code class="inline">voice-stack-config</code> 或设置页；优先系统密钥环，失败回退 0600 文件。</p></div>
+    <div class="card"><span class="tag amber">05</span><h3>升级不杀进程，卸载不删用户数据</h3><p>包管理器只管理包文件；用户配置、密钥环条目、正在运行的会话不由 root 强行清理。</p></div>
+    <div class="card"><span class="tag amber">06</span><h3>先 Deepin 25，再复制</h3><p>先把 Deepin 25 的包做干净，再复制到 Debian/Ubuntu；不要一开始就追求“所有发行版通吃”。</p></div>
+  </div>
+</section>
+
+<section id="matrix">
+  <div class="sec-head">
+    <div><h2>支持矩阵与版本策略</h2><p class="sub">版本不对，包一定出问题；先锁定目标。</p></div>
+    <span class="num">01 / Matrix</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>目标</span></th><th><span>定位</span></th><th><span>Qt</span></th><th><span>Fcitx5</span></th><th><span>Rust</span></th><th><span>备注</span></th></tr></thead>
+      <tbody>
+        <tr><td><span>Deepin 25 crimson</span></td><td><span>首个目标</span></td><td><span>6.8</span></td><td><span>5.1.12</span></td><td><span>rustup 1.92 构建</span></td><td><span>当前开发机，先验收</span></td></tr>
+        <tr><td><span>Debian 12</span></td><td><span>第二个目标</span></td><td><span>6.4</span></td><td><span>以目标仓库为准</span></td><td><span>rustup 1.92 构建</span></td><td><span>addon 的 <code class="inline">core:</code> 版本要按目标改</span></td></tr>
+        <tr><td><span>Ubuntu 24.04</span></td><td><span>第三个目标</span></td><td><span>6.4</span></td><td><span>以目标仓库为准</span></td><td><span>rustup 1.92 构建</span></td><td><span>单独构建，不复用 Debian 包</span></td></tr>
+        <tr><td><span>Ubuntu 22.04</span></td><td><span>暂不作为首个目标</span></td><td><span>6.2</span></td><td><span>以目标仓库为准</span></td><td><span>单独评估</span></td><td><span>CMake/QML API 可能不够</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <strong>版本用 Debian 语义：<code class="inline">5.0.0~alpha1-1</code>。</strong>
+    <p><code class="inline">~</code> 让 <code class="inline">5.0.0</code> 正式版能正常升级；不要写 <code class="inline">5.0.0-alpha1</code>，连字符会被当成 Debian revision。发行版补丁可用 <code class="inline">-1deepin1</code> 这类 revision。</p>
+  </div>
+
+  <p class="small">`voicebroker.conf` 里的 `Version=5.0.0-alpha.1` 和 `core:5.1.12` 不能手写死；构建时从包版本与目标 Fcitx5 版本生成。</p>
+</section>
+
+<section id="boundary">
+  <div class="sec-head">
+    <div><h2>包边界：先一个包，别过度拆</h2><p class="sub">alpha 阶段，安装组合越简单越好。</p></div>
+    <span class="num">02 / Boundary</span>
+  </div>
+
+  <div class="callout">
+    <strong>alpha 先做 <code class="inline">voice-stack</code> 单包。</strong>
+    <p>UI、设置、密钥环、私有运行库、Fcitx5 addon、systemd user unit、autostart、桌面入口都放进去。等 IBus、本地 ASR 真正落地再拆。</p>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>未来包</span></th><th><span>内容</span></th><th><span>拆分理由</span></th></tr></thead>
+      <tbody>
+        <tr><td><span><code class="inline">voice-stack</code></span></td><td><span>核心 UI、设置、密钥环、运行库</span></td><td><span>所有前端共用</span></td></tr>
+        <tr><td><span><code class="inline">voice-stack-fcitx5</code></span></td><td><span>addon + <code class="inline">voicebroker.conf</code></span></td><td><span>Fcitx5 专属，IBus 用户不需要</span></td></tr>
+        <tr><td><span><code class="inline">voice-stack-ibus</code></span></td><td><span>IBus engine</span></td><td><span>另一个输入法框架</span></td></tr>
+        <tr><td><span><code class="inline">voice-stack-local-asr</code></span></td><td><span>本地模型与回退</span></td><td><span>模型体积大，按需安装</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="layout">
+  <div class="sec-head">
+    <div><h2>文件系统布局</h2><p class="sub">从 <code class="inline">/usr/local</code> 迁到 <code class="inline">/usr</code>，否则旧路径会遮蔽新包。</p></div>
+    <span class="num">03 / Layout</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>现有安装项</span></th><th><span>deb 路径</span></th><th><span>说明</span></th></tr></thead>
+      <tbody>
+        <tr><td><span><code class="inline">/usr/local/bin/voice-ui</code></span></td><td><span><code class="inline">/usr/lib/voice-stack/voice-ui</code></span></td><td><span>真实二进制，避免通用名冲突</span></td></tr>
+        <tr><td><span><code class="inline">/usr/local/bin/voice-stack-ui</code></span></td><td><span><code class="inline">/usr/bin/voice-stack-ui</code></span></td><td><span>公开入口/wrapper；service 用它</span></td></tr>
+        <tr><td><span><code class="inline">voice-stack-*</code> 脚本</span></td><td><span><code class="inline">/usr/bin/voice-stack-*</code></span></td><td><span>统一 <code class="inline">voice-stack-</code> 前缀</span></td></tr>
+        <tr><td><span><code class="inline">libqwen_asr.so.4</code></span></td><td><span><code class="inline">/usr/lib/voice-stack/</code></span></td><td><span>私有 Rust 库</span></td></tr>
+        <tr><td><span><code class="inline">libqwen_capture.so.4</code></span></td><td><span><code class="inline">/usr/lib/voice-stack/</code></span></td><td><span>私有 Rust 库，链接 PipeWire</span></td></tr>
+        <tr><td><span><code class="inline">libvoicebroker.so</code></span></td><td><span><code class="inline">/usr/lib/${DEB_HOST_MULTIARCH}/fcitx5/</code></span></td><td><span>必须用 multiarch 路径，不能硬编码 <code class="inline">x86_64-linux-gnu</code></span></td></tr>
+        <tr><td><span><code class="inline">voicebroker.conf</code></span></td><td><span><code class="inline">/usr/share/fcitx5/addon/</code></span></td><td><span>Fcitx5 自动发现</span></td></tr>
+        <tr><td><span><code class="inline">voice-stack-ui.service</code></span></td><td><span><code class="inline">/usr/lib/systemd/user/</code></span></td><td><span>用户级 unit</span></td></tr>
+        <tr><td><span>autostart desktop</span></td><td><span><code class="inline">/etc/xdg/autostart/</code></span></td><td><span>所有用户登录后拉起</span></td></tr>
+        <tr><td><span>设置/配置 desktop</span></td><td><span><code class="inline">/usr/share/applications/</code></span></td><td><span>用户可见入口</span></td></tr>
+        <tr><td><span>文档/许可证</span></td><td><span><code class="inline">/usr/share/doc/voice-stack/</code></span></td><td><span>copyright、changelog、示例配置</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <strong><code class="inline">voice-ui</code> 这个名字太通用。</strong>
+    <p>建议公开二进制统一 <code class="inline">voice-stack-</code> 前缀，真实二进制放 <code class="inline">/usr/lib/voice-stack/</code>。如果移动，<code class="inline">voice-stack-ui</code> wrapper 的 <code class="inline">SELF_DIR</code> 逻辑和 <code class="inline">voice-stack-status</code> 里的 <code class="inline">pgrep -x voice-ui</code> 都要同步改。</p>
+  </div>
+
+  <p class="small">RPATH/RUNPATH：真实 <code class="inline">voice-ui</code> 在 <code class="inline">/usr/lib/voice-stack/</code> 时用 <code class="inline">$ORIGIN</code>；留在 <code class="inline">/usr/bin</code> 时用 <code class="inline">$ORIGIN/../lib/voice-stack</code>。不要保留构建树绝对路径；用 <code class="inline">readelf -d</code> 检查是 RUNPATH。</p>
+</section>
+
+<section id="deps">
+  <div class="sec-head">
+    <div><h2>依赖策略</h2><p class="sub">用 shlibs 抓库依赖，手动补 QML 和 Fcitx5。</p></div>
+    <span class="num">04 / Dependencies</span>
+  </div>
+
+<pre>Depends: ${shlibs:Depends}, ${misc:Depends},
+         fcitx5 (&gt;= 5.1.12),
+         qml6-module-qtquick
+Recommends: pipewire, gnome-keyring | kwalletmanager</pre>
+
+  <ul>
+    <li><b><code class="inline">fcitx5</code></b>：addon 运行必需；版本下限按目标发行版调整，不能拿 Deepin 25 的 5.1.12 硬套 Debian 12。</li>
+    <li><b><code class="inline">qml6-module-qtquick</code></b>：QML 运行时模块，<code class="inline">shlibs</code> 抓不到。</li>
+    <li><b><code class="inline">pipewire</code></b>：采集依赖 PipeWire 守护进程；用 <code class="inline">Recommends</code>，避免无桌面/兼容层环境被硬卡。</li>
+    <li><b><code class="inline">libsecret-1-0</code></b>：由 <code class="inline">shlibs</code> 带出；Secret Service 不可用时已有 0600 文件回退，不要硬依赖某个钥匙串实现。</li>
+    <li><b>不打包 Qt、不打包 Fcitx5</b>；<code class="inline">libqwen_asr.so.4</code>、<code class="inline">libqwen_capture.so.4</code> 作为私有库随包分发。</li>
+  </ul>
+
+  <span class="code-label">dpkg-shlibdeps 找不到私有库时</span>
+<pre>override_dh_shlibdeps:
+	dh_shlibdeps -- -l$(CURDIR)/debian/voice-stack/usr/lib/voice-stack</pre>
+</section>
+
+<section id="build">
+  <div class="sec-head">
+    <div><h2>构建策略</h2><p class="sub">在目标发行版里构建，不在开发机里交叉打包。</p></div>
+    <span class="num">05 / Build</span>
+  </div>
+
+  <div class="flow">
+    <div class="node"><b>源码</b><span>Cargo.lock + vendor</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>干净容器/chroot</b><span>目标发行版工具链</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>.deb</b><span>5.0.0~alpha1-1</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>lintian + dpkg -c</b><span>结构与依赖检查</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>apt 仓库</b><span>GPG 签名</span></div>
+  </div>
+
+  <details>
+    <summary>Mermaid 源码（给 AI 读）</summary>
+<pre>flowchart LR
+  SRC["源码 / Cargo.lock + vendor"] --> BUILD["目标发行版干净容器/chroot"]
+  BUILD --> DEB["voice-stack_5.0.0~alpha1-1_amd64.deb"]
+  DEB --> LINT["lintian + dpkg -c"]
+  LINT --> REPO["apt 仓库 / GPG 签名"]
+  REPO --> USER["用户 apt 安装"]
+  USER --> CFG["voice-stack-config / 密钥环"]
+  USER --> SVC["systemd --user / autostart"]
+  SVC --> ADDON["Fcitx5 addon"]</pre>
+  </details>
+
+  <div class="grid two" style="margin-top:16px">
+    <div class="card">
+      <span class="tag teal">构建环境</span>
+      <h3>每个发行版一套</h3>
+      <p>用目标发行版的 Qt/Fcitx5/PipeWire/libsecret 头文件；不要用开发机的 Qt 6.8 交叉构建。用 <code class="inline">dpkg-buildpackage -us -uc -b</code> 或 <code class="inline">sbuild</code>；固定 <code class="inline">SOURCE_DATE_EPOCH</code>。</p>
+    </div>
+    <div class="card">
+      <span class="tag amber">Rust</span>
+      <h3>distro rustc 不够</h3>
+      <p>提交 <code class="inline">Cargo.lock</code>；<code class="inline">cargo vendor</code>；构建镜像用 rustup 1.92；<code class="inline">CARGO_NET_OFFLINE=true</code>。ASR 必须带 ABI4：<code class="inline">cargo build --release --offline --features abi-v4</code>。</p>
+    </div>
+  </div>
+
+  <span class="code-label">CMake 安装</span>
+<pre>cmake -S src/ui -B build/ui \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build/ui --target voice-ui voice-stack-settings voice-stack-keyring voicebroker
+DESTDIR="$PWD/debian/voice-stack" cmake --install build/ui --prefix /usr --component ui
+DESTDIR="$PWD/debian/voice-stack" cmake --install build/ui --prefix /usr --component addon</pre>
+
+  <p class="small">构建依赖至少：<code class="inline">debhelper-compat (= 13)</code>、<code class="inline">cmake</code>、<code class="inline">ninja-build</code>、<code class="inline">g++</code>、<code class="inline">pkg-config</code>、<code class="inline">qt6-base-dev</code>、<code class="inline">qt6-declarative-dev</code>、<code class="inline">libfcitx5core-dev</code>、<code class="inline">libpipewire-0.3-dev</code>、<code class="inline">libspa-0.2-dev</code>、<code class="inline">libsecret-1-dev</code>、<code class="inline">libx11-dev</code>、<code class="inline">libxcb1-dev</code>。</p>
+</section>
+
+<section id="service">
+  <div class="sec-head">
+    <div><h2>systemd、autostart 与首启</h2><p class="sub">root 安装，不等于 root 能启动每个用户的服务。</p></div>
+    <span class="num">06 / Service</span>
+  </div>
+
+  <div class="callout warn">
+    <strong>unit 放 <code class="inline">/usr/lib/systemd/user/</code>，postinst 不要 enable/start。</strong>
+    <p>root 看不到每个用户的 <code class="inline">XDG_RUNTIME_DIR</code>，<code class="inline">systemctl --user</code> 在 root 下会失败或落到错误的总线。首启交给 autostart。</p>
+  </div>
+
+  <div class="rec"><div class="grade">01</div><div><h3>登录桌面</h3><p><code class="inline">/etc/xdg/autostart/voice-stack-ui.desktop</code> 调 <code class="inline">/usr/bin/voice-stack-autostart</code>。</p></div></div>
+  <div class="rec"><div class="grade">02</div><div><h3>检查配置</h3><p>有 Key 则 <code class="inline">systemctl --user daemon-reload</code> + <code class="inline">start</code>；没有则 <code class="inline">notify-send</code> 提示，退出 0。</p></div></div>
+  <div class="rec"><div class="grade">03</div><div><h3>没有 systemd user session</h3><p>脚本 fallback 到直接 <code class="inline">exec voice-stack-ui</code>。</p></div></div>
+
+<pre>[Unit]
+Description=Voice Stack UI
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/voice-stack/voice-ui.env
+ExecStart=/usr/bin/voice-stack-ui
+Restart=on-failure
+RestartSec=2
+SuccessExitStatus=78
+KillMode=control-group
+
+[Install]
+WantedBy=default.target</pre>
+
+  <ul>
+    <li><b><code class="inline">SuccessExitStatus=78</code></b>：未配置 Key 不被 systemd 反复重启。</li>
+    <li><b><code class="inline">KillMode=control-group</code></b>：UI 退出时子进程一起收掉。</li>
+    <li><b>hardening</b>：低风险加 <code class="inline">NoNewPrivileges=yes</code>、<code class="inline">PrivateTmp=yes</code>、<code class="inline">ProtectSystem=full</code>；不要一上来 <code class="inline">ProtectHome=strict</code>。</li>
+    <li><b>Fcitx5 addon 不会自动重载</b>：安装/升级后提示“重启 Fcitx5 或重新登录”；设置页应检测 addon 是否真的映射进 Fcitx5。</li>
+  </ul>
+</section>
+
+<section id="config">
+  <div class="sec-head">
+    <div><h2>配置与密钥</h2><p class="sub">deb 不碰用户 Key，不做网络请求。</p></div>
+    <span class="num">07 / Config</span>
+  </div>
+
+  <div class="grid two">
+    <div class="card">
+      <span class="tag red">不要做</span>
+      <h3>debconf 问 API Key</h3>
+      <p>deb 是系统级安装，Key 是每个用户自己的；root 代填会带来权限和隐私问题。安装脚本也不要在 postinst 里发网络请求、自动注册模型。</p>
+    </div>
+    <div class="card">
+      <span class="tag teal">应该做</span>
+      <h3>首次使用配置</h3>
+      <p><code class="inline">voice-stack-config</code> 或设置页；优先 <code class="inline">voice-stack-keyring set</code>，失败回退 <code class="inline">~/.config/voice-stack/voice-ui.env</code>，目录 700、文件 600。</p>
+    </div>
+  </div>
+
+  <ul>
+    <li>包只提供 <code class="inline">/usr/share/doc/voice-stack/examples/voice-ui.env.example</code>，不含真实 Key。</li>
+    <li><code class="inline">EnvironmentFile=-%h/.config/voice-stack/voice-ui.env</code> 的 <code class="inline">-</code> 表示可选；文件不存在不会导致 service 启动失败。</li>
+    <li>包不修改用户 Fcitx5 配置、不自动设为默认输入法、不写用户 home。</li>
+  </ul>
+</section>
+
+<section id="migration">
+  <div class="sec-head">
+    <div><h2>迁移、升级、卸载</h2><p class="sub">旧 <code class="inline">/usr/local</code> 是最大的坑。</p></div>
+    <span class="num">08 / Migration</span>
+  </div>
+
+  <div class="callout bad">
+    <strong>旧 <code class="inline">/usr/local/bin</code> 会遮蔽新包。</strong>
+    <p><code class="inline">/usr/local/bin</code> 在 PATH 中优先于 <code class="inline">/usr/bin</code>；旧 <code class="inline">voice-ui</code> / <code class="inline">voice-stack-ui</code> 会让新包看起来“没生效”。必须做 <code class="inline">voice-stack-migrate</code>：停旧服务、备份配置、确认后删除旧文件，再启动新服务。</p>
+  </div>
+
+  <div class="grid three">
+    <div class="card"><span class="tag amber">升级</span><h3>不替所有用户重启</h3><p>提示“重新登录或 <code class="inline">systemctl --user restart voice-stack-ui</code>”；提供 <code class="inline">voice-stack-upgrade</code> 只重启当前用户，不要 <code class="inline">pkill</code>。</p></div>
+    <div class="card"><span class="tag amber">addon</span><h3>旧 .so 还在内存</h3><p>升级后 Fcitx5 可能仍加载旧 addon；提示重启 Fcitx5，不要假设包替换后立即生效。</p></div>
+    <div class="card"><span class="tag red">卸载</span><h3>不删用户数据</h3><p><code class="inline">purge</code> 删包文件、unit、autostart、addon；不删 <code class="inline">~/.config/voice-stack</code>、密钥环条目、用户历史。</p></div>
+  </div>
+</section>
+
+<section id="acceptance">
+  <div class="sec-head">
+    <div><h2>验收矩阵</h2><p class="sub">每个包都必须过一遍，而不是只看 `dpkg -i` 成功。</p></div>
+    <span class="num">09 / Acceptance</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th><span>场景</span></th><th><span>预期</span></th></tr></thead>
+      <tbody>
+        <tr><td><span>干净机器 <code class="inline">apt install ./voice-stack_*.deb</code></span></td><td><span>依赖自动解析，无手工 <code class="inline">systemctl</code> 步骤</span></td></tr>
+        <tr><td><span>无 API Key 首次登录</span></td><td><span>autostart 提示配置，不反复重启，不崩溃</span></td></tr>
+        <tr><td><span>密钥环可用</span></td><td><span>Key 写入密钥环，配置文件为空/600</span></td></tr>
+        <tr><td><span>密钥环锁定/不可用</span></td><td><span>回退 0600 文件，状态页明确提示</span></td></tr>
+        <tr><td><span>Fcitx5 重启后</span></td><td><span>addon 已加载，F8 可用，<code class="inline">voice-stack-status</code> 全 OK</span></td></tr>
+        <tr><td><span>多用户</span></td><td><span>每个用户独立配置、独立 user service，互不影响</span></td></tr>
+        <tr><td><span>升级</span></td><td><span>旧进程不被 root 强杀；提示重新登录/重启</span></td></tr>
+        <tr><td><span>卸载</span></td><td><span>包文件清理，用户配置保留，无残留 socket/进程</span></td></tr>
+        <tr><td><span>旧 <code class="inline">/usr/local</code> 迁移</span></td><td><span>旧路径不再遮蔽新包，配置保留</span></td></tr>
+        <tr><td><span><code class="inline">lintian</code></span></td><td><span>无 error；warning 有解释</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="release">
+  <div class="sec-head">
+    <div><h2>发布工程</h2><p class="sub">只发一个 `.deb` 文件，等于没有升级通道。</p></div>
+    <span class="num">10 / Release</span>
+  </div>
+
+  <ul>
+    <li><code class="inline">debian/changelog</code>、<code class="inline">copyright</code>、<code class="inline">control</code>、<code class="inline">rules</code>、<code class="inline">install</code>、service、desktop 全部进仓库。</li>
+    <li><code class="inline">licenses/</code>、vendored soxr、Rust crates 的许可证进 <code class="inline">debian/copyright</code>；<code class="inline">lintian</code> 会查。</li>
+    <li>至少补 <code class="inline">voice-stack(1)</code>、<code class="inline">voice-stack-config(1)</code>、<code class="inline">voice-stack-status(1)</code> 三个 man page；没有 man page 的 warning 可暂接受，不要长期留着。</li>
+    <li>只给测试者：<code class="inline">apt install ./file.deb</code>；要自动更新：建 apt 仓库（<code class="inline">reprepro</code>/<code class="inline">aptly</code>），签 <code class="inline">Release</code>，给 GPG key。</li>
+    <li>CI 矩阵：Deepin 25、Debian 12、Ubuntu 24.04 各构建一次；每次跑 <code class="inline">lintian</code>、<code class="inline">dpkg -c</code>、干净 VM 安装/卸载。</li>
+  </ul>
+</section>
+
+<section id="open">
+  <div class="sec-head">
+    <div><h2>明确不做 + 待决问题</h2><p class="sub">先把决定写下来，再开写 `debian/`。</p></div>
+    <span class="num">11 / Decisions</span>
+  </div>
+
+  <div class="grid two">
+    <div class="panel">
+      <span class="tag red">明确不做</span>
+      <ul>
+        <li>不把 Qt 或 Fcitx5 打进包。</li>
+        <li>不做一个所有发行版通用的 deb。</li>
+        <li>不在 postinst 里 <code class="inline">systemctl --user enable/start</code>。</li>
+        <li>不在 deb 里写 API Key、不自动注册模型、不发起网络请求。</li>
+        <li>不自动修改用户 Fcitx5 配置或默认输入法。</li>
+        <li>不在卸载时删除用户配置、密钥环、历史数据。</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <span class="tag amber">待决</span>
+      <ul>
+        <li>首个正式支持目标是否只锁 Deepin 25，Debian/Ubuntu 作为“实验包”？</li>
+        <li>现在是否就拆 <code class="inline">voice-stack-fcitx5</code>，还是 alpha 继续单包？</li>
+        <li>是否接受把真实 <code class="inline">voice-ui</code> 移到 <code class="inline">/usr/lib/voice-stack/</code>，公开入口统一 <code class="inline">voice-stack-ui</code>？</li>
+        <li>是否自建 apt 仓库，还是先只发 <code class="inline">.deb</code> 给测试者？</li>
+        <li>密钥环不可用时，是否允许 0600 文件回退长期存在，还是设置页强制提醒？</li>
+      </ul>
+    </div>
+  </div>
+
+  <span class="code-label">最小 deb 目录骨架</span>
+<pre>debian/
+├── changelog
+├── control
+├── copyright
+├── rules
+├── install
+├── voice-stack-ui.service
+├── voice-stack-ui.desktop
+└── source/
+    └── format</pre>
+
+  <p class="small">本文只定义策略与边界，不包含完整 <code class="inline">debian/</code> 实现。真正落地时，先在 Deepin 25 的干净环境做一版，跑通安装、首启、Fcitx5 重载、升级、卸载，再复制到其他发行版。</p>
+</section>
+
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <span>Voice Stack · .deb Packaging Strategy · 2026-12-09</span>
+    <span>设计稿，未实现</span>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -101,6 +101,7 @@ cp config/local.env.example config/local.env
 - 采集契约：`docs/contracts/capture.md`
 - UI：`docs/modules/ui.md`
 - 整体产品：`docs/product/voice-stack-5.0.md`
+- 打包：`docs/reference/deb-packaging.md`
 - 术语：`docs/reference/glossary.md`
 - 决策记录：`docs/adr/`
 - 历史材料：`archive/docs-pre-5.0/`，只读，不具当前效力

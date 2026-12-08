@@ -43,6 +43,7 @@ scope: <模块/范围>
 | --- | --- |
 | `reference/glossary.md` | 术语与版本术语 |
 | `reference/build-and-diagnostics.md` | 构建、测试、真机探针、故障排查 |
+| `reference/deb-packaging.md` / `.html` | `.deb` 打包策略：支持矩阵、包边界、文件布局、依赖、systemd/autostart、配置与密钥、迁移与验收（设计稿，未实现） |
 | `adr/0001-git-normalization.md` | 单一活跃树 + git tag/branch |
 | `adr/0002-lease-hardening.md` | 软/硬两阶段租约 + 看门狗 |
 | `adr/0003-ui-controller-boundary.md` | controller 单持有句柄 |
