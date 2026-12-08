@@ -52,7 +52,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <p><strong>当前状态</strong>：UI 主路径已提交到 <code>release/5.0</code>。Fcitx5 addon 已能在真实 Fcitx5 5.1.12 中捕获 <code>InputContext</code>，通过 Unix socket 把 ticket 送到 UI，最终走 <code>InputContext::commitString()</code>。本机已验证 Mock ASR + 真实 F8 + 目标框，以及真实 ASR + 真实 Fcitx5 commit 的同进程组合；后者用 PipeWire 虚拟麦克风灌入 3.28 s TTS，目标框收到并提交 <code>这是一次真实语音输入测试。</code>。短按 F8 会留下活跃会话的缺陷在 <code>0655d2a</code> 修复；<code>d30711e</code> 又补了 8 s Arming 看门狗和 addon 侧 400 ms 焦点宽限，真实组合测试中 150 ms 失焦后回原目标仍只提交一次，700 ms 失焦则显式取消；<code>56732b4</code> 让采集层在 1.2 s 无帧时上报 1014，并允许用户直接再按 F8 从可重试错误重新开始。本轮又把 HUD 做成输入穿透（动态 <code>setMask</code>，Idle 缩到 1×1）、加了 UI 单实例锁、统一 <code>failSession</code> 错误收口、交付防重入和胶囊取消入口；ticket TTL 从 300 s 调到 330 s，为 300 s 会话上限留 30 s 余量。取消/焦点切换/错误复位现在先进 <code>Cancelling</code>，等 ASR <code>idle</code> 或 2 s 兜底再回 <code>Idle</code>，避免 <code>cancel → 立刻 begin</code> 撞 1003；commit 已发出时不接受取消。</p>
 <p><strong>快速重按（2026-12-08）</strong>：松开 F8 后进入 <code>Finalizing</code> 的窗口期内再按，不再丢第二段。早期版本用“预开采集 + 等旧 final 回 Idle 再 <code>begin</code>”，真实 ASR 中位 166 ms；第二轮升级为<strong>同进程 A/B/C 三槽 ASR 池</strong>：一个当前槽、两个 <code>prewarm</code> 只握手的 ready 槽，旧 final 不再阻塞新会话。Controller 在 <code>Finalizing</code> 中直接 <code>startSession(true)</code>，采集层 <code>qwen_capture_route</code> 在录音中切换到 ready 槽；旧 final 由 backend 用 <code>deferredFinal(slot, text)</code> 异步回传，Controller 按槽位投递到对应的旧 target，不会串到新窗口。</p>
 <p>第三轮（2026-12-08）把剩下的 UI 阻塞拆掉：<code>qwen_capture_end_async</code> 让松键后的 256 ms tail 在独立线程完成，UI 主线程不再被 <code>sleep</code> 占住；下一次 <code>begin</code> 在 tail 窗口内接管同一条 PipeWire 流，不重新开麦。addon/broker/Controller 全链路携带 <code>event_ms</code>，按住时长按物理事件时间计算。真实 ASR + 虚拟麦克风 raw 探针：100/100 ms 5 连按从 4/5、丢 1 段提升到 <strong>5/5、0 丢段、0 Error</strong>；180/150 ms 为 <strong>5/5</strong>；100/100 ms 8 连按为 <strong>8/8</strong>。同轮基线（双槽 + 250 ms）为 100/100 3/5、180/150 4/5。</p>
-<p>核心目标不是降低延迟，而是不丢用户已经说出的字。第三批后 UI 收到按键的排队延迟从基线的 161–243 ms 降到 1–5 ms；100/100 第 2、3 段 press→Recording 约 61/52 ms。剩余边界：第 4、5 段是 pending <code>start→stop</code> 短会话，启动计数不丢，但逐段文本尚未比对；新会话接管会截断旧 tail；更极端 &lt;60 ms 连按未覆盖。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。</p>
+<p>核心目标不是降低延迟，而是不丢用户已经说出的字。第三批后 UI 收到按键的排队延迟从基线的 161–243 ms 降到 1–5 ms；100/100 第 2、3 段 press→Recording 约 61/52 ms。剩余边界：第 4、5 段是 pending <code>start→stop</code> 短会话，启动计数不丢，但逐段文本尚未比对；新会话接管会截断旧 tail；更极端 &lt;60 ms 连按未覆盖。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是 5.0 预发布设计记录；收口实验与回归见 <code>docs/reports/release-closure-2026-12-09.md</code>。</p>
 <h2 id="1">1. 产品定义</h2>
 <p><strong>一句话</strong>：在 Linux 桌面按住一个热键说话，松开后 1 秒内把文字落到当前输入框；不改变用户已有的输入法习惯。</p>
 <p>5.0 的“完整”指：</p>
@@ -68,7 +68,7 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <li>离线识别；当前依赖 DashScope 云端。</li>
 <li>多说话人分离、会议转写、长文听写。</li>
 <li>Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证，Wayland 作为后续立项。</li>
-<li>按键前 256 ms 的真正 pre-roll；capture 还没有 <code>arm</code> 接口。</li>
+<li>关闭实时采集时没有按键前 256 ms 的 pre-roll；默认实时采集下只保留最近 1 秒。</li>
 <li>现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。</li>
 </ul>
 <h2 id="11-56732b4">1.1 当前实现状态（56732b4）</h2>
@@ -401,9 +401,9 @@ figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
 <h2 id="6">6. 验收清单</h2>
 <h3 id="61">6.1 模块级</h3>
 <ul>
-<li><code>cd src/asr &amp;&amp; cargo test --release</code>：94 passed / 3 ignored。</li>
+<li><code>cd src/asr &amp;&amp; cargo test --release</code>：97 passed / 3 ignored。</li>
 <li><code>CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4</code>：22 passed / 2 ignored。</li>
-<li><code>cd src/capture &amp;&amp; cargo test</code>：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 <code>target/release/libqwen_capture.so.2</code> 软链存在。</li>
+<li><code>cd src/capture &amp;&amp; cargo test</code>：20 unit + 8 integration passed；C 头/ABI 冒烟单独编译。发布前确认 <code>target/release/libqwen_capture.so.2</code> 软链存在。</li>
 <li><code>bash tools/simtest/run_matrix.sh</code>：14/14。</li>
 <li><code>bash tools/dev_probe/run_real.sh 10 mock</code>：真麦克风链路通，快照有 partial。</li>
 <li><code>cmake -S src/ui -B build/ui &amp;&amp; cmake --build build/ui -j4</code>：UI 骨架构建通过。</li>

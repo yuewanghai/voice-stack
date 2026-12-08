@@ -89,6 +89,8 @@ public slots:
 signals:
     void uiStateChanged(const SessionUiState &state);
     void deliveryEvent(const QString &outcome, const QString &detail);
+    /** 非会话错误的一次性提示；不改变状态机，例如敏感输入框跳过录音。 */
+    void notice(const QString &text);
 
 private slots:
     void onSnapshotJson(const QString &json);

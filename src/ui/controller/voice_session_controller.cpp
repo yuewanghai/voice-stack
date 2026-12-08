@@ -27,6 +27,17 @@ VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
             this, &VoiceSessionController::applyCoreState);
     connect(m_core, &SessionCore::deliveryEvent,
             this, &VoiceSessionController::deliveryEvent);
+    connect(m_core, &SessionCore::notice,
+            this, &VoiceSessionController::notice);
+    if (m_backend) {
+        connect(m_backend, &VoiceBackend::captureSuspendedChanged,
+                this, [this](bool suspended) {
+                    if (m_captureSuspended == suspended)
+                        return;
+                    m_captureSuspended = suspended;
+                    emit captureSuspendedChanged();
+                });
+    }
 }
 
 VoiceSessionController::~VoiceSessionController()

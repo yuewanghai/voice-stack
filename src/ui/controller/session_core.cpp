@@ -206,6 +206,13 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     m_currentPressMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
+    // 密码/敏感输入框：按下时就拒绝，不能先开麦再等 commit 阶段拦截。
+    if (m_target.isValid() && m_target.sensitive) {
+        m_keyDown = false;
+        qInfo().noquote() << "voice-ui: sensitive target blocked before capture";
+        emit notice(QStringLiteral("当前是密码/敏感输入框，语音输入已跳过"));
+        return;
+    }
     // release 后的 G 观察窗内：这次按下属于同一段，取消 pending end。
     if (m_tailGraceActive) {
         const qint64 dt = static_cast<qint64>(eventMonoMs) - m_releaseEventMonoMs;
@@ -857,9 +864,6 @@ void SessionCore::clearSessionText()
     m_elapsedMs = 0;
     m_snapshotText.reset();
     m_finished = false;
-    publishUiState();
-    publishUiState();
-    publishUiState();
     publishUiState();
 }
 

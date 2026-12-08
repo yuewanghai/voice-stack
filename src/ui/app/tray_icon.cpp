@@ -50,7 +50,6 @@ TrayIcon::TrayIcon(voice::ui::VoiceSessionController *controller, QObject *paren
     }
 
     m_tray = new QSystemTrayIcon(trayIcon(), this);
-    m_realtimeCapture = realtimeCaptureEnabled();
 
     m_menu = new QMenu();
     m_micStatusAction = m_menu->addAction(QString());
@@ -65,6 +64,14 @@ TrayIcon::TrayIcon(voice::ui::VoiceSessionController *controller, QObject *paren
     if (m_controller) {
         connect(m_controller, &voice::ui::VoiceSessionController::stateChanged,
                 this, &TrayIcon::updateMicrophoneStatus);
+        connect(m_controller, &voice::ui::VoiceSessionController::captureSuspendedChanged,
+                this, &TrayIcon::updateMicrophoneStatus);
+        connect(m_controller, &voice::ui::VoiceSessionController::notice,
+                this, [this](const QString &text) {
+                    if (m_tray)
+                        m_tray->showMessage(QStringLiteral("Voice Stack"), text,
+                                            QSystemTrayIcon::Information, 2500);
+                });
     }
     updateMicrophoneStatus();
 
@@ -100,10 +107,16 @@ bool TrayIcon::realtimeCaptureEnabled() const
 void TrayIcon::updateMicrophoneStatus()
 {
     const QString state = m_controller ? m_controller->state() : QString();
+    const bool realtime = realtimeCaptureEnabled();
+    const bool suspended = m_controller && m_controller->captureSuspended();
     QString text;
-    if (state == QStringLiteral("recording") || state == QStringLiteral("finalizing")) {
+    if (state == QStringLiteral("Recording") || state == QStringLiteral("Finalizing")) {
         text = QStringLiteral("麦克风：正在使用（录音中）");
-    } else if (m_realtimeCapture) {
+    } else if (suspended) {
+        text = realtime
+            ? QStringLiteral("麦克风：已暂停（锁屏后按键开麦）")
+            : QStringLiteral("麦克风：已关闭（按键时才开麦）");
+    } else if (realtime) {
         text = QStringLiteral("麦克风：待机（仅保留最近 1 秒）");
     } else {
         text = QStringLiteral("麦克风：已关闭（按键时才开麦）");

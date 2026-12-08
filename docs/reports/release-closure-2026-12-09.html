@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Stack 发布前收口</title>
+<style>
+:root{--ink:#16202e;--muted:#5b6b7f;--line:#e3e8ef;--bg:#f6f8fb;--brand:#2563d8;--brand2:#1f3a6e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.hero{background:linear-gradient(120deg,#1f3a6e 0%,#2563d8 100%);color:#fff;padding:44px 48px 34px}
+.hero h1{margin:0 0 8px;font-size:29px;letter-spacing:.5px;color:#fff}
+.hero .sub{opacity:.92;font-size:14px;line-height:1.7;max-width:1000px}
+.tags{margin-top:16px}
+.tag{display:inline-block;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.32);
+     border-radius:999px;padding:3px 12px;margin:0 8px 6px 0;font-size:12px;letter-spacing:.3px}
+.wrap{max-width:1180px;margin:0 auto;padding:26px 24px 80px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px 34px 34px;
+      box-shadow:0 1px 2px rgba(16,24,40,.04),0 12px 30px -18px rgba(16,24,40,.18)}
+h1,h2,h3,h4{line-height:1.35;color:var(--brand2)}
+h1{font-size:25px;margin:34px 0 14px;padding-top:8px}
+h2{font-size:21px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px}
+h4{font-size:15px;margin:20px 0 6px;color:#2b3b52}
+p{margin:10px 0}
+a{color:var(--brand);text-decoration:none}
+a:hover{text-decoration:underline}
+code{background:#eef2f8;border:1px solid #e0e7f2;border-radius:5px;padding:1px 5px;
+     font:13px/1.5 "JetBrains Mono","SFMono-Regular",Consolas,monospace}
+pre{background:#0f172a;color:#e6edf7;border-radius:10px;padding:16px 18px;overflow:auto;font-size:12.5px;line-height:1.65}
+pre code{background:none;border:0;color:inherit;padding:0}
+blockquote{margin:14px 0;padding:10px 16px;background:#f2f6fd;border-left:3px solid var(--brand);color:#33465f;border-radius:0 8px 8px 0}
+blockquote p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+th{background:#eef3fb;color:#25364f;font-weight:600;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfe}
+ul,ol{padding-left:24px;margin:10px 0}
+li{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:26px 0}
+.meta{color:var(--muted);font-size:12.5px;margin-top:14px}
+figure.fig{margin:18px 0;padding:10px;background:#fbfcff;border:1px solid var(--line);border-radius:10px;overflow:auto}
+figure.fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+@media (max-width:720px){.hero{padding:30px 22px}.card{padding:6px 18px 24px}}
+</style></head><body>
+<header class="hero">
+  <h1>Voice Stack 发布前收口</h1>
+  <div class="sub">三项实验、修复与回归</div>
+  <div class="tags"><span class="tag">release</span><span class="tag">verification</span></div>
+</header>
+<main class="wrap"><section class="card">
+<h1 id="voice-stack">Voice Stack 发布前收口：三项实验与修复记录</h1>
+<p>本轮按“先实验、再修复”的顺序处理三个问题：敏感输入框是否提前上传音频、单修饰键录音是否干扰普通快捷键、锁屏后的采集与托盘状态是否一致。结论均来自本机可执行验证，不是静态推断。</p>
+<h2 id="1">1. 实验与结论</h2>
+<table>
+<thead>
+<tr>
+<th>实验</th>
+<th>方法</th>
+<th>修复前</th>
+<th>修复后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>敏感框提前采集</td>
+<td><code>ui_contract_test</code> 用 MockBackend 标记 <code>sensitive=true</code>，直接调用 <code>onHotkeyPressed</code></td>
+<td>日志出现 <code>capture_begin_call</code> 与 <code>asr_dispatch_start</code>，确实开麦并连 ASR</td>
+<td>在 <code>SessionCore::onHotkeyPressedAt</code> 入口拦截，日志只剩 <code>sensitive target blocked before capture</code></td>
+</tr>
+<tr>
+<td>裸修饰键录音</td>
+<td>临时将录音键改为 <code>Control</code>，用 zenity 输入窗 + xdotool 全局按键</td>
+<td>单独按 <code>Control</code> 0.7 s 即触发完整会话；<code>Ctrl+A</code>、<code>Ctrl+C</code> 产生多次 press/release</td>
+<td>300 ms 观察窗：点按 0 次、长按 1 次、<code>Ctrl+A</code> 不增、长按后按字母取消</td>
+</tr>
+<tr>
+<td>锁屏/解锁</td>
+<td>login1 <code>SetLockedHint</code> 模拟，<code>loginctl</code> 确认状态</td>
+<td>启动时锁屏会挂起；解锁收不到 <code>PropertiesChanged</code></td>
+<td>解析真实会话路径后，解锁/再锁都能收到；解锁保持挂起，下一次按键冷启动</td>
+</tr>
+</tbody>
+</table>
+<h3 id="11">1.1 单修饰键真机结果</h3>
+<p>由于系统级旧 addon 会优先加载，测试用用户命名空间 bind mount 将新 <code>libvoicebroker.so</code> 覆盖到 Fcitx 进程内路径，并设置 <code>VOICE_STACK_UI_SOCKET</code> 绕开 userns 下的 socket 名问题。实测计数：</p>
+<ul>
+<li><code>Control</code> 点按 0.12 s：录音 0 次；</li>
+<li><code>Control</code> 长按 0.65 s：录音 1 次；</li>
+<li><code>Ctrl+A</code>：录音计数不增加；</li>
+<li>长按 <code>Control</code> 后按 <code>b</code>：录音计数不增加，日志出现 <code>modifier recording canceled by other key</code>。</li>
+</ul>
+<h3 id="12">1.2 锁屏路径根因</h3>
+<p>原实现订阅 <code>/org/freedesktop/login1/session/auto</code>。该路径适合初始 <code>Get</code> 属性，但 <code>PropertiesChanged</code> 只发在真实会话对象（本机为 <code>/org/freedesktop/login1/session/_31</code>）上，因此解锁永远收不到。现改为启动时通过 <code>Manager.GetSession("auto")</code> 解析真实路径再订阅。</p>
+<p>同时删除了解锁路径里的 <code>qwen_capture_set_active(1)</code>：它会让“采集已挂起”和消费标志分叉。现在解锁只恢复 ASR 预连接，采集保持 suspended，第一次按键走冷启动。</p>
+<h2 id="2">2. 代码修复</h2>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>修改</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/ui/controller/session_core.cpp</code></td>
+<td>敏感目标在 press 入口阻断，不再先开麦</td>
+</tr>
+<tr>
+<td><code>src/ui/fcitx5/voice_broker_addon.cpp</code></td>
+<td>单修饰键 300 ms 延迟触发；组合键/其他键取消；录音中按其他键取消并放行</td>
+</tr>
+<tr>
+<td><code>src/ui/controller/asr_capture_backend.cpp</code></td>
+<td>解析真实 login1 会话路径；锁屏启动不预连接 ASR；解锁保持挂起；删除未使用的 <code>setCaptureSuspended</code></td>
+</tr>
+<tr>
+<td><code>src/ui/app/tray_icon.cpp</code></td>
+<td>状态比较改为 <code>Recording</code>/<code>Finalizing</code>；接挂起状态与 notice 气泡；每次刷新重读实时采集配置</td>
+</tr>
+<tr>
+<td><code>src/ui/broker/target_broker_server.cpp</code></td>
+<td>半死旧连接先 <code>resetSocket()</code> 再接受；连接 <code>errorOccurred</code> 到 <code>onDisconnected</code></td>
+</tr>
+<tr>
+<td><code>src/capture/src/lib.rs</code></td>
+<td><code>stop_stream()</code> 取出并 join drain 线程，避免反复 suspend/resume 累积线程</td>
+</tr>
+<tr>
+<td><code>src/ui/settings/settings_controller.*</code>、<code>tools/voice-stack-config</code></td>
+<td>移除 Endpoint 配置面，只保留 <code>DASHSCOPE_API_KEY</code></td>
+</tr>
+<tr>
+<td><code>src/ui/app/settings_main.cpp</code>（既有）</td>
+<td>设置窗口 QLockFile + 激活 socket 单实例；本轮实测第二次启动返回 0 且只保留一个进程</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3">3. 回归结果</h2>
+<ul>
+<li>UI <code>ctest</code>：12/12 通过，总耗时约 17.4 s；<code>voice-ui-broker-tests</code> 已加 90 s 超时后通过。</li>
+<li>ASR 默认回归：97 passed / 3 ignored；ABI 4：22 passed / 2 ignored。</li>
+<li>capture：20 unit + 8 integration passed。</li>
+<li>设置窗口单实例：首次启动 1 个进程；第二次启动返回 0，进程数仍为 1。</li>
+<li>敏感框、单修饰键、锁屏三项实验均在修复后复测通过。</li>
+</ul>
+<h2 id="4">4. 仍未完成或未验证</h2>
+<ul>
+<li>锁屏实验用 login1 <code>LockedHint</code> 模拟，未在 Deepin 真实锁屏界面做视觉确认；信号路径已验证。</li>
+<li><code>stop_stream()</code> 的 join 只做了静态调用点确认与实际锁屏挂起路径，尚未做长时间 suspend/resume 压测。</li>
+<li>系统安装版本仍是修复前二进制（<code>/usr/local/bin/voice-ui</code> 时间戳早于 <code>build/ui/voice-ui</code>），需要重新执行系统安装。</li>
+<li><code>.deb</code> 打包未实现；Wayland/libei 原生注入、<code>voice-triggerd</code> 全局触发未实现。</li>
+<li>QtKeychain 开发包在本机不可用；当前使用 libsecret 直连，功能等价，但不是 QtKeychain 库名。</li>
+</ul>
+<h2 id="5">5. 安装与复测命令</h2>
+<pre><code class="language-bash">cd &quot;/home/yuewanghai/Documents/Voice stack/work/vs300&quot;
+./tools/install_voice_stack.sh --system
+systemctl --user daemon-reload
+systemctl --user restart voice-stack-ui.service
+fcitx5-remote -e; sleep 2; fcitx5 -r -d
+/usr/local/bin/voice-stack-status
+</code></pre>
+<p>设置页入口：</p>
+<pre><code class="language-bash">voice-stack-config
+# 或
+voice-stack-settings
+</code></pre>
+</section></main></body></html>

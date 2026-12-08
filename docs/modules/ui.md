@@ -475,7 +475,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 `partial` 三套主题共用 `TailText.qml`：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。
 
-**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、唯一内置模型卡片、API Key 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。语音服务不再暴露 Endpoint 编辑：模型固定为 `Qwen-Audio-3.1-ASR-Flash-Message`，旁边提供百炼控制台链接；底层仍保留 `QWEN_ASR_ENDPOINT` 覆盖能力，便于测试或私有网关。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
+**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、唯一内置模型卡片、API Key 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。语音服务不再暴露 Endpoint 编辑：模型固定为 `Qwen-Audio-3.1-ASR-Flash-Message`，旁边提供百炼控制台链接；UI 与产品 env 不再暴露 Endpoint；ASR 适配层固定官方端点，避免出现第二套配置面。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
 
 **API Key 存储**：优先写入系统 Secret Service（libsecret），由 `voice-stack-keyring` CLI 与 Qt 设置后端共用同一 schema；密钥环不可用、未解锁或构建时未启用 libsecret 时，回退到权限 0600 的 `voice-ui.env`。设置页显示当前实际存储位置。迁移是惰性的：首次保存时把旧 env Key 写入密钥环并清空 env 中的 Key；`voice-stack-ui` 启动脚本在 env 为空时从密钥环读取，`voice-stack-status` 也会识别密钥环中的 Key。
 
@@ -557,7 +557,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 `AsrCaptureBackend` 在 CMake 找到 `libqwen_asr` / `libqwen_capture` 时编译：
 
 - ASR ABI 必须等于 `QWEN_ASR_ABI_VERSION`，capture ABI 必须等于 `QWEN_CAPTURE_ABI_VERSION`。
-- 配置来自 `QWEN_ASR_CFG` / `QWEN_CAPTURE_CFG`；ASR 缺省回落到 `DASHSCOPE_API_KEY`。
+- ASR 只读取 `DASHSCOPE_API_KEY` 与固定官方端点；采集参数可来自 `QWEN_CAPTURE_CFG`。
 - 三槽：`initialize` 创建三个 ASR 句柄，非 active 槽全部 `prewarm`；`beginSession` 普通路径 `capture_begin → dispatch(start, lease_ms=3000)`，overlap 路径选 `prewarm_ready` 槽后 `dispatch(start)`。
 - `endAndStop` 改走 `qwen_capture_end_async`：立即返回，旧 `stop` 进入 `m_endStopPending`，由 10 ms `onCaptureEndPoll` 在 tail 完成后补发；下一次 `begin` 在 tail 窗口内接管同一条流时，`beginCaptureOn` 先补旧 `stop`，再 dispatch 新 `start`。
 - 快照回调带 slot 号：解析在 ASR 回调线程完成；活跃槽的 `streaming` partial 合并为最新值后再投 GUI，带 `committed_tail` 或状态迁移的快照逐条投递，避免丢正文/丢 final。当前槽已解析对象 `emit snapshotObject`（Mock 仍用 `snapshotJson`）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 `deferredFinal(slot, text)`；Controller 按槽位映射旧 target。

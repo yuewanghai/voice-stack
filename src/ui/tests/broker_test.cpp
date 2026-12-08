@@ -329,17 +329,18 @@ void BrokerTest::sensitiveTicketDoesNotCommit()
     press.insert(QStringLiteral("type"), QStringLiteral("press"));
     press.insert(QStringLiteral("ticket"), ticketToJson(makeTicket(true)));
     QVERIFY(send(press));
-    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    // 敏感目标在 press 入口就被阻断，不应进入采集或 ASR。
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QVERIFY(!m_controller->lastDelivery().text.contains(QStringLiteral("sensitive")));
 
     QJsonObject release;
     release.insert(QStringLiteral("type"), QStringLiteral("release"));
     QVERIFY(send(release));
 
-    // 敏感目标不应向 addon 发 commit；等待一段时间确认没有 commit。
+    // 不启动会话，也不应向 addon 发 commit。
     QJsonObject unexpected;
     QVERIFY(!readMessage(&unexpected, 500));
-    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
-    QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::SensitiveBlocked);
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
 }
 
 QTEST_GUILESS_MAIN(BrokerTest)

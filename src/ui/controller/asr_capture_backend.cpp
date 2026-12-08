@@ -119,17 +119,13 @@ bool AsrCaptureBackend::initialize(QString *error)
         return false;
     }
 
-    QJsonObject asrConfig = readJsonEnv("QWEN_ASR_CFG");
-    if (asrConfig.isEmpty()) {
-        QString endpoint = QString::fromUtf8(qgetenv("QWEN_ASR_ENDPOINT"));
-        if (endpoint.isEmpty()) {
-            // 产品默认地址：用户只配置 API Key 时也能创建会话。
-            endpoint = QStringLiteral("wss://dashscope.aliyuncs.com/api-ws/v1/inference");
-        }
-        asrConfig.insert(QStringLiteral("api_key"),
-                         QString::fromUtf8(qgetenv("DASHSCOPE_API_KEY")));
-        asrConfig.insert(QStringLiteral("endpoint"), endpoint);
-    }
+    // 产品只暴露唯一内置模型，Endpoint 固定为官方地址；不再读取
+    // QWEN_ASR_CFG/QWEN_ASR_ENDPOINT，避免 UI 之外出现第二套配置面。
+    QJsonObject asrConfig;
+    asrConfig.insert(QStringLiteral("api_key"),
+                     QString::fromUtf8(qgetenv("DASHSCOPE_API_KEY")));
+    asrConfig.insert(QStringLiteral("endpoint"),
+                     QStringLiteral("wss://dashscope.aliyuncs.com/api-ws/v1/inference"));
     // 显式 prewarm 需要会话层配置允许；只作用于备用句柄的握手，不影响主任务。
     asrConfig.insert(QStringLiteral("prewarm_connection"), true);
     QJsonObject captureConfig = readJsonEnv("QWEN_CAPTURE_CFG");
@@ -191,7 +187,9 @@ bool AsrCaptureBackend::initialize(QString *error)
     installLockWatcher();
 
     // 其余槽位先握手，不 run-task；是否可切换由 stats 的 prewarm_ready 决定。
-    prewarmIdleSlots();
+    // 锁屏启动时不做 ASR 预连接：虽然不碰麦克风，但也没有必要在锁屏态建立云端会话。
+    if (!m_privacyLocked)
+        prewarmIdleSlots();
     qInfo("voice-ui: realtime capture %s (idle keep 1000ms)",
           m_realtimeCapture ? "on" : "off");
     return true;
@@ -594,6 +592,12 @@ void AsrCaptureBackend::applyIdleCapturePolicy()
     if (!m_capture || m_active || m_captureRecording || m_captureEnding || m_prearmed)
         return;
 
+    // 已挂起时没有流可裁；保持挂起直到下一次 begin 冷启动。
+    if (m_captureSuspended) {
+        m_idlePolicyTimer.stop();
+        return;
+    }
+
     if (m_realtimeCapture && !m_privacyLocked) {
         // 空闲只保留最近 1 秒；更早的环境音不再能进入下一次 pre-roll。
         const int rc = qwen_capture_trim_idle(m_capture, 1000);
@@ -612,14 +616,34 @@ void AsrCaptureBackend::applyIdleCapturePolicy()
         return;
     }
     m_captureSuspended = true;
+    emit captureSuspendedChanged(true);
     qInfo("voice-ui: capture suspended (%s)",
           m_privacyLocked ? "screen locked" : "realtime capture off");
 }
 
 void AsrCaptureBackend::installLockWatcher()
 {
-    const QString sessionPath = QStringLiteral("/org/freedesktop/login1/session/auto");
     const QString service = QStringLiteral("org.freedesktop.login1");
+    // /session/auto 只能用于属性读取；PropertiesChanged 只会在真实会话对象
+    // （如 /org/freedesktop/login1/session/_31）上发出。先解析真实路径，否则
+    // 锁屏/解锁信号永远收不到。
+    QString sessionPath = QStringLiteral("/org/freedesktop/login1/session/auto");
+    {
+        QDBusMessage lookup = QDBusMessage::createMethodCall(
+            service, QStringLiteral("/org/freedesktop/login1"),
+            QStringLiteral("org.freedesktop.login1.Manager"),
+            QStringLiteral("GetSession"));
+        lookup << QStringLiteral("auto");
+        const QDBusMessage reply = QDBusConnection::systemBus().call(lookup, QDBus::Block, 200);
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+            const QVariant v = reply.arguments().first();
+            const QDBusObjectPath path = v.canConvert<QDBusObjectPath>()
+                                             ? v.value<QDBusObjectPath>()
+                                             : QDBusObjectPath(v.toString());
+            if (!path.path().isEmpty())
+                sessionPath = path.path();
+        }
+    }
     const QString iface = QStringLiteral("org.freedesktop.login1.Session");
 
     QDBusConnection system = QDBusConnection::systemBus();
@@ -696,15 +720,14 @@ void AsrCaptureBackend::setPrivacyLocked(bool locked)
         return;
     }
 
-    // 解锁不立即开麦：只解除挂起；下一次按键 begin 冷启动。
-    if (m_captureSuspended && m_realtimeCapture) {
-        if (qwen_capture_resume(m_capture) == 0)
-            m_captureSuspended = false;
-    }
-    qwen_capture_set_active(m_capture, 1);
-    if (m_realtimeCapture)
+    // 解锁不立即开麦：保持 suspended，下一次按键 begin 时冷启动。
+    // 这里绝不能把 active 置回 1，否则“采集已挂起”与消费标志会分叉，
+    // 托盘和真实流状态又不一致。冷启动统一由 beginCaptureOn() 负责。
+    if (m_realtimeCapture && !m_captureSuspended)
         applyIdleCapturePolicy();
-    qInfo("voice-ui: privacy lock released");
+    // 解锁只恢复 ASR 预连接，不恢复采集；第一次按键仍走冷启动。
+    prewarmIdleSlots();
+    qInfo("voice-ui: privacy lock released; capture stays suspended until next press");
 }
 
 int AsrCaptureBackend::lease()
@@ -771,6 +794,7 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
             return rr;
         }
         m_captureSuspended = false;
+        emit captureSuspendedChanged(false);
     }
     int rc = qwen_capture_bind(m_capture, m_asr[slot]);
     if (rc != 0) {

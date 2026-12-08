@@ -919,7 +919,7 @@ signals:
 <p><code>AsrCaptureBackend</code> 在 CMake 找到 <code>libqwen_asr</code> / <code>libqwen_capture</code> 时编译：</p>
 <ul>
 <li>ASR ABI 必须等于 <code>QWEN_ASR_ABI_VERSION</code>，capture ABI 必须等于 <code>QWEN_CAPTURE_ABI_VERSION</code>。</li>
-<li>配置来自 <code>QWEN_ASR_CFG</code> / <code>QWEN_CAPTURE_CFG</code>；ASR 缺省回落到 <code>DASHSCOPE_API_KEY</code>。</li>
+<li>ASR 只读取 <code>DASHSCOPE_API_KEY</code> 与固定官方端点；采集参数可来自 <code>QWEN_CAPTURE_CFG</code>。</li>
 <li>三槽：<code>initialize</code> 创建三个 ASR 句柄，非 active 槽全部 <code>prewarm</code>；<code>beginSession</code> 普通路径 <code>capture_begin → dispatch(start, lease_ms=3000)</code>，overlap 路径选 <code>prewarm_ready</code> 槽后 <code>dispatch(start)</code>。</li>
 <li><code>endAndStop</code> 改走 <code>qwen_capture_end_async</code>：立即返回，旧 <code>stop</code> 进入 <code>m_endStopPending</code>，由 10 ms <code>onCaptureEndPoll</code> 在 tail 完成后补发；下一次 <code>begin</code> 在 tail 窗口内接管同一条流时，<code>beginCaptureOn</code> 先补旧 <code>stop</code>，再 dispatch 新 <code>start</code>。</li>
 <li>快照回调带 slot 号：解析在 ASR 回调线程完成；活跃槽的 <code>streaming</code> partial 合并为最新值后再投 GUI，带 <code>committed_tail</code> 或状态迁移的快照逐条投递，避免丢正文/丢 final。当前槽已解析对象 <code>emit snapshotObject</code>（Mock 仍用 <code>snapshotJson</code>）；draining 槽的文本在 backend 内累积，回 idle/failed 时发 <code>deferredFinal(slot, text)</code>；Controller 按槽位映射旧 target。</li>

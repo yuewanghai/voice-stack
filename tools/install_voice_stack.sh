@@ -12,9 +12,9 @@ usage() {
     cat <<'EOF'
 用法:
   install_voice_stack.sh --system                 安装 UI、运行库、自启动和系统 addon（所有用户）
-  install_voice_stack.sh --user                   安装到 ~/.local（当前用户）
-  install_voice_stack.sh --prefix /opt/voice-stack
+  install_voice_stack.sh --user                   安装到 ~/.local（当前用户，默认只装 UI）
   可选:
+    --addon          同时安装 Fcitx5 addon（--user 时需要设置 FCITX_ADDON_DIRS）
     --no-addon       不安装 Fcitx5 addon
     --no-autostart   不安装 systemd/XDG 自启动
     --skip-build     使用现有 build/ui，不重新配置/构建
@@ -102,7 +102,8 @@ fi
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
     echo "重新配置并构建 voice-ui..."
     cmake -S "$ROOT/src/ui" -B "$ROOT/build/ui" >/dev/null
-    cmake --build "$ROOT/build/ui" --target voice-ui voice-stack-settings -j"$(nproc)"
+    cmake --build "$ROOT/build/ui" --target voice-ui voice-stack-settings \
+        voice-stack-keyring -j"$(nproc)"
 fi
 
 BINDIR="$PREFIX/bin"
@@ -185,4 +186,10 @@ echo
 if [[ "$SYSTEM" -eq 1 ]]; then
     echo "系统级 addon 安装后重启 Fcitx5："
     echo "  fcitx5-remote -e; sleep 2; fcitx5 -r -d"
+elif [[ "$WITH_ADDON" -eq 0 ]]; then
+    echo "注意：本次 --user 安装不含 Fcitx5 addon，F8 录音键不会工作。"
+    echo "  需要用户级 addon 时："
+    echo "    $0 --user --addon --skip-build"
+    echo "    export FCITX_ADDON_DIRS=\"/usr/lib/x86_64-linux-gnu/fcitx5:$HOME/.local/lib/fcitx5\""
+    echo "    fcitx5-remote -e; sleep 2; env FCITX_ADDON_DIRS=\"\$FCITX_ADDON_DIRS\" fcitx5 -r -d"
 fi

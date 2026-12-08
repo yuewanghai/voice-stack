@@ -46,7 +46,7 @@ cd ../..
 bash tools/simtest/run_matrix.sh
 ```
 
-基线：ASR 94 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 12 unit + 7 integration passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
+基线：ASR 97 passed / 3 ignored；ABI 4 22 passed / 2 ignored；采集 20 unit + 8 integration passed；矩阵 14/14。采集的 `abi_smoke.c`、`header_smoke.c`、`symbol_probe.c` 是 C 侧探针，需单独编译，不纳入 `cargo test` 计数。
 
 ## 4. 真机探针
 

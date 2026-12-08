@@ -79,7 +79,8 @@ void SettingsControllerTest::savesThemeAndKeyWithoutExposingKey()
     QVERIFY(env.open(QIODevice::ReadOnly));
     const QString text = QString::fromUtf8(env.readAll());
     QVERIFY(text.contains(QStringLiteral("DASHSCOPE_API_KEY=sk-new-abcdefghij")));
-    QVERIFY(text.contains(QStringLiteral("QWEN_ASR_ENDPOINT=wss://old.example/ws")));
+    QVERIFY(!text.contains(QStringLiteral("QWEN_ASR_ENDPOINT=")));
+    QVERIFY(!text.contains(QStringLiteral("old.example")));
     const QFileDevice::Permissions permissions = QFile::permissions(env.fileName());
     QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
     QVERIFY(permissions.testFlag(QFileDevice::WriteOwner));

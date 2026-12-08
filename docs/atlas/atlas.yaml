@@ -118,10 +118,10 @@ nodes:
     label: PipeWire 采集与喂帧
     layout: {col: 2, row: 1, w: 160, h: 96}
     status: verified
-    summary: 真实麦克风 → PipeWire → 1024 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。
-    contract: qwen_capture ABI 2 / 14 symbols
+    summary: 真实麦克风 → PipeWire → 8192 ms ring → 16 kHz/mono/S16 → qwen_asr_feed_pcm。
+    contract: qwen_capture ABI 4 / 18 symbols
     source: src/capture/include/qwen_capture.h
-    tests: [cargo test (capture) 20 passed]
+    tests: [cargo test (capture) 20 unit + 8 integration passed]
     notes: 流在首次 begin 后常开；end 只停喂、不关流不清 ring，后续 begin 复用并回捞 pre-roll。首次 begin 前没有 arm。
   - id: mod.asr
     level: L0
@@ -187,7 +187,7 @@ nodes:
     summary: 14 条模拟矩阵、ABI4 回归、采集 Rust 测试、真麦克风 mock 探针。
     contract: test IDs / results
     source: tools/simtest/run_matrix.sh
-    tests: [simtest 14/14, ABI4 22 passed, capture 20 passed]
+    tests: [simtest 14/14, ABI4 22 passed, capture 20 unit + 8 integration passed]
     notes: 物理拔 DM30 无法稳定触发 1014，测试用销毁节点模拟。
   - id: mod.build
     level: L0
@@ -423,7 +423,7 @@ nodes:
     module: capture
     parent: mod.capture
     name: RingBuffer
-    label: 1024 ms
+    label: 8192 ms
     layout: {col: 2, row: 1, w: 150, h: 64}
     status: implemented
     thread: capture.rt
@@ -902,7 +902,7 @@ edges:
     label: verified_by
     status: verified
     source: src/capture/tests
-    tests: [capture 20 passed]
+    tests: [capture 20 unit + 8 integration passed]
   - id: e.test.ui
     level: L0
     kind: evidence

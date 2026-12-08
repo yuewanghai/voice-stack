@@ -66,6 +66,9 @@ constexpr int kTicketTtlSeconds = 330;
 // X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
 // 若期间收到 press，则判定为自动重复并取消这次 release。
 constexpr int kReleaseDelayMs = 60;
+// 单修饰键录音不能按下即触发：先观察 250 ms，期间出现任何其他键就判定为
+// 普通快捷键（Ctrl+C、Alt+Tab），取消录音意图且不吞键。
+constexpr int kModifierHoldMs = 300;
 // 与 addon 同机的 CLOCK_MONOTONIC 毫秒。只用于计算物理按住时长，
 // 不参与 wall-clock 展示；跨进程比较时两端都来自同一时钟。
 quint64 monotonicMs()
@@ -298,6 +301,7 @@ private:
     void disconnectFromUi()
     {
         m_releaseTimer.reset();
+        m_modifierArmTimer.reset();
         m_focusOutTimer.reset();
         m_focusOutTicket.clear();
         m_io.reset();
@@ -310,6 +314,7 @@ private:
         m_helloAck = false;
         m_pressed = false;
         m_keyHeld = false;
+        m_modifierRecording = false;
         m_settingsKeyHeld = false;
         m_escConsumed = false;
     }
@@ -543,6 +548,21 @@ private:
     {
         auto &keyEvent = static_cast<KeyEvent &>(event);
         const fcitx::Key key = keyEvent.key().normalize();
+        // 单修饰键录音只是“按下意图”，出现任何其他键就说明用户在做快捷键。
+        // 此时必须立刻撤销，且不能 filter，保证 Ctrl+C/Alt+Tab 原样到达应用。
+        if (m_modifierArmTimer && !keyMatches(key, m_recordingKey)) {
+            cancelModifierArm();
+        }
+        if (m_modifierRecording && !keyMatches(key, m_recordingKey)
+            && !keyEvent.isRelease()) {
+            FCITX_INFO() << "voicebroker: modifier recording canceled by combo key";
+            m_modifierRecording = false;
+            m_keyHeld = false;
+            m_pressed = false;
+            if (m_connected)
+                sendCancel();
+            m_ticketId.clear();
+        }
         // 设置快捷键：只在按下时发一次，自动重复和 release 都吃掉，
         // 避免长按弹出多个设置请求。
         if (m_settingsKey.isValid() && keyMatches(key, m_settingsKey)) {
@@ -605,50 +625,91 @@ private:
             m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
             m_pressed = false;
             m_releaseTimer.reset();
+            m_modifierArmTimer.reset();
+            m_modifierRecording = false;
             if (wasHeld) {
                 // 键仍被按住；这次按键只是焦点切换后的自动重复，不能开新会话。
                 m_keyHeld = true;
-                keyEvent.filterAndAccept();
+                if (!m_recordingKey.isModifier())
+                    keyEvent.filterAndAccept();
                 return;
             }
         }
 
         if (keyEvent.isRelease()) {
+            if (m_modifierArmTimer) {
+                // 单修饰键没按住阈值就松开：只当过普通修饰键，不启动会话。
+                cancelModifierArm();
+                m_context.unwatch();
+                m_ticketId.clear();
+                return;
+            }
             if (!m_keyHeld || m_releaseTimer) {
                 return;
             }
-            keyEvent.filterAndAccept();
+            if (!m_modifierRecording)
+                keyEvent.filterAndAccept();
+            m_modifierRecording = false;
             scheduleRelease(eventMs);
             return;
         }
 
+        if (m_modifierArmTimer) {
+            // 单修饰键 armed 期间的自动重复：既不吞键，也不重复 arm。
+            return;
+        }
         if (m_releaseTimer) {
             // 自动重复：release 后紧跟着 press。取消待发送的 release，不新开会话。
             m_releaseTimer.reset();
             m_keyHeld = true;
-            keyEvent.filterAndAccept();
+            if (!m_recordingKey.isModifier())
+                keyEvent.filterAndAccept();
             return;
         }
         if (m_keyHeld) {
             // 已经按着录音键；重复 press 只过滤，不重复开 session。
-            keyEvent.filterAndAccept();
+            if (!m_recordingKey.isModifier())
+                keyEvent.filterAndAccept();
             return;
         }
+
+        if (m_recordingKey.isModifier()) {
+            // 裸 Ctrl/Alt 不能按下即开麦：先等 250 ms，期间任何其他键都会撤销。
+            // 这里不 filter，应用仍能看到 Ctrl/Alt 本身。
+            m_context = context->watch();
+            m_ticketId.clear();
+            m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
+            ensureTicket();
+            m_modifierPressedMonoMs = eventMs;
+            if (!m_instance) {
+                return;
+            }
+            m_modifierArmTimer = m_instance->eventLoop().addTimeEvent(
+                CLOCK_MONOTONIC,
+                fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kModifierHoldMs) * 1000,
+                0,
+                [this](EventSourceTime *, uint64_t) {
+                    m_modifierArmTimer.reset();
+                    InputContext *ctx = m_context.get();
+                    if (!m_connected || !ctx || !ctx->hasFocus()
+                        || m_ticketId.isEmpty()) {
+                        m_pressed = false;
+                        return false;
+                    }
+                    m_keyHeld = true;
+                    m_modifierRecording = true;
+                    refreshTargetIdentity();
+                    ensureTicket();
+                    sendRecordPress(m_modifierPressedMonoMs);
+                    return false;
+                });
+            return;
+        }
+
         m_keyHeld = true;
-        m_pressed = true;
-        m_pressEventMonoMs = eventMs;
         refreshTargetIdentity();
         ensureTicket();
-        FCITX_INFO() << "voicebroker: record press"
-                     << "pid=" << m_targetPid
-                     << "window=" << m_targetWindowId.toStdString()
-                     << "sensitive=" << (isSensitive() ? 1 : 0);
-
-        QJsonObject press;
-        press.insert(QStringLiteral("type"), QStringLiteral("press"));
-        press.insert(QStringLiteral("event_ms"), static_cast<double>(m_pressEventMonoMs));
-        press.insert(QStringLiteral("ticket"), ticketJson());
-        writeJson(press);
+        sendRecordPress(eventMs);
         keyEvent.filterAndAccept();
     }
 
@@ -707,6 +768,35 @@ private:
         }
     }
 
+    void cancelModifierArm()
+    {
+        if (!m_modifierArmTimer)
+            return;
+        m_modifierArmTimer.reset();
+        m_modifierRecording = false;
+        m_keyHeld = false;
+        m_pressed = false;
+        m_context.unwatch();
+        m_ticketId.clear();
+        FCITX_INFO() << "voicebroker: modifier recording canceled by other key";
+    }
+
+    void sendRecordPress(quint64 eventMs)
+    {
+        m_pressed = true;
+        m_pressEventMonoMs = eventMs;
+        FCITX_INFO() << "voicebroker: record press"
+                     << "pid=" << m_targetPid
+                     << "window=" << m_targetWindowId.toStdString()
+                     << "sensitive=" << (isSensitive() ? 1 : 0);
+
+        QJsonObject press;
+        press.insert(QStringLiteral("type"), QStringLiteral("press"));
+        press.insert(QStringLiteral("event_ms"), static_cast<double>(m_pressEventMonoMs));
+        press.insert(QStringLiteral("ticket"), ticketJson());
+        writeJson(press);
+    }
+
     void scheduleRelease(quint64 eventMs)
     {
         if (!m_instance) {
@@ -719,6 +809,7 @@ private:
             [this, eventMs](EventSourceTime *, uint64_t) {
                 m_releaseTimer.reset();
                 m_keyHeld = false;
+                m_modifierRecording = false;
                 m_escConsumed = false;
                 if (!m_pressed) {
                     return false;
@@ -846,6 +937,9 @@ private:
     bool m_pressed = false;
     bool m_keyHeld = false;
     bool m_settingsKeyHeld = false;
+    // 单修饰键录音：先 armed，按住超过阈值才真正按下；其他键会撤销 armed。
+    bool m_modifierRecording = false;
+    quint64 m_modifierPressedMonoMs = 0;
     fcitx::Key m_recordingKey{FcitxKey_F8};
     fcitx::Key m_settingsKey;
     // 当前 Esc 按键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
@@ -854,6 +948,7 @@ private:
     QByteArray m_buffer;
 
     std::unique_ptr<EventSourceTime> m_releaseTimer;
+    std::unique_ptr<EventSourceTime> m_modifierArmTimer;
     std::unique_ptr<EventSourceTime> m_focusOutTimer;
     QString m_focusOutTicket;
     std::unique_ptr<EventSourceIO> m_io;

@@ -33,5 +33,4 @@ private:
     QAction *m_settingsAction = nullptr;
     QAction *m_restartAction = nullptr;
     QAction *m_micStatusAction = nullptr;
-    bool m_realtimeCapture = true;
 };

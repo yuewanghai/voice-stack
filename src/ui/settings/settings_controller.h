@@ -82,7 +82,7 @@ private:
                        const QString &recordingHotkey,
                        const QString &settingsHotkey);
     void readEnv();
-    bool writeEnv(const QString &apiKey, const QString &endpoint);
+    bool writeEnv(const QString &apiKey);
     void updateMask();
     QString statusBinary() const;
     void finishStatusProcess(int exitCode, QProcess::ExitStatus status);
@@ -92,7 +92,6 @@ private:
     QString watchdogDropInPath() const;
 
     QString m_theme = QStringLiteral("classic");
-    QString m_endpoint;
     QString m_key;
     QString m_keyStorage = QStringLiteral("env");
     QString m_apiKeyMasked;

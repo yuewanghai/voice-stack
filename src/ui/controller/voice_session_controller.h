@@ -44,6 +44,7 @@ class VoiceSessionController : public QObject {
     Q_PROPERTY(QString deliveryDetail READ deliveryDetail NOTIFY deliveryUpdated)
     Q_PROPERTY(QString targetApp READ targetApp NOTIFY targetChanged)
     Q_PROPERTY(bool targetValid READ targetValid NOTIFY targetChanged)
+    Q_PROPERTY(bool captureSuspended READ captureSuspended NOTIFY captureSuspendedChanged)
 
 public:
     explicit VoiceSessionController(VoiceBackend *backend,
@@ -74,6 +75,7 @@ public:
     QString deliveryDetail() const { return m_deliveryDetail; }
     QString targetApp() const { return m_target.appId; }
     bool targetValid() const { return m_target.isValid(); }
+    bool captureSuspended() const { return m_captureSuspended; }
 
     SessionState sessionState() const { return m_state; }
     TargetTicket targetTicket() const { return m_target; }
@@ -110,6 +112,9 @@ signals:
     void deliveryUpdated();
     void targetChanged();
     void deliveryEvent(const QString &outcome, const QString &detail);
+    /** 一次性用户提示；不改变会话状态。 */
+    void notice(const QString &text);
+    void captureSuspendedChanged();
 
 private:
     void applyCoreState(const SessionUiState &state);
@@ -134,6 +139,7 @@ private:
     QString m_deliveryDetail;
     DeliveryResult m_lastDelivery;
     TargetTicket m_target;
+    bool m_captureSuspended = false;
 };
 
 } // namespace voice::ui

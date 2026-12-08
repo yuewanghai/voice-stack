@@ -14,8 +14,6 @@
 #include <sys/stat.h>
 
 namespace {
-const QString kDefaultEndpoint =
-    QStringLiteral("wss://dashscope.aliyuncs.com/api-ws/v1/inference");
 const QString kDefaultRecordingHotkey = QStringLiteral("F8");
 const QString kDefaultSettingsHotkey = QStringLiteral("Control+Alt+V");
 
@@ -273,7 +271,6 @@ void SettingsController::readSettings()
 void SettingsController::readEnv()
 {
     m_key.clear();
-    m_endpoint = kDefaultEndpoint;
 
     QString envKey;
     QFile file(configPath());
@@ -282,11 +279,6 @@ void SettingsController::readEnv()
             const QString line = QString::fromUtf8(file.readLine()).trimmed();
             if (line.startsWith(QLatin1String("DASHSCOPE_API_KEY="))) {
                 envKey = unquote(line.mid(QStringLiteral("DASHSCOPE_API_KEY=").size()));
-            } else if (line.startsWith(QLatin1String("QWEN_ASR_ENDPOINT="))) {
-                const QString value =
-                    unquote(line.mid(QStringLiteral("QWEN_ASR_ENDPOINT=").size()));
-                if (!value.isEmpty())
-                    m_endpoint = value;
             }
         }
     }
@@ -305,7 +297,7 @@ void SettingsController::readEnv()
     }
 }
 
-bool SettingsController::writeEnv(const QString &apiKey, const QString &endpoint)
+bool SettingsController::writeEnv(const QString &apiKey)
 {
     QStringList lines;
     QFile file(configPath());
@@ -316,24 +308,19 @@ bool SettingsController::writeEnv(const QString &apiKey, const QString &endpoint
 
     QStringList output;
     bool keyWritten = false;
-    bool endpointWritten = false;
     for (const QString &line : lines) {
         if (line.startsWith(QLatin1String("DASHSCOPE_API_KEY="))) {
             if (!keyWritten)
                 output.append(QStringLiteral("DASHSCOPE_API_KEY=") + apiKey);
             keyWritten = true;
         } else if (line.startsWith(QLatin1String("QWEN_ASR_ENDPOINT="))) {
-            if (!endpointWritten)
-                output.append(QStringLiteral("QWEN_ASR_ENDPOINT=") + endpoint);
-            endpointWritten = true;
+            // 产品不再暴露 Endpoint；旧文件里的这一行在下次保存时清掉。
         } else if (!line.isEmpty()) {
             output.append(line);
         }
     }
     if (!keyWritten)
         output.append(QStringLiteral("DASHSCOPE_API_KEY=") + apiKey);
-    if (!endpointWritten)
-        output.append(QStringLiteral("QWEN_ASR_ENDPOINT=") + endpoint);
 
     QDir().mkpath(QFileInfo(configPath()).absolutePath());
     return writePrivateFile(configPath(),
@@ -423,7 +410,7 @@ bool SettingsController::save(const QString &theme,
         envKey.clear();
     }
 
-    if (!writeEnv(envKey, m_endpoint)) {
+    if (!writeEnv(envKey)) {
         setMessage(QStringLiteral("保存失败：无法写入 ") + configPath());
         return false;
     }

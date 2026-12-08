@@ -167,7 +167,7 @@ private slots:
     void objectSnapshotPathDeliversOnce();
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
-    void sensitiveTicketBlocksWithoutCopy();
+    void sensitiveTargetDoesNotStartCapture();
     void outcomeUnknownDoesNotAutoRetry();
     void explicitRetryIsCounted();
     void doubleRetryWaitsForResult();
@@ -349,19 +349,21 @@ void UiContractTest::focusOutCancelsAndDoesNotDeliver()
     QVERIFY(calls.contains(QStringLiteral("dispatch_cancel")));
 }
 
-void UiContractTest::sensitiveTicketBlocksWithoutCopy()
+void UiContractTest::sensitiveTargetDoesNotStartCapture()
 {
     m_controller->setMockTarget(QStringLiteral("password-field"), true, 60000);
-    startRecording();
-    m_controller->onHotkeyReleased();
-    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    const QStringList before = m_backend->calls();
+    QSignalSpy notice(m_controller, &VoiceSessionController::notice);
+    m_controller->onHotkeyPressed();
+    QTest::qWait(80);
 
-    QCOMPARE(m_controller->state(), QStringLiteral("Error"));
-    QCOMPARE(m_controller->lastDelivery().outcome, DeliveryOutcome::SensitiveBlocked);
-    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("SensitiveBlocked"));
-    QCOMPARE(m_controller->errorAction(), QStringLiteral("Dismiss"));
-    QCOMPARE(m_delivery->deliverCalls(), 1);
-    QCOMPARE(m_delivery->copyCalls(), 0);
+    QVERIFY2(!m_backend->calls().contains(QStringLiteral("dispatch_start")),
+             "敏感输入框不应启动 ASR");
+    QVERIFY2(!m_backend->calls().contains(QStringLiteral("capture_begin")),
+             "敏感输入框不应启动采集");
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls(), before);
+    QCOMPARE(notice.count(), 1);
 }
 
 void UiContractTest::outcomeUnknownDoesNotAutoRetry()

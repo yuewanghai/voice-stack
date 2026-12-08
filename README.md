@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | ASR 会话核心 | 可用，4.1 + 两阶段租约 | `src/asr/` |
 | PipeWire 采集层 | 可用 | `src/capture/` |
-| Fcitx 5 UI | 设计完成，未实现 | `src/ui/`（占位），`docs/modules/ui.md` |
-| 产品级端到端验收 | 待 UI 接入后复测 | `docs/product/voice-stack-5.0.md` |
+| Fcitx 5 UI | 可用 | `src/ui/`；Fcitx5 addon、胶囊、设置页、托盘，`docs/modules/ui.md` |
+| 产品级端到端验收 | 已通过本机真实 Fcitx5；待 `.deb` 与多桌面复测 | `docs/product/voice-stack-5.0.md` |
 
 - 产品版本：`5.0.0-alpha.1`
 - ASR ABI：`qwen_asr` ABI 4，SONAME `libqwen_asr.so.4`
@@ -24,7 +24,7 @@ vs300/
 ├── src/
 │   ├── asr/                 # 云端 ASR 会话核心（C ABI + Rust）
 │   ├── capture/             # PipeWire 采集、重采样、ring、喂帧
-│   └── ui/                  # Fcitx 5 UI（5.0 仅占位与设计约束）
+│   └── ui/                  # Fcitx 5 addon、胶囊、设置页与托盘
 ├── docs/
 │   ├── modules/asr.md       # ASR 模块唯一权威文档
 │   ├── modules/ui.md        # UI 工程与交互设计
@@ -69,7 +69,7 @@ CARGO_TARGET_DIR=target/abi4 cargo build --release --features abi-v4
 
 cd ../capture
 cargo build --release
-ln -sf libqwen_capture.so target/release/libqwen_capture.so.1
+ln -sf libqwen_capture.so target/release/libqwen_capture.so.4
 ```
 
 依赖：Rust 1.90、`libpipewire-0.3-dev`、`libspa-0.2-dev`、C 编译器。ASR 不链接 PipeWire；采集层链接 PipeWire 并静态链入 vendored soxr。
@@ -87,9 +87,9 @@ cp config/local.env.example config/local.env
 
 | 套件 | 命令 | 基线 |
 | --- | --- | --- |
-| ASR 3.0.6 回归 | `cd src/asr && cargo test --release` | 94 passed / 3 ignored |
+| ASR 默认回归 | `cd src/asr && cargo test --release` | 97 passed / 3 ignored |
 | ASR ABI 4 | `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4` | 22 passed / 2 ignored |
-| 采集层 | `cd src/capture && cargo test` | 7 passed；C 头/ABI 冒烟单独编译 |
+| 采集层 | `cd src/capture && cargo test --release` | 20 unit + 8 integration passed；C 头/ABI 冒烟单独编译 |
 | 模拟矩阵 | `bash tools/simtest/run_matrix.sh` | 14/14 |
 | 真机探针 | `bash tools/dev_probe/run_real.sh 10 mock` | 需本机 PipeWire |
 
@@ -113,4 +113,4 @@ cp config/local.env.example config/local.env
 - `v5.0.0-alpha.1`：目录、文档、测试收口后的预发布 tag。
 - `v5.0.0`：UI 接入并完成端到端验收后再打。
 
-版本规则：产品版本可以前进，ABI 版本不动就不改 SONAME。5.0 沿用 ASR ABI 4 与采集 ABI 1。
+版本规则：产品版本可以前进，ABI 版本不动就不改 SONAME。5.0 沿用 ASR ABI 4 与采集 ABI 4。

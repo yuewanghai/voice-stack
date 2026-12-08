@@ -312,7 +312,7 @@ lease_suspect/hard_count  软/硬租约触发次数
 
 | 套件 | 覆盖 | 当前结果 |
 | --- | --- | --- |
-| `cargo test --release` | 3.0.6 回归：状态机、传输、保活、任务 | 94 passed / 3 ignored |
+| `cargo test --release` | 默认回归：状态机、传输、保活、任务 | 97 passed / 3 ignored |
 | `cargo test --release --features abi-v4` | ABI 4、重采样、快照、租约 | 22 passed / 2 ignored |
 | `tools/simtest/run_matrix.sh` | 14 条模拟矩阵：认证、租约、参数、订阅、销毁 | 14/14 |
 | `tools/dev_probe/run_real.sh` | 真麦克风 + mock/真云端 | 需本机 PipeWire |

@@ -81,6 +81,8 @@ signals:
     void backendError(int code, const QString &detail);
     /** 旧句柄的 final 在新会话开始后才到达；Controller 用旧 target 单独交付。 */
     void deferredFinal(int slot, const QString &text);
+    /** 真实采集流被隐私策略挂起/恢复；托盘据此区分“待机”和“已暂停”。 */
+    void captureSuspendedChanged(bool suspended);
 };
 
 } // namespace voice::ui

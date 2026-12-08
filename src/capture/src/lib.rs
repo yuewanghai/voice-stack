@@ -578,6 +578,10 @@ impl Capture {
             b.stop();
         }
         self.stop_drain.store(true, Ordering::Release);
+        // drain 线程可能仍在 sleep/peek；必须回收，否则反复 suspend/resume 会累积。
+        if let Some(h) = self.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = h.join();
+        }
     }
 
     pub fn is_active(&self) -> bool {

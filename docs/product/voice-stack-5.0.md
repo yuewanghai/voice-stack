@@ -15,7 +15,7 @@ scope: product
 
 第三轮（2026-12-08）把剩下的 UI 阻塞拆掉：`qwen_capture_end_async` 让松键后的 256 ms tail 在独立线程完成，UI 主线程不再被 `sleep` 占住；下一次 `begin` 在 tail 窗口内接管同一条 PipeWire 流，不重新开麦。addon/broker/Controller 全链路携带 `event_ms`，按住时长按物理事件时间计算。真实 ASR + 虚拟麦克风 raw 探针：100/100 ms 5 连按从 4/5、丢 1 段提升到 **5/5、0 丢段、0 Error**；180/150 ms 为 **5/5**；100/100 ms 8 连按为 **8/8**。同轮基线（双槽 + 250 ms）为 100/100 3/5、180/150 4/5。
 
-核心目标不是降低延迟，而是不丢用户已经说出的字。第三批后 UI 收到按键的排队延迟从基线的 161–243 ms 降到 1–5 ms；100/100 第 2、3 段 press→Recording 约 61/52 ms。剩余边界：第 4、5 段是 pending `start→stop` 短会话，启动计数不丢，但逐段文本尚未比对；新会话接管会截断旧 tail；更极端 <60 ms 连按未覆盖。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、多桌面矩阵、AT-SPI/libei 降级、Workbench、Wayland 未完成，因此本文仍是产品设计，不是“已交付”声明。
+核心目标不是降低延迟，而是不丢用户已经说出的字。第三批后 UI 收到按键的排队延迟从基线的 161–243 ms 降到 1–5 ms；100/100 第 2、3 段 press→Recording 约 61/52 ms。剩余边界：第 4、5 段是 pending `start→stop` 短会话，启动计数不丢，但逐段文本尚未比对；新会话接管会截断旧 tail；更极端 <60 ms 连按未覆盖。测试仍依赖虚拟麦克风和焦点守护脚本；真实语音下旧 final 的跨窗口交付、物理麦克风、libei/Wayland 原生注入、Workbench、多桌面矩阵未完成，因此本文仍是 5.0 预发布设计记录；收口实验与回归见 `docs/reports/release-closure-2026-12-09.md`。
 
 ## 1. 产品定义
 
@@ -34,7 +34,7 @@ scope: product
 - 离线识别；当前依赖 DashScope 云端。
 - 多说话人分离、会议转写、长文听写。
 - Wayland 全场景的悬浮窗/全局热键；5.0 先以 X11 验证，Wayland 作为后续立项。
-- 按键前 256 ms 的真正 pre-roll；capture 还没有 `arm` 接口。
+- 关闭实时采集时没有按键前 256 ms 的 pre-roll；默认实时采集下只保留最近 1 秒。
 - 现在就能覆盖 Wayland 全场景、AT-SPI/libei 降级、密码框之外的所有边缘输入框。
 
 ## 1.1 当前实现状态（56732b4）
@@ -42,7 +42,7 @@ scope: product
 | 部件 | 状态 | 说明 |
 | --- | --- | --- |
 | ASR | 可用 | ABI 4，9 符号；租约/收尾/错误码已有 |
-| capture | 可用 | ABI 2，9 符号；`begin/end`、`route`、`feed_pcm`、stats；1.2 s 无帧看门狗上报 1014 |
+| capture | 可用 | ABI 4，18 符号；`begin/end`、`trim_idle`、`suspend/resume`、`route`、`feed_pcm`、stats；1.2 s 无帧看门狗上报 1014 |
 | UI Controller | 已实现 | 六态（含 `Cancelling`）、lease 1 s、finalize 6 s、快照去重、Arming 8 s 看门狗、Retry 热键复位、Finalizing 重按排队 + 预开采集、会话目标快照 |
 | HUD | 已实现 | QML 胶囊；Arming/Recording/Finalizing/Cancelling/Error；动态 `setMask` 输入穿透，Idle 为 1×1；Arming/Recording 有取消 |
 | 单实例与错误收口 | 已实现 | `QLockFile` 第二进程退出；`failSession` 统一停表/取消/进 Error；交付防重入 |
@@ -50,7 +50,7 @@ scope: product
 | 真实 ASR/capture 适配 | 已通过组合验证 | 双 ASR 句柄热备；`--real --broker` + 虚拟麦克风 + 真实 Fcitx5 commit；物理麦克风/多桌面待复测 |
 | Fcitx5 addon / target ticket | 已实现并本机加载 | F8 + `InputContext` + `TargetTicket`；Unix socket；400 ms 焦点宽限 |
 | 文本交付 | 已实现主路径 | `commitString`；800 ms 超时显式 `OutcomeUnknown` |
-| AT-SPI / libei / 剪贴板 sink | 未实现 | 只定义在 ADR-0005 |
+| AT-SPI / 剪贴板 sink | 已实现可选后端 | libei/Wayland 原生注入未实现；降级路径见 ADR-0005 |
 | Workbench | 未实现 | 诊断面板留到 V1 |
 
 ## 2. 模块如何串起来
@@ -161,9 +161,9 @@ sequenceDiagram
 
 ### 6.1 模块级
 
-- `cd src/asr && cargo test --release`：94 passed / 3 ignored。
+- `cd src/asr && cargo test --release`：97 passed / 3 ignored。
 - `CARGO_TARGET_DIR=target/abi4 cargo test --release --features abi-v4`：22 passed / 2 ignored。
-- `cd src/capture && cargo test`：12 unit + 7 integration passed；C 头/ABI 冒烟单独编译。发布前确认 `target/release/libqwen_capture.so.4` 软链存在。
+- `cd src/capture && cargo test --release`：20 unit + 8 integration passed；C 头/ABI 冒烟单独编译。发布前确认 `target/release/libqwen_capture.so.4` 软链存在。
 - `bash tools/simtest/run_matrix.sh`：14/14。
 - `bash tools/dev_probe/run_real.sh 10 mock`：真麦克风链路通，快照有 partial。
 - `cmake -S src/ui -B build/ui && cmake --build build/ui -j4`：UI 骨架构建通过。

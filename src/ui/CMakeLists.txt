@@ -163,6 +163,7 @@ add_test(NAME voice-ui-tests COMMAND voice-ui-tests)
 add_executable(voice-ui-broker-tests tests/broker_test.cpp)
 target_link_libraries(voice-ui-broker-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-broker-tests COMMAND voice-ui-broker-tests)
+set_tests_properties(voice-ui-broker-tests PROPERTIES TIMEOUT 90)
 
 add_executable(voice-ui-snapshot-tests tests/snapshot_test.cpp)
 target_link_libraries(voice-ui-snapshot-tests PRIVATE voice_ui_core Qt6::Test)

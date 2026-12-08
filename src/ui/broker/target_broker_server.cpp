@@ -108,10 +108,14 @@ void TargetBrokerServer::onNewConnection()
     while (m_server->hasPendingConnections()) {
         QLocalSocket *socket = m_server->nextPendingConnection();
         if (m_socket) {
-            // 只允许一个 broker；多余的连接立即拒绝。
-            socket->disconnectFromServer();
-            socket->deleteLater();
-            continue;
+            // 只允许一个 broker。但旧连接可能已经半死而 disconnected 还没派发；
+            // 这时不能再无条件拒绝，否则后续 addon 永远接不进来。
+            if (m_socket->state() == QLocalSocket::ConnectedState) {
+                socket->disconnectFromServer();
+                socket->deleteLater();
+                continue;
+            }
+            resetSocket();
         }
         // 只接受同一 uid 的 addon，避免其他本地用户连接后伪造 commit。
         ucred credentials{};
@@ -131,6 +135,8 @@ void TargetBrokerServer::onNewConnection()
                 this, &TargetBrokerServer::onReadyRead);
         connect(m_socket, &QLocalSocket::disconnected,
                 this, &TargetBrokerServer::onDisconnected);
+        connect(m_socket, &QLocalSocket::errorOccurred,
+                this, [this](QLocalSocket::LocalSocketError) { onDisconnected(); });
     }
 }
 
