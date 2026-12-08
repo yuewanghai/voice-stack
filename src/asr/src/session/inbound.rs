@@ -179,6 +179,17 @@ impl SessionTask {
                 self.resume_used = false;
                 self.task_announced = false;
                 self.shared.set_task(TaskState::Idle);
+                // 同一链路收尾后仍是 Connected+Idle，可直接承载下一任务；
+                // 恢复 prewarm_ready，否则槽池只认“新握手”，复用槽会被误判为不可用。
+                if self.ws.is_some()
+                    && self
+                        .config
+                        .as_ref()
+                        .map(|c| c.prewarm_connection)
+                        .unwrap_or(false)
+                {
+                    self.shared.set_prewarm_ready(true);
+                }
                 self.shared.handler.on_event(&AsrEvent::TaskFinished { usage });
             }
             RawEvent::TaskFailed { code, message } => {

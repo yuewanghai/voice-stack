@@ -3,7 +3,9 @@ use super::*;
 
 #[tokio::test]
 async fn end_to_end_via_mock() {
-    let cfg = AsrConfig::from_json(&base_json(), true).unwrap();
+    let mut cfg = AsrConfig::from_json(&base_json(), true).unwrap();
+    // 模拟产品三槽池：任务结束后同一链路应重新成为 ready 热槽。
+    cfg.prewarm_connection = true;
     let events = Arc::new(Mutex::new(Vec::new()));
     let handler = Arc::new(TestHandler { events: events.clone(), probe: Mutex::new(None) });
     let outbound_text = Arc::new(Mutex::new(Vec::new()));
@@ -44,9 +46,11 @@ async fn end_to_end_via_mock() {
     assert!(texts.iter().any(|t| t.contains("finish-task")));
     drop(texts);
 
-    // 终态回到 Idle，链路保持 Connected。
-    let (_conn, task) = shared.snapshot();
+    // 终态回到 Idle，链路保持 Connected；复用槽必须恢复 prewarm_ready。
+    let (conn, task) = shared.snapshot();
+    assert_eq!(conn, ConnState::Connected);
     assert_eq!(task, TaskState::Idle);
+    assert!(shared.prewarm_ready(), "TaskFinished 后同一链路应恢复 ready");
 
     // 收到最终结果事件。
     let ev = events.lock().unwrap();

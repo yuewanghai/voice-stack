@@ -190,8 +190,17 @@ impl SessionTask {
             .map(|c| c.prewarm_connection)
             .unwrap_or(false);
         let (conn, task) = self.shared.raw_states();
-        if !enabled || task != TaskState::Idle || conn != ConnState::Disconnected || self.ws.is_some()
-        {
+        if !enabled || task != TaskState::Idle {
+            return Ok(());
+        }
+        // 已在同一链路上跑完任务：保持 Connected+Idle，本身就是可复用热槽。
+        // 不能因为 ws.is_some() 就静默返回而不恢复 prewarm_ready，否则池里用过的槽
+        // 会一直显示未就绪，连续重按最终无槽可切。
+        if conn == ConnState::Connected && self.ws.is_some() {
+            self.shared.set_prewarm_ready(true);
+            return Ok(());
+        }
+        if conn != ConnState::Disconnected || self.ws.is_some() {
             return Ok(());
         }
         self.begin_connect(ConnectIntent::Prewarm)
