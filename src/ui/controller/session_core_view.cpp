@@ -62,10 +62,17 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
     if (asrState == QStringLiteral("finishing")) {
         m_leaseTimer.stop();
         m_armingTimer.stop();
+        // 只在首次进入 Finalizing 时启动收尾超时。ASR 在收尾期间会持续发
+        // `finishing` 心跳；若每帧都 start()，6 s 计时器会被无限重置，
+        // 服务端卡住时 UI 永远退不出 Finalizing。
+        const bool enteringFinalizing =
+            m_state != SessionState::Finalizing && m_state != SessionState::Error;
         if (m_state != SessionState::Error) {
             setState(SessionState::Finalizing);
         }
-        m_finalizeTimer.start();
+        if (enteringFinalizing) {
+            m_finalizeTimer.start();
+        }
         return;
     }
     if (asrState == QStringLiteral("failed")) {

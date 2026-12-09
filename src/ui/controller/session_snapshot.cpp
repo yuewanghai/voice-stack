@@ -21,8 +21,11 @@ SnapshotFrame decodeSnapshot(const QJsonObject &root)
     }
     frame.endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
 
-    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
-    frame.composingText = composing.value(QStringLiteral("text")).toString();
+    if (root.contains(QStringLiteral("composing"))) {
+        frame.hasComposing = true;
+        const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
+        frame.composingText = composing.value(QStringLiteral("text")).toString();
+    }
 
     const QJsonArray tail = root.value(QStringLiteral("committed_tail")).toArray();
     frame.committedTail.reserve(tail.size());
@@ -67,7 +70,14 @@ bool SnapshotTextAccumulator::acceptSequence(int seq)
 SnapshotTextAccumulator::TextChange SnapshotTextAccumulator::applyText(const SnapshotFrame &frame)
 {
     TextChange change;
-    if (!frame.composingText.isEmpty() && frame.composingText != m_partialText) {
+    if (frame.hasComposing && frame.composingText.isEmpty()) {
+        // final 后 ASR 会显式发 composing:null；清掉上一句的 partial，
+        // 避免 Finalizing 阶段胶囊还显示已经结束的半句。
+        if (!m_partialText.isEmpty()) {
+            m_partialText.clear();
+            change.partialChanged = true;
+        }
+    } else if (!frame.composingText.isEmpty() && frame.composingText != m_partialText) {
         m_partialText = frame.composingText;
         change.partialChanged = true;
     }

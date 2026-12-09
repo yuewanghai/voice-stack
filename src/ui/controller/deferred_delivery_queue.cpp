@@ -34,6 +34,12 @@ DeferredDeliveryQueue::SubmitResult DeferredDeliveryQueue::submit(int slot,
     if (text.trimmed().isEmpty()) {
         return SubmitResult::EmptyText;
     }
+    // 旧会话文本再多也不应无限堆积。超过上限时丢最旧的一笔，保证最近
+    // 的 final 能优先交付；丢弃计数由 SessionCore 写进探针/统计。
+    while (m_queue.size() >= kMaxPending) {
+        m_queue.removeFirst();
+        ++m_dropped;
+    }
     m_queue.append(Item{target, text});
     pump();
     return SubmitResult::Submitted;

@@ -178,10 +178,9 @@ fn main() {
         let frames = AUDIO_SECONDS * 1000 / FRAME_MS;
         let t0 = Instant::now();
         for _ in 0..frames {
-            let seq = ring.read_seq();
             ring.write(&src);
-            let n = ring.peek(&mut dst);
-            let _ = ring.commit_if_same(n, seq);
+            let window = ring.peek_window(&mut dst);
+            let _ = ring.commit_if_same(&window);
         }
         t0.elapsed().as_secs_f64() * 1_000_000.0 / AUDIO_SECONDS as f64
     };

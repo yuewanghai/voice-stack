@@ -9,10 +9,30 @@
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QProcess>
+#include <QSemaphore>
+#include <QSharedPointer>
 #include <QStandardPaths>
 #include <QThread>
 
 namespace voice::ui {
+
+namespace {
+// 跨线程执行并带超时。用 QueuedConnection + 信号量，而不是
+// BlockingQueuedConnection：后者在控制线程卡住时会永久阻塞 GUI，
+// 让退出流程没有机会打日志或强制收口。
+bool runOnObjectAndWait(QObject *obj, std::function<void()> fn, int timeoutMs)
+{
+    if (!obj) {
+        return true;
+    }
+    auto done = QSharedPointer<QSemaphore>::create();
+    QMetaObject::invokeMethod(obj, [fn = std::move(fn), done]() {
+        fn();
+        done->release();
+    }, Qt::QueuedConnection);
+    return done->tryAcquire(1, timeoutMs);
+}
+} // namespace
 
 VoiceSessionController::VoiceSessionController(VoiceBackend *backend,
                                                TextDelivery *delivery,
@@ -158,37 +178,52 @@ void VoiceSessionController::shutdown()
 
     if (isControlThreadRunning()) {
         // 先在控制线程里 delete core；析构函数会停定时器、关后端。
-        QMetaObject::invokeMethod(m_core, [core = m_core]() {
+        const bool coreDeleted = runOnObjectAndWait(m_core, [core = m_core]() {
             delete core;
-        }, Qt::BlockingQueuedConnection);
+        }, 2500);
         m_core = nullptr;
+        if (!coreDeleted) {
+            qCritical("voice-ui: shutdown 等待控制线程删除 core 超时");
+        }
 
         // 后端迁回 GUI 线程，保证 main 里的 unique_ptr 在 GUI 线程析构。
         if (m_backend) {
             QThread *guiThread = QThread::currentThread();
-            QMetaObject::invokeMethod(m_backend, [backend = m_backend, guiThread]() {
-                backend->moveToThread(guiThread);
-            }, Qt::BlockingQueuedConnection);
+            if (!runOnObjectAndWait(m_backend, [backend = m_backend, guiThread]() {
+                    backend->moveToThread(guiThread);
+                }, 1500)) {
+                qCritical("voice-ui: shutdown 迁移 backend 回 GUI 线程超时");
+            }
         }
 
         if (m_brokerServer) {
             // broker 的 socket/notifier 也必须在 GUI 线程析构。
             QThread *guiThread = QThread::currentThread();
-            QMetaObject::invokeMethod(m_brokerServer, [server = m_brokerServer, guiThread]() {
-                server->moveToThread(guiThread);
-            }, Qt::BlockingQueuedConnection);
+            if (!runOnObjectAndWait(m_brokerServer, [server = m_brokerServer, guiThread]() {
+                    server->moveToThread(guiThread);
+                }, 1500)) {
+                qCritical("voice-ui: shutdown 迁移 broker 回 GUI 线程超时");
+            }
             m_brokerServer = nullptr;
         }
 
         if (m_deliveryAdapter) {
-            QMetaObject::invokeMethod(m_deliveryAdapter, [adapter = m_deliveryAdapter]() {
-                delete adapter;
-            }, Qt::BlockingQueuedConnection);
+            if (!runOnObjectAndWait(m_deliveryAdapter, [adapter = m_deliveryAdapter]() {
+                    delete adapter;
+                }, 1500)) {
+                qCritical("voice-ui: shutdown 等待 delivery adapter 销毁超时");
+            }
             m_deliveryAdapter = nullptr;
         }
 
         m_thread->quit();
-        m_thread->wait();
+        if (!m_thread->wait(3000)) {
+            // 退出阶段不能无限等。终止线程是最后手段；此时不再访问它拥有的对象，
+            // 让进程退出时由内核回收，避免 GUI 永远卡死。
+            qCritical("voice-ui: shutdown 等待控制线程退出超时，强制终止");
+            m_thread->terminate();
+            m_thread->wait(1000);
+        }
         delete m_thread;
         m_thread = nullptr;
         return;

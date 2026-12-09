@@ -378,14 +378,14 @@ impl Capture {
             return PumpOutcome::NoTarget;
         }
         let mut scratch = vec![0i16; frame_samples];
-        let seq = self.ring.read_seq();
-        let n = self.ring.peek(&mut scratch);
+        let window = self.ring.peek_window(&mut scratch);
+        let n = window.n;
         if n == 0 {
             return PumpOutcome::RingEmpty;
         }
         match feed(&scratch[..n]) {
             None => {
-                self.ring.commit_if_same(n, seq);
+                self.ring.commit_if_same(&window);
                 self.counters
                     .fed_bytes
                     .fetch_add((n * 2) as u64, Ordering::Relaxed);
@@ -531,16 +531,15 @@ impl Capture {
         let f: FeedFn = unsafe { std::mem::transmute::<usize, FeedFn>(d) };
         let mut buf = vec![0i16; 2048];
         loop {
-            let r = self.ring.read_pos();
-            if r >= end_w {
+            let window = self.ring.peek_window(&mut buf);
+            if window.r >= end_w || window.n == 0 {
                 break;
             }
-            let seq = self.ring.read_seq();
-            let n = self.ring.peek(&mut buf);
+            let limit = end_w.saturating_sub(window.r) as usize;
+            let n = window.n.min(limit);
             if n == 0 {
                 break;
             }
-            let n = n.min((end_w - r) as usize);
             let rc = unsafe { f(asr as *mut c_void, buf.as_ptr() as *const u8, n * 2) };
             if rc != 0 {
                 self.counters
@@ -548,7 +547,9 @@ impl Capture {
                     .fetch_add((n * 2) as u64, Ordering::Relaxed);
                 break;
             }
-            if !self.ring.commit_if_same(n, seq) {
+            let mut commit_window = window;
+            commit_window.n = n;
+            if !self.ring.commit_if_same(&commit_window) {
                 break;
             }
             self.counters
@@ -1023,75 +1024,88 @@ fn vad_loop(
     counters: Arc<Counters>,
     stop: Arc<AtomicBool>,
 ) {
-    let mut model = match vad::SileroVad::load(VAD_THRESHOLD) {
-        Ok(m) => m,
-        Err(msg) => {
-            counters.vad_state.store(0, Ordering::Relaxed);
-            counters.vad_errors.fetch_add(1, Ordering::Relaxed);
-            eprintln!("voice-capture: VAD 不可用，回退原始能量门：{msg}");
+    let mut backoff_ms = 500u64;
+    'vad: loop {
+        if stop.load(Ordering::Relaxed) {
             return;
         }
-    };
-    counters.vad_state.store(2, Ordering::Relaxed);
-    // VAD 就绪后，原始 RMS/peak 不再直接拉起任务；模型只做否决。
-    ring.set_raw_onset_enabled(false);
-
-    let mut last_epoch = u64::MAX;
-    let mut cursor = 0u64;
-    let mut onset_sent = false;
-    let mut loud_run = 0u32;
-    let mut loud_start = 0u64;
-
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        if !recording.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(5));
-            continue;
-        }
-
-        let epoch = ring.voice_epoch_samples();
-        if epoch != last_epoch {
-            last_epoch = epoch;
-            cursor = epoch;
-            onset_sent = false;
-            loud_run = 0;
-            loud_start = epoch;
-            let ctx_pcm = ring.copy_abs_maybe(
-                epoch.saturating_sub(vad::CONTEXT_SAMPLES as u64),
-                vad::CONTEXT_SAMPLES,
-            );
-            let mut ctx = [0.0f32; vad::CONTEXT_SAMPLES];
-            for (i, &s) in ctx_pcm.iter().enumerate() {
-                ctx[i] = s as f32 / 32768.0;
+        let mut model = match vad::SileroVad::load(VAD_THRESHOLD) {
+            Ok(m) => {
+                backoff_ms = 500;
+                m
             }
-            model.reset_with_context(&ctx);
-        }
-
-        if onset_sent {
-            std::thread::sleep(Duration::from_millis(5));
-            continue;
-        }
-
-        let w = ring.write_pos();
-        let mut processed = 0u32;
-        while cursor + vad::FRAME_SAMPLES as u64 <= w && processed < 4 {
-            let frame = ring.copy_abs_maybe(cursor, vad::FRAME_SAMPLES);
-            if frame.len() != vad::FRAME_SAMPLES {
-                break;
+            Err(msg) => {
+                counters.vad_state.store(0, Ordering::Relaxed);
+                counters.vad_errors.fetch_add(1, Ordering::Relaxed);
+                ring.set_raw_onset_enabled(true);
+                eprintln!("voice-capture: VAD 加载失败，回退原始能量门并退避重试：{msg}");
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(8_000);
+                continue 'vad;
             }
-            let t0 = Instant::now();
-            let prob = match model.infer(&frame) {
-                Ok(p) => p,
-                Err(msg) => {
-                    counters.vad_state.store(0, Ordering::Relaxed);
-                    counters.vad_errors.fetch_add(1, Ordering::Relaxed);
-                    ring.set_raw_onset_enabled(true);
-                    eprintln!("voice-capture: VAD 推理失败，回退原始能量门：{msg}");
-                    return;
+        };
+        counters.vad_state.store(2, Ordering::Relaxed);
+        // VAD 就绪后，原始 RMS/peak 不再直接拉起任务；模型只做否决。
+        ring.set_raw_onset_enabled(false);
+
+        let mut last_epoch = u64::MAX;
+        let mut cursor = 0u64;
+        let mut onset_sent = false;
+        let mut loud_run = 0u32;
+        let mut loud_start = 0u64;
+
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            if !recording.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+
+            let epoch = ring.voice_epoch_samples();
+            if epoch != last_epoch {
+                last_epoch = epoch;
+                cursor = epoch;
+                onset_sent = false;
+                loud_run = 0;
+                loud_start = epoch;
+                let ctx_pcm = ring.copy_abs_maybe(
+                    epoch.saturating_sub(vad::CONTEXT_SAMPLES as u64),
+                    vad::CONTEXT_SAMPLES,
+                );
+                let mut ctx = [0.0f32; vad::CONTEXT_SAMPLES];
+                for (i, &s) in ctx_pcm.iter().enumerate() {
+                    ctx[i] = s as f32 / 32768.0;
                 }
-            };
+                model.reset_with_context(&ctx);
+            }
+
+            if onset_sent {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+
+            let w = ring.write_pos();
+            let mut processed = 0u32;
+            while cursor + vad::FRAME_SAMPLES as u64 <= w && processed < 4 {
+                let frame = ring.copy_abs_maybe(cursor, vad::FRAME_SAMPLES);
+                if frame.len() != vad::FRAME_SAMPLES {
+                    break;
+                }
+                let t0 = Instant::now();
+                let prob = match model.infer(&frame) {
+                    Ok(p) => p,
+                    Err(msg) => {
+                        counters.vad_state.store(0, Ordering::Relaxed);
+                        counters.vad_errors.fetch_add(1, Ordering::Relaxed);
+                        ring.set_raw_onset_enabled(true);
+                        eprintln!("voice-capture: VAD 推理失败，回退原始能量门并退避重试：{msg}");
+                        std::thread::sleep(Duration::from_millis(backoff_ms));
+                        backoff_ms = (backoff_ms * 2).min(8_000);
+                        continue 'vad;
+                    }
+                };
             let us = t0.elapsed().as_micros() as u64;
             counters.vad_infer_us_max.fetch_max(us, Ordering::Relaxed);
             counters.vad_windows.fetch_add(1, Ordering::Relaxed);
@@ -1140,6 +1154,7 @@ fn vad_loop(
         } else if !onset_sent {
             // 一批最多 4 个 32 ms 窗；跑完让出 CPU，避免 VAD 线程空转抢核。
             std::thread::sleep(Duration::from_millis(1));
+        }
         }
     }
 }
@@ -1227,8 +1242,8 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
             cap.stop_drain.store(true, Ordering::Release);
             break;
         }
-        let seq = cap.ring.read_seq();
-        let n = cap.ring.peek(&mut buf);
+        let window = cap.ring.peek_window(&mut buf);
+        let n = window.n;
         if n == 0 {
             if first_fed && last_fed_at.elapsed().as_millis() as u64 >= CAPTURE_STALL_MS {
                 // 已经成功喂过帧，却连续 1.2 s 没有新 buffer：设备掉线/流被暂停。
@@ -1270,7 +1285,7 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
 
         let rc = unsafe { feed(asr, buf.as_ptr() as *const u8, n * 2) };
         if rc == 0 {
-            if !cap.ring.commit_if_same(n, seq) {
+            if !cap.ring.commit_if_same(&window) {
                 // 控制线程在 feed 期间重定位了读指针：这帧已经送出，但不能再
                 // 用旧窗口推进 r；让下一轮从新窗口重新开始。
                 continue;

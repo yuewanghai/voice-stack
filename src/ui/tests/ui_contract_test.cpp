@@ -224,6 +224,7 @@ private slots:
     void cancelDoesNotDeliver();
     void focusOutCancelsAndDoesNotDeliver();
     void sensitiveTargetDoesNotStartCapture();
+    void expiredSensitiveTargetStillDoesNotStartCapture();
     void outcomeUnknownDoesNotAutoRetry();
     void explicitRetryIsCounted();
     void doubleRetryWaitsForResult();
@@ -254,6 +255,7 @@ private slots:
     void provisionalBusyAtReleaseFinishesAfterCommit();
     void snapshotCarriesHostSessionId();
     void staleReleaseDoesNotEndNewProvisional();
+    void repeatedFinishingDoesNotResetFinalizeTimeout();
 
 private:
     static quint64 monoNow();
@@ -423,6 +425,28 @@ void UiContractTest::sensitiveTargetDoesNotStartCapture()
              "敏感输入框不应启动 ASR");
     QVERIFY2(!m_backend->calls().contains(QStringLiteral("capture_begin")),
              "敏感输入框不应启动采集");
+    QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
+    QCOMPARE(m_backend->calls(), before);
+    QCOMPARE(notice.count(), 1);
+}
+
+void UiContractTest::expiredSensitiveTargetStillDoesNotStartCapture()
+{
+    // 票据过期后 isValid() 为 false；如果不是单独判断 sensitive，
+    // `isValid() && sensitive` 会短路，导致密码框仍被开麦。
+    m_controller->setMockTarget(QStringLiteral("password-field"), true, 1);
+    QTest::qWait(20);
+    QVERIFY(!m_controller->targetValid());
+
+    const QStringList before = m_backend->calls();
+    QSignalSpy notice(m_controller, &VoiceSessionController::notice);
+    m_controller->onHotkeyPressed();
+    QTest::qWait(80);
+
+    QVERIFY2(!m_backend->calls().contains(QStringLiteral("capture_begin")),
+             "过期敏感票据也不应启动采集");
+    QVERIFY2(!m_backend->calls().contains(QStringLiteral("dispatch_start")),
+             "过期敏感票据也不应启动 ASR");
     QCOMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_backend->calls(), before);
     QCOMPARE(notice.count(), 1);
@@ -1004,6 +1028,26 @@ void UiContractTest::provisionalVoiceCommitsFromOnset()
     controller.onHotkeyReleasedAt(900);
     QTRY_COMPARE(backend.calls.contains(QStringLiteral("end_and_stop")), true);
     QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+}
+
+
+void UiContractTest::repeatedFinishingDoesNotResetFinalizeTimeout()
+{
+    startRecording();
+    m_backend->publishFinishing();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+
+    // 真实 ASR 收尾期间按 500 ms 心跳持续推 `finishing`；这里用更密的
+    // 100 ms 心跳，确认计时器不会被每一帧重置。等待略长于 6 s。
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (elapsed.elapsed() < 6300) {
+        m_backend->publishFinishing();
+        QTest::qWait(100);
+    }
+
+    QCOMPARE(m_controller->state(), QStringLiteral("Error"));
+    QVERIFY(m_controller->errorText().contains(QStringLiteral("没等到最终结果")));
 }
 
 

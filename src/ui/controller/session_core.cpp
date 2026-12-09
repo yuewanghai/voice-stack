@@ -211,6 +211,38 @@ void SessionCore::onHotkeyPressed()
     onHotkeyPressedAt(0);
 }
 
+bool SessionCore::rejectUnusableTarget()
+{
+    // 只有带 ticket 的目标才是 broker 租约；全局热键/Mock 无票据场景继续
+    // 允许录音，避免把“没有目标”误判成“票据失效”。
+    const bool leaseBound = !m_target.ticketId.isEmpty();
+    if (leaseBound && m_target.sensitive) {
+        m_keyDown = false;
+        m_currentPressMonoMs = 0;
+        qInfo().noquote() << "voice-ui: sensitive target blocked before capture";
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("capture_denied"));
+        ev.insert(QStringLiteral("reason"), QStringLiteral("sensitive"));
+        ev.insert(QStringLiteral("ticket"), m_target.ticketId);
+        probeEvent(ev);
+        emit notice(QStringLiteral("当前是密码/敏感输入框，语音输入已跳过"));
+        return true;
+    }
+    if (leaseBound && !m_target.isValid()) {
+        m_keyDown = false;
+        m_currentPressMonoMs = 0;
+        qInfo().noquote() << "voice-ui: expired target lease blocked before capture";
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("capture_denied"));
+        ev.insert(QStringLiteral("reason"), QStringLiteral("lease_expired"));
+        ev.insert(QStringLiteral("ticket"), m_target.ticketId);
+        probeEvent(ev);
+        emit notice(QStringLiteral("目标窗口授权已过期，请重新聚焦输入框后再试"));
+        return true;
+    }
+    return false;
+}
+
 void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
 {
     if (eventMonoMs == 0) {
@@ -237,11 +269,10 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     m_probeLastPressMonoMs = static_cast<qint64>(eventMonoMs);
     qInfo().noquote() << "voice-ui: evt press" << QDateTime::currentMSecsSinceEpoch()
                       << "event_mono" << eventMonoMs;
-    // 密码/敏感输入框：按下时就拒绝，不能先开麦再等 commit 阶段拦截。
-    if (m_target.isValid() && m_target.sensitive) {
-        m_keyDown = false;
-        qInfo().noquote() << "voice-ui: sensitive target blocked before capture";
-        emit notice(QStringLiteral("当前是密码/敏感输入框，语音输入已跳过"));
+    // 采集前门禁：敏感目标与票据有效期必须分开判断。过期票据不能让
+    // `isValid() && sensitive` 短路，否则会在密码框里先开麦、把音频上传
+    // 到云端，直到 commit 阶段才被拦下。
+    if (rejectUnusableTarget()) {
         return;
     }
     // release 后的 G 观察窗内：这次按下属于同一段，取消 pending end。
@@ -842,6 +873,23 @@ void SessionCore::onUiTick()
     publishUiState();
 
     if (m_elapsedMs >= 300000) {
+        if (!m_finalText.trimmed().isEmpty()) {
+            // 长口述触到硬上限时，已完成文本仍然有效。先走正常收尾交付，
+            // 再取消后端；finishSession 会把 sessionActive 置 false，随后
+            // cancel 带回的 failed/idle 快照不会把状态重新拉回 Error。
+            clearRestartPending();
+            finishSession();
+            if (m_backend) {
+                m_backend->cancel();
+            }
+            emit notice(QStringLiteral("已达到 300 秒上限，已交付此前完成的文本"));
+            QJsonObject ev;
+            ev.insert(QStringLiteral("evt"), QStringLiteral("wall_clock_graceful"));
+            ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+            ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
+            probeEvent(ev);
+            return;
+        }
         failSession(1013, errorUserText(1013), QStringLiteral("300 s 墙钟上限"),
                     ErrorAction::Dismiss);
     }

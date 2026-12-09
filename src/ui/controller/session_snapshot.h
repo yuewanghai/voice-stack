@@ -30,6 +30,9 @@ struct SnapshotFrame {
     // 解析时必须区分“没有 level”和“level=0”，否则文本帧会把电平清零。
     bool hasLevel = false;
     int level = 0;
+    // 区分“心跳帧没带 composing 字段”与“显式 composing:null”。
+    // 只有后者表示当前 partial 已经结束，应清空；前者必须保留旧 partial。
+    bool hasComposing = false;
     QString composingText;
     int endedSeq = 0;
     int errorCode = 0;

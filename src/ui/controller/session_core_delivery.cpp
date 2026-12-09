@@ -83,6 +83,7 @@ void SessionCore::onDeferredFinal(int slot, const QString &text)
     if (!m_deferred) {
         return;
     }
+    const int droppedBefore = m_deferred->droppedCount();
     switch (m_deferred->submit(slot, text)) {
     case DeferredDeliveryQueue::SubmitResult::Submitted:
         qInfo().noquote() << "voice-ui: evt deferred_deliver"
@@ -106,6 +107,21 @@ void SessionCore::onDeferredFinal(int slot, const QString &text)
         break;
     case DeferredDeliveryQueue::SubmitResult::EmptyText:
         break;
+    }
+
+    const int droppedAfter = m_deferred->droppedCount();
+    if (droppedAfter > droppedBefore) {
+        const int delta = droppedAfter - droppedBefore;
+        m_probeDeferredDropCount += delta;
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("deferred_overflow"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("dropped_delta"), delta);
+        ev.insert(QStringLiteral("pending"), m_deferred->pendingCount());
+        ev.insert(QStringLiteral("deferred_drop_total"),
+                  static_cast<double>(m_probeDeferredDropCount));
+        probeEvent(ev);
+        qWarning("voice-ui: deferred queue overflow dropped %d oldest item(s)", delta);
     }
 }
 

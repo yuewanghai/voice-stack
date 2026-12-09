@@ -1,3 +1,14 @@
+voice-stack (5.0.0~alpha3-1) unstable; urgency=medium
+
+  * 修复过期敏感票据绕过开麦门禁；票据每次按下续租，commit 侧补过期兜底。
+  * Finalizing 心跳不再重置 6 秒收尾计时；300 秒上限改为先交付已有 final。
+  * Broker 支持部分写续写与入站/出站缓冲上限；deferred 队列固定 64 条上限。
+  * Ring 提交改为窗口 CAS；VAD 失败退避重载；显式 composing:null 清 partial。
+  * shutdown 全部跨线程等待加超时，避免控制线程卡死拖住退出。
+  * 新增敏感过期、收尾计时、deferred 溢出、partial 清理回归。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Wed, 09 Dec 2026 18:30:00 +0800
+
 voice-stack (5.0.0~alpha2-1) unstable; urgency=medium
 
   * Ring 改为 AtomicI16 + 读代际校验，补三线程压力测试与切片/原子吞吐对比。

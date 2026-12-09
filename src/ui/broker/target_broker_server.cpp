@@ -15,6 +15,14 @@
 
 namespace voice::ui::broker {
 
+namespace {
+// 单条 commit 正常是几十 KB 以内；上限只用于防止本地进程把 broker
+// 内存拖爆。超过上限直接断开，按 fail-closed 处理。
+constexpr int kMaxLineBytes = 512 * 1024;
+constexpr int kMaxInboundBytes = 1024 * 1024;
+constexpr int kMaxWriteQueueBytes = 1024 * 1024;
+} // namespace
+
 TargetBrokerServer::TargetBrokerServer(QObject *parent)
     : QObject(parent)
     , m_server(new QLocalServer(this))
@@ -95,12 +103,40 @@ bool TargetBrokerServer::send(const QJsonObject &message)
         return false;
     }
     const QByteArray line = encodeLine(message);
-    const qint64 written = m_socket->write(line);
-    if (written != line.size()) {
+    if (line.size() > kMaxLineBytes
+        || m_writeQueue.size() + line.size() > kMaxWriteQueueBytes) {
         return false;
+    }
+    m_writeQueue += line;
+    return flushWrite();
+}
+
+bool TargetBrokerServer::flushWrite()
+{
+    if (!m_socket || m_socket->state() != QLocalSocket::ConnectedState) {
+        m_writeQueue.clear();
+        return false;
+    }
+    while (!m_writeQueue.isEmpty()) {
+        const qint64 written = m_socket->write(m_writeQueue);
+        if (written < 0) {
+            m_writeQueue.clear();
+            return false;
+        }
+        if (written == 0) {
+            // 内核缓冲已满，等 bytesWritten 再续写。
+            break;
+        }
+        m_writeQueue.remove(0, static_cast<int>(written));
+        // 仍有剩余就继续尝试；下一次 write 返回 0 会走上面的 break。
     }
     m_socket->flush();
     return true;
+}
+
+void TargetBrokerServer::onBytesWritten(qint64)
+{
+    flushWrite();
 }
 
 void TargetBrokerServer::onNewConnection()
@@ -133,6 +169,8 @@ void TargetBrokerServer::onNewConnection()
         m_connected.store(false);
         connect(m_socket, &QLocalSocket::readyRead,
                 this, &TargetBrokerServer::onReadyRead);
+        connect(m_socket, &QLocalSocket::bytesWritten,
+                this, &TargetBrokerServer::onBytesWritten);
         connect(m_socket, &QLocalSocket::disconnected,
                 this, &TargetBrokerServer::onDisconnected);
         connect(m_socket, &QLocalSocket::errorOccurred,
@@ -146,6 +184,11 @@ void TargetBrokerServer::onReadyRead()
         return;
     }
     m_buffer += m_socket->readAll();
+    if (m_buffer.size() > kMaxInboundBytes) {
+        qWarning().noquote() << "voice-broker: inbound buffer exceeded limit, closing";
+        resetSocket();
+        return;
+    }
     while (true) {
         const int newline = m_buffer.indexOf('\n');
         if (newline < 0) {
@@ -265,6 +308,7 @@ void TargetBrokerServer::resetSocket()
         m_socket = nullptr;
     }
     m_buffer.clear();
+    m_writeQueue.clear();
     m_connected.store(false);
 }
 

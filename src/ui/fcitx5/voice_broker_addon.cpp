@@ -435,6 +435,10 @@ private:
         } else if (!context || !context->hasFocus()) {
             outcome = QStringLiteral("TargetUnavailable");
             detail = QStringLiteral("目标输入框已失焦");
+        } else if (m_ticketCreatedAt.addSecs(kTicketTtlSeconds)
+                       <= QDateTime::currentDateTimeUtc()) {
+            outcome = QStringLiteral("TargetUnavailable");
+            detail = QStringLiteral("ticket 已过期");
         } else if (ticketId != m_ticketId || focusEpoch != m_focusEpoch) {
             outcome = QStringLiteral("TargetUnavailable");
             detail = QStringLiteral("ticket 不匹配或 focus epoch 已变化");
@@ -885,10 +889,12 @@ private:
 
     void ensureTicket()
     {
-        if (!m_ticketId.isEmpty()) {
-            return;
+        if (m_ticketId.isEmpty()) {
+            m_ticketId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         }
-        m_ticketId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        // 票据 TTL 从“本次按下”起算，而不是从 focus-in 起算。否则用户在
+        // 同一个输入框停留超过 330 s 后，后续每次录音都会拿一张过期票。
+        // ticket_id 保持不变，deferred 旧 final 仍能用同一目标提交。
         m_ticketCreatedAt = QDateTime::currentDateTimeUtc();
     }
 

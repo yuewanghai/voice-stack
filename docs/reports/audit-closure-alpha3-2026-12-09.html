@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Stack 5.0.0-alpha3 审计收口报告</title>
+<style>
+:root{
+  --bg:#f6f8fb; --card:#ffffff; --text:#1d2433; --muted:#667085;
+  --line:#e4e9f2; --accent:#2563eb; --accent-soft:#eef4ff;
+  --ok:#067647; --ok-soft:#ecfdf3; --warn:#b54708; --warn-soft:#fffaeb;
+  --mono:"JetBrains Mono","SFMono-Regular",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  line-height:1.72;font-size:15px;
+}
+header{
+  position:sticky;top:0;z-index:20;background:rgba(246,248,251,.88);
+  backdrop-filter:blur(14px);border-bottom:1px solid var(--line);
+}
+.nav{max-width:1040px;margin:0 auto;padding:14px 24px;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:700;letter-spacing:.02em;color:var(--text)}
+.brand span{color:var(--accent)}
+.nav a{color:var(--muted);text-decoration:none;font-size:13px}
+.nav a:hover{color:var(--accent)}
+main{max-width:1040px;margin:0 auto;padding:36px 24px 64px}
+.hero{
+  background:linear-gradient(135deg,#ffffff 0%,#f0f6ff 100%);
+  border:1px solid var(--line);border-radius:18px;padding:30px 32px;
+  box-shadow:0 10px 30px rgba(16,24,40,.05);
+}
+.kicker{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700}
+h1{font-size:32px;line-height:1.28;margin:8px 0 10px;letter-spacing:-.02em}
+.sub{color:var(--muted);margin:0}
+.meta{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+.pill{background:var(--accent-soft);color:var(--accent);border:1px solid #d7e5ff;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:600}
+.pill.ok{background:var(--ok-soft);color:var(--ok);border-color:#c6f0d8}
+.pill.warn{background:var(--warn-soft);color:var(--warn);border-color:#f5dfb3}
+h2{font-size:22px;margin:42px 0 14px;letter-spacing:-.01em}
+h3{font-size:17px;margin:26px 0 8px}
+p{margin:8px 0}
+.muted{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin:14px 0;box-shadow:0 3px 10px rgba(16,24,40,.03)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media(max-width:760px){.grid,.grid3{grid-template-columns:1fr}h1{font-size:26px}}
+.metric{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.metric .num{font-size:26px;font-weight:750;letter-spacing:-.02em;color:var(--text)}
+.metric .label{font-size:13px;color:var(--muted);margin-top:2px}
+table{width:100%;border-collapse:collapse;margin:12px 0;background:#fff;border-radius:12px;overflow:hidden}
+th,td{padding:11px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:#f9fbff;font-size:13px;color:#344054;font-weight:650}
+tr:last-child td{border-bottom:none}
+td code, p code, li code{background:#f3f6fb;border:1px solid #e6ebf4;border-radius:5px;padding:1px 5px;font-family:var(--mono);font-size:12.5px}
+pre{background:#0f172a;color:#e2e8f0;border-radius:12px;padding:16px 18px;overflow:auto;font-family:var(--mono);font-size:12.5px;line-height:1.6}
+pre code{background:none;border:0;padding:0;color:inherit}
+ul,ol{padding-left:22px;margin:8px 0}
+li{margin:5px 0}
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+.step{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.step b{display:block;font-size:13px;color:var(--accent);margin-bottom:4px}
+.step span{font-size:13px;color:var(--muted)}
+@media(max-width:760px){.flow{grid-template-columns:1fr 1fr}}
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 10px 10px 0;padding:12px 16px;margin:14px 0;color:#1e3a8a}
+.warnbox{border-left:3px solid #f79009;background:var(--warn-soft);border-radius:0 10px 10px 0;padding:12px 16px;margin:14px 0;color:#7a2e0e}
+.okbox{border-left:3px solid #12b76a;background:var(--ok-soft);border-radius:0 10px 10px 0;padding:12px 16px;margin:14px 0;color:#054f31}
+details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:10px 0}
+summary{cursor:pointer;font-weight:650;color:#344054}
+footer{max-width:1040px;margin:0 auto;padding:0 24px 40px;color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+  <div class="nav">
+    <div class="brand">Voice Stack <span>5.0.0-alpha3</span></div>
+    <a href="#summary">结论</a>
+    <a href="#p0">隐私级修复</a>
+    <a href="#robust">健壮性修复</a>
+    <a href="#tests">测试</a>
+    <a href="#open">未闭环</a>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="kicker">Audit Closure / 2026-12-09</div>
+    <h1>审计收口报告</h1>
+    <p class="sub">从“密码框保护被绕过、长口述丢交付、收尾卡死、协议半行”四类风险出发，按两批修复并完成回归。</p>
+    <div class="meta">
+      <span class="pill ok">UI 14/14</span>
+      <span class="pill ok">Capture 30 passed</span>
+      <span class="pill ok">ASR 98 passed</span>
+      <span class="pill">branch feature/slot-pool</span>
+      <span class="pill warn">系统安装待复验</span>
+    </div>
+  </section>
+
+  <h2 id="summary">结论</h2>
+  <div class="grid3">
+    <div class="metric"><div class="num">3</div><div class="label">隐私级问题闭环</div></div>
+    <div class="metric"><div class="num">8</div><div class="label">健壮性 / 长口述问题闭环</div></div>
+    <div class="metric"><div class="num">4</div><div class="label">新增定向回归</div></div>
+  </div>
+  <div class="card">
+    <p>本轮没有继续做“逐条打补丁”，而是先把会产生实际后果的路径收口：采集前门禁、票据生命周期、收尾 deadline、协议写入、队列上限、ring 提交、VAD 恢复、300 秒交付、partial 清理、退出超时。</p>
+    <p class="muted">完整三层租约（TargetLease / SessionLease / CommitToken）仍未重构；当前实现通过明确门禁和 CAS 消除了已知绕过，架构级统一留到下一阶段。</p>
+  </div>
+
+  <h2 id="p0">第一批：隐私级与卡死</h2>
+
+  <h3>1. 过期敏感票据绕过开麦门禁</h3>
+  <div class="card">
+    <p>原判断是 <code>m_target.isValid() &amp;&amp; m_target.sensitive</code>。票据过期后 <code>isValid()==false</code>，整个条件短路，敏感目标仍会开麦并把音频送到云端，直到 commit 才被拦。</p>
+    <div class="flow">
+      <div class="step"><b>旧路径</b><span>press → isValid false → 跳过敏感判断 → 开麦</span></div>
+      <div class="step"><b>新门禁</b><span>带 ticket 且 sensitive → 无论过期都拒绝</span></div>
+      <div class="step"><b>票据失效</b><span>带 ticket 且 !isValid → 拒绝并提示重新聚焦</span></div>
+      <div class="step"><b>无票据</b><span>全局热键 / Mock 不受影响</span></div>
+    </div>
+    <p>新增探针 <code>capture_denied</code>，只带 <code>reason=sensitive|lease_expired</code>，不记录输入文本。</p>
+    <p class="muted">回归：<code>expiredSensitiveTargetStillDoesNotStartCapture</code>。</p>
+  </div>
+
+  <h3>2. Addon 票据 TTL 从 focus 起算</h3>
+  <div class="card">
+    <p>原 <code>ensureTicket()</code> 看到已有 ticket 就直接返回，<code>m_ticketCreatedAt</code> 只在 focus/arm 时更新。用户在同一个输入框停留超过 330 秒后再按，拿到的是过期票。</p>
+    <p>现在每次新按下都刷新 <code>m_ticketCreatedAt</code>，ticket_id 保持不变；<code>handleCommit()</code> 增加过期兜底，过期直接返回 <code>TargetUnavailable</code>。</p>
+    <p class="muted">ticket_id 不变，是为了让 deferred 旧 final 仍能用同一目标提交；TTL 只限制“这张票还能不能代表当前焦点”。</p>
+  </div>
+
+  <h3>3. Finalizing 心跳无限重置 6 秒计时器</h3>
+  <div class="card">
+    <p>原 <code>finishing</code> 分支每帧都 <code>m_finalizeTimer.start()</code>。ASR 收尾期间 500 ms 心跳会持续带 <code>finishing</code>，6 秒计时器永远到不了。</p>
+    <p>现在只在首次进入 Finalizing 时启动计时器；后续心跳只更新状态，不重置 deadline。</p>
+    <p class="muted">回归：<code>repeatedFinishingDoesNotResetFinalizeTimeout</code>，100 ms 心跳持续 6.3 秒，最终进入 Error。</p>
+  </div>
+
+  <h2 id="robust">第二批：健壮性与长口述</h2>
+
+  <h3>4. Broker 部分写拼坏协议行</h3>
+  <div class="card">
+    <p>原 <code>send()</code> 只要 <code>write()</code> 返回值不等于整行长度就返回 false，但半行已经进了 socket；下一次发送会把新行接在半行后面，addon 收到坏 JSON。</p>
+    <p>现在未写出的尾部留在 <code>m_writeQueue</code>，<code>bytesWritten</code> 回调继续续写；单行上限 512 KiB，发送队列上限 1 MiB，断开时清空。</p>
+  </div>
+
+  <h3>5. Broker 入站缓冲无界</h3>
+  <div class="card">
+    <p><code>onReadyRead()</code> 只按换行切分，不限制单行/总缓冲。同 uid 的本地进程可以持续灌数据把 broker 内存拖爆。</p>
+    <p>现在总缓冲超过 1 MiB 直接关闭连接，按 fail-closed 处理。</p>
+  </div>
+
+  <h3>6. Deferred 队列无界</h3>
+  <div class="card">
+    <p>旧会话 final 一直失败时，<code>m_queue</code> 会无限 append。</p>
+    <p>现在固定上限 64 条，超过时丢最旧的一条并计数；<code>SessionCore</code> 把丢弃增量写进 <code>deferred_overflow</code> 探针和 <code>deferred_drop_total</code> 统计。</p>
+    <p class="muted">回归：<code>overflowDropsOldest</code>，74 条提交后保留最近 64 条、丢 9 条。</p>
+  </div>
+
+  <h3>7. Ring commit 竞态</h3>
+  <div class="card">
+    <p>原 <code>commit_if_same(n, seq)</code> 只校验 <code>r_seq</code>，然后调用 <code>commit(n)</code>；<code>commit()</code> 重新读取当前 <code>r</code> 再加 n。如果生产者在这两步之间溢出并推进了 <code>r</code>，消费者会从新 <code>r</code> 再加 n，多跳一个窗口。</p>
+    <pre><code>// 现在：peek 带出窗口起点
+struct PeekWindow { n, r, seq }
+
+// commit 用 CAS 校验 r 未变，再推进到 r+n
+compare_exchange(window.r, new_r)</code></pre>
+    <p>生产路径三处消费者都已改为带窗口提交；ring 压力测试继续通过。</p>
+  </div>
+
+  <h3>8. VAD 失败后永久回退</h3>
+  <div class="card">
+    <p>原 <code>vad_loop()</code> 模型加载失败直接 <code>return</code>，推理失败也 <code>return</code>；之后整个 capture 生命周期都退回原始能量门，UI 只能看到日志。</p>
+    <p>现在失败时保留原始能量门兜底，500 ms 起退避、翻倍到 8 秒，周期性重载模型；重载成功后恢复 <code>vad_state=2</code>、关闭原始门、重置 epoch/cursor。</p>
+  </div>
+
+  <h3>9. 300 秒硬上限不交付已有文本</h3>
+  <div class="card">
+    <p>原来到 300 秒直接 <code>failSession()</code>，<code>m_finalText</code> 不会自动交付，只能靠用户在错误卡片里点“复制”。</p>
+    <p>现在如果已有 final 文本：先 <code>clearRestartPending()</code>，再走正常 <code>finishSession()</code> 交付，交付后 <code>cancel()</code> 后端。只有完全没有文本时才报 1013。</p>
+    <div class="note">这仍然是“到 300 秒收口”，不是“无限长口述自动按句末续接”。分段续接属于下一阶段架构项。</div>
+  </div>
+
+  <h3>10. Final 后 partial 残留</h3>
+  <div class="card">
+    <p>原 <code>SnapshotTextAccumulator::applyText()</code> 只在 composing 非空时更新 partial，<code>composing:null</code> 会保留上一句半句。</p>
+    <p>现在 <code>SnapshotFrame</code> 增加 <code>hasComposing</code>：心跳帧没带字段时保留旧 partial；显式 <code>composing:null</code> 时清空。</p>
+    <p class="muted">回归：<code>clearsPartialOnExplicitComposingNull</code>；原有 <code>keepsPartialWhenComposingEmpty</code> 仍通过。</p>
+  </div>
+
+  <h3>11. 退出无限等待</h3>
+  <div class="card">
+    <p>原 <code>shutdown()</code> 全部用 <code>BlockingQueuedConnection</code>，最后 <code>m_thread-&gt;wait()</code> 无超时；控制线程卡住时 GUI 永远退不出。</p>
+    <p>现在跨线程操作改为 <code>QueuedConnection + QSemaphore::tryAcquire</code>：删除 core 2.5 秒；迁移 backend/broker、销毁 delivery adapter 各 1.5 秒；线程 <code>wait(3000)</code>，超时打 critical 并 terminate 作为退出阶段最后手段。</p>
+  </div>
+
+  <h2 id="tests">测试结果</h2>
+  <table>
+    <thead><tr><th>套件</th><th>结果</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>UI ctest</td><td><strong>14/14 passed</strong></td><td>含新增敏感过期、收尾计时、deferred 上限、partial 清理回归</td></tr>
+      <tr><td>capture lib</td><td><strong>30 passed / 4 ignored</strong></td><td>ring 压力测试与三线程游标测试通过</td></tr>
+      <tr><td>ASR ABI4 lib</td><td><strong>98 passed / 3 ignored</strong></td><td>未改 ASR，作为基线回归</td></tr>
+      <tr><td>真实 provisional</td><td><strong>3 passed</strong></td><td>系统 ORT 1.21 回退能量门，路径正常</td></tr>
+      <tr><td>ORT 1.22 + provisional</td><td><strong>3 passed</strong></td><td>VAD 真实加载路径冒烟</td></tr>
+      <tr><td>Fcitx5 addon</td><td><strong>编译通过</strong></td><td>ticket 续租与 commit 过期兜底</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="open">尚未闭环</h2>
+  <div class="warnbox">
+    <p><strong>系统级安装仍是 alpha1。</strong> 本轮 DEB 需要桌面终端 <code>sudo dpkg -i</code> 后，才能在真实 Fcitx5 密码框复验“过期票据 + 敏感框”组合。</p>
+  </div>
+  <div class="warnbox">
+    <p><strong>Debian 12 / Ubuntu 24.04 兼容性未验证。</strong> 当前二进制基线是 glibc 2.38+/Qt 6.8，旧发行版不能直接装；本机没有 Docker/Podman 做旧基线重建。</p>
+  </div>
+  <div class="warnbox">
+    <p><strong>300 秒真实长口述未做 5 分钟录音实测。</strong> 逻辑回归覆盖了收尾计时器和交付路径，但没有用 300 秒真实音频跑端到端。</p>
+  </div>
+  <div class="warnbox">
+    <p><strong>完整三层租约未重构。</strong> 本轮把“票据有效性、敏感判断、单次会话、提交”分别收口到了明确门禁和 CAS，但没有把 <code>TargetLease/SessionLease/CommitToken</code> 做成独立类。</p>
+  </div>
+
+  <footer>
+    <p>Voice Stack 5.0.0-alpha3 · 审计收口报告 · 2026-12-09</p>
+  </footer>
+</main>
+</body>
+</html>

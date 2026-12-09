@@ -16,6 +16,7 @@ private slots:
     void rejectsStaleSequence();
     void dedupesCommittedSid();
     void keepsPartialWhenComposingEmpty();
+    void clearsPartialOnExplicitComposingNull();
     void recordsEndedSeq();
 };
 
@@ -130,6 +131,28 @@ void SessionSnapshotTest::keepsPartialWhenComposingEmpty()
     const auto second = acc.applyText(empty);
     QVERIFY(!second.partialChanged);
     QCOMPARE(second.partialText, QStringLiteral("半句"));
+}
+
+void SessionSnapshotTest::clearsPartialOnExplicitComposingNull()
+{
+    SnapshotTextAccumulator acc;
+    SnapshotFrame frame;
+    frame.seq = 1;
+    frame.hasComposing = true;
+    frame.composingText = QStringLiteral("半句");
+    QVERIFY(acc.acceptSequence(frame.seq));
+    QVERIFY(acc.applyText(frame).partialChanged);
+
+    SnapshotFrame finalFrame = frame;
+    finalFrame.seq = 2;
+    // decodeSnapshot 看到 composing:null 时会置 hasComposing=true，text 为空。
+    finalFrame.hasComposing = true;
+    finalFrame.composingText.clear();
+    finalFrame.endedSeq = 1;
+    QVERIFY(acc.acceptSequence(finalFrame.seq));
+    const auto second = acc.applyText(finalFrame);
+    QVERIFY(second.partialChanged);
+    QVERIFY(second.partialText.isEmpty());
 }
 
 void SessionSnapshotTest::recordsEndedSeq()

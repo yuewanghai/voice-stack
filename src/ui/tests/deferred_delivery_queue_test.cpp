@@ -29,6 +29,7 @@ private slots:
     void missingTargetIsRejected();
     void dropTicketRemovesOnlyThatTicket();
     void clearPendingKeepsInFlight();
+    void overflowDropsOldest();
 };
 
 void DeferredDeliveryQueueTest::synchronousDeliveryDoesNotDuplicate()
@@ -127,6 +128,41 @@ void DeferredDeliveryQueueTest::clearPendingKeepsInFlight()
     result.outcome = DeliveryOutcome::Inserted;
     pending(result);
     QVERIFY(!queue.busy());
+}
+
+void DeferredDeliveryQueueTest::overflowDropsOldest()
+{
+    std::function<void(const DeliveryResult &)> pending;
+    QStringList delivered;
+    DeferredDeliveryQueue queue(
+        [&](const QString &text, const TargetTicket &,
+            std::function<void(const DeliveryResult &)> done) {
+            delivered.append(text);
+            pending = std::move(done);
+            return true;
+        },
+        [](const DeliveryResult &) {}, [](const QString &) {});
+
+    // 第一笔在途，后面的条目全部堆在队列里；超过 64 后丢最旧。
+    const int total = DeferredDeliveryQueue::kMaxPending + 10;
+    for (int i = 0; i < total; ++i) {
+        queue.rememberTarget(i, makeTicket(QStringLiteral("ticket-%1").arg(i)));
+        QCOMPARE(queue.submit(i, QStringLiteral("text-%1").arg(i)),
+                 DeferredDeliveryQueue::SubmitResult::Submitted);
+    }
+
+    QCOMPARE(delivered.size(), 1);
+    QCOMPARE(delivered.front(), QStringLiteral("text-0"));
+    QCOMPARE(queue.pendingCount(), DeferredDeliveryQueue::kMaxPending);
+    QCOMPARE(queue.droppedCount(), 9);
+
+    DeliveryResult result;
+    result.outcome = DeliveryOutcome::Inserted;
+    pending(result);
+    // 回调后队列会立刻推进下一笔，因此仍 busy，但在途项已经换成第二笔。
+    QCOMPARE(delivered.size(), 2);
+    QCOMPARE(delivered.back(), QStringLiteral("text-10"));
+    QCOMPARE(queue.pendingCount(), DeferredDeliveryQueue::kMaxPending - 1);
 }
 
 QTEST_MAIN(DeferredDeliveryQueueTest)

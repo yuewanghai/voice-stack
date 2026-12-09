@@ -46,6 +46,9 @@ public:
 
     bool busy() const { return m_busy; }
     int pendingCount() const { return m_queue.size(); }
+    int droppedCount() const { return m_dropped; }
+
+    static constexpr int kMaxPending = 64;
 
 private:
     struct Item {
@@ -60,6 +63,7 @@ private:
     QHash<int, TargetTicket> m_targets;
     QVector<Item> m_queue;
     bool m_busy = false;
+    int m_dropped = 0;
 };
 
 } // namespace voice::ui

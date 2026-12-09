@@ -392,9 +392,11 @@
         ring.write(&[1i16; 8]);
         let seq = ring.read_seq();
         let mut out = vec![0i16; 8];
-        assert_eq!(ring.peek(&mut out), 8);
+        let window = ring.peek_window(&mut out);
+        assert_eq!(window.n, 8);
+        assert_eq!(window.seq, seq);
         ring.clear();
-        assert!(!ring.commit_if_same(8, seq), "clear 后旧窗口的 commit 必须被拒");
+        assert!(!ring.commit_if_same(&window), "clear 后旧窗口的 commit 必须被拒");
         assert_eq!(ring.read_pos(), ring.write_pos());
     }
 
@@ -441,11 +443,10 @@
             std::thread::spawn(move || {
                 let mut dst = vec![0i16; 576];
                 while !stop.load(Ordering::Acquire) {
-                    let seq = ring.read_seq();
-                    let n = ring.peek(&mut dst);
-                    assert!(n <= dst.len(), "peek 不得越过目标缓冲");
-                    if n > 0 && ring.commit_if_same(n, seq) {
-                        consumed.fetch_add(n, Ordering::Relaxed);
+                    let window = ring.peek_window(&mut dst);
+                    assert!(window.n <= dst.len(), "peek 不得越过目标缓冲");
+                    if window.n > 0 && ring.commit_if_same(&window) {
+                        consumed.fetch_add(window.n, Ordering::Relaxed);
                     }
                 }
             })

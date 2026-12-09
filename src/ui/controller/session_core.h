@@ -109,6 +109,7 @@ private slots:
 private:
     void setState(SessionState state);
     void clearSessionText();
+    bool rejectUnusableTarget();
     void clearError();
     void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
     void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);

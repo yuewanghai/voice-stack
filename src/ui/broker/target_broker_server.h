@@ -55,15 +55,19 @@ signals:
 private slots:
     void onNewConnection();
     void onReadyRead();
+    void onBytesWritten(qint64 bytes);
     void onDisconnected();
 
 private:
     bool send(const QJsonObject &message);
+    bool flushWrite();
     void handleMessage(const QJsonObject &message);
     void resetSocket();
 
     QLocalServer *m_server = nullptr;
     QLocalSocket *m_socket = nullptr;
+    // 部分写时保留未写出的尾部，避免下一次 write 把半行和新行拼坏。
+    QByteArray m_writeQueue;
     QByteArray m_buffer;
     std::atomic<bool> m_connected{false};
 };

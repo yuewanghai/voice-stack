@@ -74,6 +74,13 @@ impl Padded {
     }
 }
 
+/// 一次 peek 的窗口快照：`r` 是本次拷贝起点，`seq` 是当时的重定位代际。
+pub struct PeekWindow {
+    pub n: usize,
+    pub r: u64,
+    pub seq: u64,
+}
+
 /// 定容环形缓冲。
 ///
 /// 生命周期：`Ring` 本身可被两个线程共享（`&Ring`）。样本区是逐样本原子，
@@ -283,8 +290,12 @@ impl Ring {
     /// 返回实际拷出的样本数。调用方拿到返回值后，只有在 `feed_pcm` 成功时
     /// 才调用 [`commit`](Self::commit)——这是 pre-roll 能成立的前提。
     pub fn peek(&self, dst: &mut [i16]) -> usize {
-        // 重试有限次：控制线程可能在这一轮拷贝途中 seek/clear；
-        // 如果 r 或重定位代际变了，拷出来的窗口就不可信，丢弃重来。
+        self.peek_window(dst).n
+    }
+
+    /// 带窗口快照的 peek。`r`/`seq` 是本次拷贝对应的读位置和重定位代际；
+    /// 提交时必须把这两个值一起带回，不能用提交时刻的新 r 重新计算。
+    pub fn peek_window(&self, dst: &mut [i16]) -> PeekWindow {
         for _ in 0..3 {
             let seq = self.r_seq.0.load(Ordering::Acquire);
             let w = self.w.0.load(Ordering::Acquire);
@@ -292,17 +303,17 @@ impl Ring {
             let avail = w.saturating_sub(r) as usize;
             let n = avail.min(dst.len());
             if n == 0 {
-                return 0;
+                return PeekWindow { n: 0, r, seq };
             }
             let start = r as usize & self.mask;
             self.copy_ring_range(start, n, dst, 0);
             let seq_after = self.r_seq.0.load(Ordering::Acquire);
             let r_after = self.r.0.load(Ordering::Acquire);
             if seq_after == seq && r_after == r {
-                return n;
+                return PeekWindow { n, r, seq };
             }
         }
-        0
+        PeekWindow { n: 0, r: 0, seq: 0 }
     }
 
     /// 消费者：推进读指针。只在 `feed_pcm` 返回 0 之后调用。
@@ -320,17 +331,27 @@ impl Ring {
         let _ = self.r.0.fetch_max(new_r, Ordering::Release);
     }
 
-    /// 带代际校验的 commit：`peek` 之后如果控制线程做了 seek/clear，
-    /// 这一帧的数据已经不属于新窗口，不能推进读指针。
-    pub fn commit_if_same(&self, n: usize, seq: u64) -> bool {
-        if n == 0 {
+    /// 带代际和窗口起点校验的 commit：`peek_window` 之后如果控制线程做了
+    /// seek/clear，或生产者溢出把 r 推走，这一帧的数据已经不属于新窗口，
+    /// 不能再用新 r 加 n 推进读指针。
+    pub fn commit_if_same(&self, window: &PeekWindow) -> bool {
+        if window.n == 0 {
             return true;
         }
-        if self.r_seq.0.load(Ordering::Acquire) != seq {
+        if self.r_seq.0.load(Ordering::Acquire) != window.seq {
             return false;
         }
-        self.commit(n);
-        true
+        let w = self.w.0.load(Ordering::Acquire);
+        let new_r = window.r.saturating_add(window.n as u64).min(w);
+        if new_r <= window.r {
+            return false;
+        }
+        // 只在窗口起点仍然等于 peek 时的 r 才推进；若生产者已经溢出推进，
+        // CAS 失败，调用方下一轮从新窗口重新开始。
+        self.r
+            .0
+            .compare_exchange(window.r, new_r, Ordering::Release, Ordering::Acquire)
+            .is_ok()
     }
 
     /// 开始一轮 provisional：把当前写位置作为绝对起点，清掉上一轮命中。
