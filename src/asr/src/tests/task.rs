@@ -450,7 +450,15 @@ async fn startup_send_failure_resumes_once_with_new_task() {
     let state = Arc::new(Mutex::new(RecState::default()));
     state.lock().unwrap().fail_conns = vec![1];
     let events = Arc::new(Mutex::new(Vec::new()));
-    let shared = spawn(test_handler(events.clone()), 8, Some(rec_factory(state.clone(), true)));
+    // 关键：让 4 个 FeedPcm 先落到 startup_buffer，再回 task-started。
+    // 若 mock 立即回 task-started，flush 成功后才到达的 FeedPcm 已不属于
+    // “启动期续跑”窗口，task_announced=true 时会按设计直接失败，测试就变成
+    // 在赌 FeedPcm 与 task-started 的调度顺序（整包并行时约 1/8 偶发超时）。
+    let shared = spawn(
+        test_handler(events.clone()),
+        8,
+        Some(rec_factory_delay(state.clone(), true, 300)),
+    );
     shared.store_config(cfg);
 
     shared.cmd_tx.try_send(Command::StartTask).unwrap();

@@ -57,6 +57,7 @@ FRAME_BYTES = FRAME_SAMPLES * 2
 LEAD_MS = 200
 LEAD_PAD_MS = 1000
 TAIL_PAD_MS = 300
+MAX_SENTENCE_SILENCE = 400
 PREROLLS = (0, 256, 512)
 
 
@@ -82,7 +83,7 @@ def make_task(task_id: str) -> str:
                     "keep_dialect": False,
                     "vad_model": "far_field_meeting_16k",
                     "language_hints": ["zh"],
-                    "max_sentence_silence": 400,
+                    "max_sentence_silence": MAX_SENTENCE_SILENCE,
                     "heartbeat": False,
                 },
             },
@@ -165,7 +166,9 @@ def speech_span(s: array) -> tuple[int, int, float]:
     threshold = max(300.0, peak * 0.04)
     voiced = [i for i, r in frames if r >= threshold]
     if not voiced:
-        return 0, len(s), peak
+        # 近静音录音没有“有声段”。旧实现返回整段，导致 2 s 底噪被当成
+        # 2 s speech 参与筛选，既污染语料统计，也会让 full 参考变成空转写。
+        return 0, 0, peak
     first = max(0, voiced[0] - SR // 10)
     last = min(len(s), voiced[-1] + FRAME_SAMPLES + SR // 10)
     return first, last, peak
@@ -442,19 +445,25 @@ def summarize(rows: list[dict], out_json: Path | None = None) -> dict:
         return latest.get((file, variant))
 
     summary: dict = {
-        "model": MODEL, "lead_ms": LEAD_MS, "frame_ms": FRAME_MS,
+        "model": MODEL, "lead_ms": LEAD_MS, "max_sentence_silence": MAX_SENTENCE_SILENCE, "frame_ms": FRAME_MS,
         "files": len(files), "variants": {},
         "reference_note": "CER/准确率以同一模型完整转写为参考，衡量管线截断损失，不是人工标注绝对准确率",
     }
 
     ref_text = {}
+    empty_reference = []
     for f in files:
         r = get(f, "full")
         if r and not r.get("error") and normalize_text(r.get("text", "")):
             ref_text[f] = r.get("text", "")
+        else:
+            empty_reference.append(f)
     files = sorted(ref_text)
     summary["files"] = len(files)
-    summary["valid_reference_note"] = "仅有完整转写非空的录音参与统计；完整转写为空的样本单独丢弃"
+    summary["files_total"] = len(ref_text) + len(empty_reference)
+    summary["empty_reference_n"] = len(empty_reference)
+    summary["empty_reference_files"] = empty_reference
+    summary["valid_reference_note"] = "仅完整转写非空的录音进入质量统计；空参考单独计数，不静默丢弃"
 
     for v in variants:
         rs = [get(f, v) for f in files if get(f, v) and not get(f, v).get("error")]
@@ -493,12 +502,12 @@ def summarize(rows: list[dict], out_json: Path | None = None) -> dict:
             "finalize_p50_ms": percentile(finalize, 0.5),
             "finalize_p90_ms": percentile(finalize, 0.9),
             "rtf_wall_p50": round(statistics.median(rtf_wall), 4) if rtf_wall else None,
-            "rtf_wall_p90": round(percentile(rtf_wall, 0.9) / 1000, 4) if rtf_wall else None,
+            "rtf_wall_p90": round(percentile(rtf_wall, 0.9), 4) if rtf_wall else None,
             "rtf_finalize_p50": round(statistics.median(rtf_fin), 4) if rtf_fin else None,
             "audio_ms_mean": round(statistics.mean([x["audio_ms"] for x in rs]), 1),
             "cer_mean": round(statistics.mean([m["cer"] for m in metrics]), 4) if metrics else None,
-            "cer_p50": round(percentile([m["cer"] for m in metrics], 0.5) / 1000, 4) if metrics else None,
-            "cer_p90": round(percentile([m["cer"] for m in metrics], 0.9) / 1000, 4) if metrics else None,
+            "cer_p50": round(percentile([m["cer"] for m in metrics], 0.5), 4) if metrics else None,
+            "cer_p90": round(percentile([m["cer"] for m in metrics], 0.9), 4) if metrics else None,
             "char_acc_mean": round(statistics.mean([m["char_acc"] for m in metrics]), 4) if metrics else None,
             "exact_rate": round(exact / len(metrics), 4) if metrics else None,
             "prefix4_rate": round(prefix4 / len(metrics), 4) if metrics else None,
@@ -531,8 +540,9 @@ def summarize(rows: list[dict], out_json: Path | None = None) -> dict:
 
 
 async def cmd_run(args) -> int:
-    global LEAD_MS
+    global LEAD_MS, MAX_SENTENCE_SILENCE
     LEAD_MS = args.lead_ms
+    MAX_SENTENCE_SILENCE = args.max_sentence_silence
     paths = [Path(p) for p in glob.glob(args.root)]
     corpus = select_corpus(paths, args.limit, args.min_dur, args.max_dur, args.seed, args.include)
     print(f"语料 {len(corpus)} 条，时长 {corpus[0]['dur_s'] if corpus else 0}–{corpus[-1]['dur_s'] if corpus else 0}s")
@@ -623,8 +633,9 @@ async def cmd_run(args) -> int:
 
 
 async def cmd_summarize(args) -> int:
-    global LEAD_MS
+    global LEAD_MS, MAX_SENTENCE_SILENCE
     LEAD_MS = args.lead_ms
+    MAX_SENTENCE_SILENCE = args.max_sentence_silence
     rows = read_jsonl(Path(args.out))
     summary = summarize(rows, Path(args.json) if args.json else None)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -638,6 +649,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=60)
     ap.add_argument("--min-dur", type=float, default=1.5)
     ap.add_argument("--lead-ms", type=int, default=200, help="按键落后于语音起点；负值表示先按键再说话")
+    ap.add_argument("--max-sentence-silence", type=int, default=400, help="ASR 句末静默阈值，产品当前为 1200")
     ap.add_argument("--variants", default="0,256,512", help="逗号分隔；p512g 表示 512 窗口内按能量门控截掉前导静音")
     ap.add_argument("--max-dur", type=float, default=15.0)
     ap.add_argument("--seed", type=int, default=20261208)
