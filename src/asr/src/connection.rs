@@ -50,6 +50,23 @@ impl WsConn {
             Err(e) => return Err(CoreError::Network(format!("WSS 握手失败: {e}"))),
         };
 
+        // 音频是 20–192 ms 的小二进制帧。Nagle 会把小包压到 ACK 后才发，
+        // 在真实链路上可能白添几十毫秒；这里握手后立刻关掉。
+        // 只影响本端 TCP，不改变 WebSocket 协议或服务端行为。
+        match ws.get_ref() {
+            MaybeTlsStream::Plain(tcp) => {
+                if let Err(e) = tcp.set_nodelay(true) {
+                    eprintln!("voice-asr: TCP_NODELAY 设置失败（plain）: {e}");
+                }
+            }
+            MaybeTlsStream::Rustls(tls) => {
+                if let Err(e) = tls.get_ref().0.set_nodelay(true) {
+                    eprintln!("voice-asr: TCP_NODELAY 设置失败（tls）: {e}");
+                }
+            }
+            _ => {}
+        }
+
         let (sink, stream) = ws.split();
         Ok(Self { sink, stream })
     }

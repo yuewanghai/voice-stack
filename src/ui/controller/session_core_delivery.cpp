@@ -10,6 +10,7 @@
 
 namespace voice::ui {
 
+using detail::monotonicMs;
 using detail::probeEvent;
 
 void SessionCore::deliverFinal()
@@ -19,6 +20,21 @@ void SessionCore::deliverFinal()
     }
     m_deliveryInFlight = true;
     const QString text = m_finalText.trimmed();
+    m_traceDeliverySentMonoMs = static_cast<qint64>(monotonicMs());
+    probeEvent(QJsonObject{
+        {QStringLiteral("evt"), QStringLiteral("delivery_sent")},
+        {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+        {QStringLiteral("since_press_ms"),
+         m_sessionPressMonoMs > 0
+             ? static_cast<double>(m_traceDeliverySentMonoMs - m_sessionPressMonoMs)
+             : -1.0},
+        {QStringLiteral("since_release_ms"),
+         m_probeLastReleaseMonoMs > 0
+             ? static_cast<double>(m_traceDeliverySentMonoMs - m_probeLastReleaseMonoMs)
+             : -1.0},
+        {QStringLiteral("text_chars"), text.size()},
+        {QStringLiteral("state"), stateName(m_state)},
+    });
     QPointer<SessionCore> self(this);
     m_delivery->deliver(text, m_sessionTarget, [self](const DeliveryResult &result) {
         if (self) {
@@ -33,6 +49,26 @@ void SessionCore::handleDelivery(const DeliveryResult &result)
     m_lastDelivery = result;
     m_deliveryOutcome = outcomeName(result.outcome);
     m_deliveryDetail = result.detail;
+    {
+        const qint64 now = static_cast<qint64>(monotonicMs());
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("delivery_ack")},
+            {QStringLiteral("sid"), static_cast<double>(m_probeSessionId)},
+            {QStringLiteral("outcome"), m_deliveryOutcome},
+            {QStringLiteral("latency_ms"),
+             m_traceDeliverySentMonoMs > 0
+                 ? static_cast<double>(now - m_traceDeliverySentMonoMs)
+                 : -1.0},
+            {QStringLiteral("since_press_ms"),
+             m_sessionPressMonoMs > 0
+                 ? static_cast<double>(now - m_sessionPressMonoMs)
+                 : -1.0},
+            {QStringLiteral("since_release_ms"),
+             m_probeLastReleaseMonoMs > 0
+                 ? static_cast<double>(now - m_probeLastReleaseMonoMs)
+                 : -1.0},
+        });
+    }
     qInfo().noquote() << "voice-ui: delivery" << m_deliveryOutcome << m_deliveryDetail;
     publishUiState();
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);

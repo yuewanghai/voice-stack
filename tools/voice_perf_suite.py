@@ -100,9 +100,12 @@ def make_finish(task_id: str) -> str:
 
 
 async def connect(url: str, key: str):
+    # 产品端 tungstenite 没有启用 permessage-deflate；测试必须显式关闭，
+    # 否则 websockets 默认会协商压缩，测出来的不是产品链路。
     return await websockets.connect(
         url,
         additional_headers={"Authorization": f"Bearer {key}"},
+        compression=None,
         open_timeout=10,
         close_timeout=2,
         max_size=None,

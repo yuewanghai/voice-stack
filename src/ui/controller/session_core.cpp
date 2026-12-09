@@ -11,21 +11,12 @@
 #include <QPointer>
 #include <QTimer>
 
-#include <chrono>
-
 namespace voice::ui {
 
+using detail::monotonicMs;
 using detail::probeEvent;
 
 namespace {
-
-quint64 monotonicMs()
-{
-    return static_cast<quint64>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch())
-            .count());
-}
 
 // Finalizing 里“按下又松开”的最短有效按住时长。只用于挡掉 keyboard 去抖级别的
 // 误触；物理时长由 addon 的 event_ms 提供，不能用 UI 处理事件的时刻计算。
@@ -252,10 +243,14 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     m_currentPressMonoMs = static_cast<qint64>(eventMonoMs);
     ++m_probePressCount;
     {
+        const qint64 now = static_cast<qint64>(monotonicMs());
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("press"));
         ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionSeq));
         ev.insert(QStringLiteral("press_n"), static_cast<double>(m_probePressCount));
+        ev.insert(QStringLiteral("press_mono"), static_cast<double>(eventMonoMs));
+        ev.insert(QStringLiteral("recv_delay_ms"),
+                 eventMonoMs > 0 ? static_cast<double>(now - static_cast<qint64>(eventMonoMs)) : -1.0);
         ev.insert(QStringLiteral("gap_since_press_ms"),
                  m_probeLastPressMonoMs > 0 ? static_cast<double>(eventMonoMs - m_probeLastPressMonoMs) : -1.0);
         ev.insert(QStringLiteral("gap_since_release_ms"),
@@ -395,6 +390,10 @@ void SessionCore::startSession(bool overlap)
     m_rapidSession = rapidStart;
     m_sessionPressMonoMs = m_currentPressMonoMs != 0
         ? m_currentPressMonoMs : m_restartPressedMonoMs;
+    m_traceFirstPartialMonoMs = 0;
+    m_traceFirstStreamingMonoMs = 0;
+    m_traceDeliverySentMonoMs = 0;
+    m_tracePartialUpdates = 0;
     {
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("session_start"));
@@ -402,6 +401,10 @@ void SessionCore::startSession(bool overlap)
         ev.insert(QStringLiteral("overlap"), overlapAllowed);
         ev.insert(QStringLiteral("rapid"), rapidStart);
         ev.insert(QStringLiteral("press_mono"), static_cast<double>(m_sessionPressMonoMs));
+        ev.insert(QStringLiteral("since_press_ms"),
+                 m_sessionPressMonoMs > 0
+                     ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs)
+                     : -1.0);
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
         probeEvent(ev);
     }
@@ -475,13 +478,21 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
     m_keyDown = false;
     ++m_probeReleaseCount;
     {
+        const qint64 now = static_cast<qint64>(monotonicMs());
         const qint64 hold = m_sessionActive
             ? static_cast<qint64>(eventMonoMs) - m_sessionPressMonoMs : -1;
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("release"));
         ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
         ev.insert(QStringLiteral("release_n"), static_cast<double>(m_probeReleaseCount));
+        ev.insert(QStringLiteral("release_mono"), static_cast<double>(eventMonoMs));
+        ev.insert(QStringLiteral("recv_delay_ms"),
+                 eventMonoMs > 0 ? static_cast<double>(now - static_cast<qint64>(eventMonoMs)) : -1.0);
         ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
+        ev.insert(QStringLiteral("since_press_ms"),
+                 m_sessionPressMonoMs > 0
+                     ? static_cast<double>(static_cast<qint64>(eventMonoMs) - m_sessionPressMonoMs)
+                     : -1.0);
         ev.insert(QStringLiteral("gap_since_press_ms"),
                  m_probeLastPressMonoMs > 0 ? static_cast<double>(eventMonoMs - m_probeLastPressMonoMs) : -1.0);
         ev.insert(QStringLiteral("state"), stateName(m_state));
@@ -1304,6 +1315,23 @@ void SessionCore::finishSession()
         ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
         ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
         ev.insert(QStringLiteral("partial_chars"), m_partialText.size());
+        ev.insert(QStringLiteral("partial_updates"), m_tracePartialUpdates);
+        ev.insert(QStringLiteral("first_partial_ms"),
+                 m_traceFirstPartialMonoMs > 0 && m_sessionPressMonoMs > 0
+                     ? static_cast<double>(m_traceFirstPartialMonoMs - m_sessionPressMonoMs)
+                     : -1.0);
+        ev.insert(QStringLiteral("first_streaming_ms"),
+                 m_traceFirstStreamingMonoMs > 0 && m_sessionPressMonoMs > 0
+                     ? static_cast<double>(m_traceFirstStreamingMonoMs - m_sessionPressMonoMs)
+                     : -1.0);
+        ev.insert(QStringLiteral("since_press_ms"),
+                 m_sessionPressMonoMs > 0
+                     ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs)
+                     : -1.0);
+        ev.insert(QStringLiteral("since_release_ms"),
+                 m_probeLastReleaseMonoMs > 0
+                     ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_probeLastReleaseMonoMs)
+                     : -1.0);
         ev.insert(QStringLiteral("rapid"), m_rapidSession);
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
         ev.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));

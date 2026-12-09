@@ -7,7 +7,19 @@
 #include <QString>
 #include <QDebug>
 
+#include <chrono>
+
 namespace voice::ui::detail {
+
+// 所有会话 trace 共用一个单调时钟。addon 的 event_ms 也是 CLOCK_MONOTONIC，
+// 这样跨进程时延才能直接相减，不受墙钟跳变影响。
+inline quint64 monotonicMs()
+{
+    return static_cast<quint64>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
 
 inline bool probeEnabled()
 {

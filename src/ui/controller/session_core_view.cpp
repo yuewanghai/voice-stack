@@ -1,12 +1,17 @@
 #include "session_core.h"
 
+#include "probe.h"
 #include "ui_contract.h"
 
 #include <QDateTime>
 #include <QDebug>
+#include <QJsonObject>
 #include <QtMath>
 
 namespace voice::ui {
+
+using detail::monotonicMs;
+using detail::probeEvent;
 
 void SessionCore::applySnapshot(const SnapshotFrame &frame)
 {
@@ -31,8 +36,21 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
 
     const SnapshotTextAccumulator::TextChange textChange = m_snapshotText.applyText(frame);
     if (textChange.partialChanged) {
-        if (m_partialText.isEmpty()) {
+        ++m_tracePartialUpdates;
+        if (m_traceFirstPartialMonoMs == 0 && !textChange.partialText.isEmpty()) {
+            const qint64 now = static_cast<qint64>(monotonicMs());
+            m_traceFirstPartialMonoMs = now;
             qInfo().noquote() << "voice-ui: evt first_partial" << QDateTime::currentMSecsSinceEpoch();
+            QJsonObject ev;
+            ev.insert(QStringLiteral("evt"), QStringLiteral("first_partial"));
+            ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+            ev.insert(QStringLiteral("since_press_ms"),
+                     m_sessionPressMonoMs > 0
+                         ? static_cast<double>(now - m_sessionPressMonoMs)
+                         : -1.0);
+            ev.insert(QStringLiteral("partial_chars"), textChange.partialText.size());
+            ev.insert(QStringLiteral("state"), stateName(m_state));
+            probeEvent(ev);
         }
         m_partialText = textChange.partialText;
         publishUiState();
@@ -51,8 +69,18 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
     if (asrState == QStringLiteral("streaming")) {
         m_armingTimer.stop();
         if (m_state == SessionState::Arming) {
+            const qint64 now = static_cast<qint64>(monotonicMs());
+            m_traceFirstStreamingMonoMs = now;
             qInfo().noquote() << "voice-ui: evt first_streaming"
                               << QDateTime::currentMSecsSinceEpoch();
+            QJsonObject ev;
+            ev.insert(QStringLiteral("evt"), QStringLiteral("first_streaming"));
+            ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+            ev.insert(QStringLiteral("since_press_ms"),
+                     m_sessionPressMonoMs > 0
+                         ? static_cast<double>(now - m_sessionPressMonoMs)
+                         : -1.0);
+            probeEvent(ev);
         }
         if (m_state == SessionState::Arming || m_state == SessionState::Recording) {
             setState(SessionState::Recording);

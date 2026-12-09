@@ -206,6 +206,11 @@ private:
     quint64 m_probeError1003Count = 0;
     qint64 m_probeLastPressMonoMs = 0;
     qint64 m_probeLastReleaseMonoMs = 0;
+    // 单会话的分段计时。全部基于 monotonic，只用于 trace，不参与状态机。
+    qint64 m_traceFirstPartialMonoMs = 0;
+    qint64 m_traceFirstStreamingMonoMs = 0;
+    qint64 m_traceDeliverySentMonoMs = 0;
+    int m_tracePartialUpdates = 0;
 
     std::unique_ptr<DeferredDeliveryQueue> m_deferred;
     bool m_shutdown = false;

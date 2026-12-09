@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>语音链路本地延迟与 ASR 服务端能力探针</title>
+<style>
+:root{--bg:#f7f8fa;--card:#fff;--ink:#202124;--muted:#5f6368;--line:#e6e8eb;--accent:#1a73e8}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC",sans-serif}
+main{max-width:980px;margin:32px auto;padding:36px 44px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+h1{font-size:26px;line-height:1.3;margin:0 0 8px} h2{font-size:20px;margin:30px 0 10px;border-bottom:1px solid var(--line);padding-bottom:6px}
+h3{font-size:16px;margin:22px 0 8px} p{margin:10px 0} code{background:#f1f3f4;border-radius:4px;padding:1px 5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#f6f8fa;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto} table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top} th{background:#f1f3f4;font-weight:600}
+ul,ol{padding-left:22px} blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--accent);background:#f8faff;color:var(--muted)}
+.meta{color:var(--muted);font-size:13px;margin-bottom:18px} a{color:var(--accent)}
+</style></head><body><main><div class="meta">Voice Stack 5.0 / 声流 SpeechLive · 2026-12-09</div><h1>语音链路本地延迟与 ASR 服务端能力探针（2026-12-09）</h1>
+<h2>结论</h2>
+<ol>
+<li>服务端<strong>不协商 WebSocket 压缩</strong>。带 <code>permessage-deflate</code> 和不带，响应都没有 <code>Sec-WebSocket-Extensions</code>，实际由 <code>istio-envoy</code> 返回 101。产品端本来就没启用压缩，这一步不是延迟来源，但测试脚本必须显式关闭，避免以后误协商。</li>
+<li>在 3 条真人样本、每条 2 次重复上，<strong>20 ms 连续上行明显慢于“首块 20 ms + 后续 128 ms 聚合”</strong>：首字 P50 386.2 ms vs 294.4 ms，差约 92 ms。产品默认 <code>audio_frame_ms=128</code> 恰好是这组里最好的口径；<strong>不要为了首字把上行帧长降到 20 ms</strong>。</li>
+<li><code>192 ms</code> 在这组样本上出现明显长尾（P50 1165.7 ms，单条 1.3 s），不作为候选。</li>
+<li>已在产品连接层加 <code>TCP_NODELAY</code>。loopback 上量不出收益，但真实弱网/小包场景下可以避免 Nagle + ACK 的几十毫秒级等待。</li>
+<li>ASR 槽预热和 VAD 预热<strong>已经存在</strong>：<code>AsrCaptureBackend</code> 会 <code>prewarm_connection=true</code> 并预热空闲槽；<code>qwen_capture_create()</code> 创建时就会 <code>start_vad()</code> 加载 Silero。当前不需要新增“冷启动预热”代码，缺的是<strong>实测数据</strong>，不是功能。</li>
+<li>会话 trace 已补：<code>press</code> 的 <code>recv_delay_ms</code>、<code>session_start</code> 的 <code>since_press_ms</code>、<code>first_partial</code>/<code>first_streaming</code> 的 <code>since_press_ms</code>、<code>release</code> 的 <code>recv_delay_ms</code>、<code>delivery_sent</code>/<code>delivery_ack</code> 的延迟。下一步可以直接看真实 PTT 的分段账单。</li>
+</ol>
+<h2>实验一：压缩协商</h2>
+<table>
+<thead>
+<tr>
+<th>客户端 offer</th>
+<th style="text-align: right;">HTTP</th>
+<th><code>Sec-WebSocket-Extensions</code></th>
+<th>server</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不提供</td>
+<td style="text-align: right;">101</td>
+<td>无</td>
+<td>istio-envoy</td>
+</tr>
+<tr>
+<td><code>permessage-deflate</code></td>
+<td style="text-align: right;">101</td>
+<td>无</td>
+<td>istio-envoy</td>
+</tr>
+</tbody>
+</table>
+<p>判断：服务端不支持或至少不在该入口协商压缩。产品端 <code>tokio-tungstenite</code> 使用 <code>default-features=false</code>，未启用 <code>deflate</code>，与产品实际一致。</p>
+<p>同时修正了 <code>tools/voice_perf_suite.py</code>：<code>websockets.connect(..., compression=None)</code>。此前 Python 默认会 offer deflate，虽然服务端拒绝，但测试口径不应依赖“服务端碰巧拒绝”。</p>
+<h2>实验二：上行帧长 vs 首字</h2>
+<p>样本：</p>
+<ul>
+<li><code>68f89b70-a083-4cf0-ac26-3c0cb6a2a549.wav</code></li>
+<li><code>5b4c0aff-a25c-491c-9d70-e35fbd74d991.wav</code></li>
+<li><code>2d7159d9-11ef-469f-882d-0522ce503f21.wav</code></li>
+</ul>
+<p>每条 2 次，<code>max_sentence_silence=1200</code>，首块统一 20 ms，后续按指定帧长实时发送。</p>
+<table>
+<thead>
+<tr>
+<th>口径</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">task P50</th>
+<th style="text-align: right;">首字 P50</th>
+<th style="text-align: right;">首字最小</th>
+<th style="text-align: right;">partial 数</th>
+<th style="text-align: right;">partial 间隔 P50</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>20 ms + 20 ms</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">54.4</td>
+<td style="text-align: right;">386.2</td>
+<td style="text-align: right;">356.8</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">404.4</td>
+</tr>
+<tr>
+<td>20 ms + 100 ms</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">55.3</td>
+<td style="text-align: right;">357.7</td>
+<td style="text-align: right;">349.0</td>
+<td style="text-align: right;">58</td>
+<td style="text-align: right;">403.0</td>
+</tr>
+<tr>
+<td>20 ms + 128 ms</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">54.6</td>
+<td style="text-align: right;">294.4</td>
+<td style="text-align: right;">277.0</td>
+<td style="text-align: right;">53</td>
+<td style="text-align: right;">393.3</td>
+</tr>
+<tr>
+<td>20 ms + 160 ms</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">54.9</td>
+<td style="text-align: right;">361.1</td>
+<td style="text-align: right;">313.7</td>
+<td style="text-align: right;">51</td>
+<td style="text-align: right;">470.9</td>
+</tr>
+<tr>
+<td>20 ms + 192 ms</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">55.5</td>
+<td style="text-align: right;">1165.7</td>
+<td style="text-align: right;">532.9</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">396.9</td>
+</tr>
+</tbody>
+</table>
+<p>逐条看，<code>20+128</code> 相对 <code>20+20</code> 在三条样本上都更快：277 vs 386、532 vs 594、293 vs 361。不是单条抖动。</p>
+<p><code>192 ms</code> 的长尾不是普遍规律，但足以说明它不适合作为默认：68f 两次都约 1.32 s，2d 两次都约 1.16 s，5b 约 0.53 s。可能是服务端按更大块才触发首结果，样本更多才能定论；当前没有收益，先排除。</p>
+<h2>代码改动</h2>
+<ul>
+<li><code>src/asr/src/connection.rs</code>：WSS 握手后对底层 TCP 设置 <code>TCP_NODELAY</code>；plain 和 rustls 两条路径都覆盖，失败只告警不阻断连接。</li>
+<li><code>src/ui/controller/probe.h</code>：把 <code>monotonicMs()</code> 收进 detail 命名空间，trace 与 addon 的 <code>event_ms</code> 共用同一时钟。</li>
+<li><code>src/ui/controller/session_core.*</code> / <code>session_core_view.cpp</code> / <code>session_core_delivery.cpp</code>：补 <code>press</code>、<code>release</code>、<code>session_start</code>、<code>first_partial</code>、<code>first_streaming</code>、<code>delivery_sent</code>、<code>delivery_ack</code> 的分段字段。</li>
+<li><code>tools/voice_perf_suite.py</code>：显式 <code>compression=None</code>，匹配产品。</li>
+<li><code>tools/asr_server_probe.py</code>：新增服务端能力探针，支持 <code>caps</code> 和 <code>cadence</code> 两种模式。</li>
+</ul>
+<h2>验证</h2>
+<ul>
+<li>UI：<code>cmake --build build/ui -j2</code> 通过；<code>ctest</code> 14/14 通过。</li>
+<li>ASR：<code>cargo test --release</code> 97 passed / 0 failed / 3 ignored。</li>
+<li>服务端探针：<code>caps</code> 2 条、<code>cadence</code> 30 条，0 error。</li>
+</ul>
+<p>复现：</p>
+<pre><code class="language-bash">cd &quot;/home/yuewanghai/Documents/Voice stack/work/vs300&quot;
+set -a &amp;&amp; source config/local.env &amp;&amp; set +a
+export DASHSCOPE_API_KEY=&quot;$QWEN_ASR_API_KEY&quot;
+
+python3 tools/asr_server_probe.py --mode caps --out /tmp/asr_caps.jsonl
+python3 tools/asr_server_probe.py --mode cadence \
+  --include 68f89b70-a083-4cf0-ac26-3c0cb6a2a549.wav \
+  --include 5b4c0aff-a25c-491c-9d70-e35fbd74d991.wav \
+  --include 2d7159d9-11ef-469f-882d-0522ce503f21.wav \
+  --frames 20,100,128,160,192 --first-ms 20 --repeat 2 \
+  --out /tmp/asr_cadence.jsonl
+</code></pre>
+<h2>还没闭环的</h2>
+<ul>
+<li>真实 Fcitx5 路径的 <code>press → capture_wake → first_frame → task_start → first_partial → UI paint → delivery_ack</code> 还没有实机数据。trace 已就位，但需要在真实麦克风/热键下跑一轮。</li>
+<li><code>TCP_NODELAY</code> 的收益只在弱网/小包下可量；loopback 不作为证据。</li>
+<li><code>192 ms</code> 的长尾需要更多样本才能判断是服务端按块触发还是样本特性，目前不影响产品默认 128 ms 的选择。</li>
+<li>VAD/ASR 预热已存在，但没有记录“冷启动首句”和“稳态首句”的差值；可以用 trace 再加 <code>vad_state</code>/<code>prewarm_ready</code> 一次补齐。</li>
+</ul></main></body></html>
