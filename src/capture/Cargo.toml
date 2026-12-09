@@ -13,6 +13,8 @@ name = "qwen_capture"
 
 [dependencies]
 serde_json = "1"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+sha2 = "0.10"
 
 [build-dependencies]
 # vendored soxr 与 PipeWire 垫片都在 build.rs 里编（不使用 cmake / bindgen）。

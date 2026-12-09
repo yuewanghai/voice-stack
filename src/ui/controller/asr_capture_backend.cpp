@@ -1291,7 +1291,11 @@ void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
     }
     const quint64 sessionId = static_cast<quint64>(
         root.value(QStringLiteral("session_id")).toDouble(0));
-    if (m_slotSessionId[slot] != 0 && sessionId != m_slotSessionId[slot]) {
+    // session_id=0 是空闲槽的合法快照（尚未派发任务，或任务收尾后回到 idle）。
+    // 只有“槽位已分配新任务、快照又带着另一个非零 session”时才是旧任务残留；
+    // 把 0 也当残留会让空闲 snapshot 被永久丢弃，并每秒刷日志。
+    if (sessionId != 0 && m_slotSessionId[slot] != 0
+        && sessionId != m_slotSessionId[slot]) {
         // 槽位已经分配给新任务，但队列里还有旧任务的 finishing/committed_tail。
         // 整帧丢弃，不能拿旧文本或旧状态驱动新会话。
         probeEvent(QJsonObject{

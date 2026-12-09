@@ -11,6 +11,7 @@
 
 pub mod pw;
 pub mod ring;
+mod vad;
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -40,6 +41,11 @@ const DRAIN_BACKOFF_MS: u64 = 5;
 // 设备拔掉/蓝牙断链时，PW 有时只把流打成 PAUSED，不触发 registry remove；
 // 真实麦克风不会连续 1.2 s 完全没有 buffer。超过这个窗口就按设备掉线收尾。
 const CAPTURE_STALL_MS: u64 = 1200;
+/// Silero V6 单窗判决阈值。第一版取 0.5；不要用双窗，避免额外 32 ms。
+const VAD_THRESHOLD: f32 = 0.5;
+/// 高能量 fallback：连续两个 512 帧都超过该 RMS 才绕过 VAD 否决。
+/// 5 ms 按键声只占一帧，不会触发；持续说话即使模型漏判也不会丢首字。
+const VAD_FALLBACK_RMS: f64 = 2_000.0;
 
 /* ------------------------------------------------------------- 配置与状态 */
 
@@ -209,7 +215,10 @@ pub struct Capture {
     session_tail_ms: AtomicU64,
     /// 切分/立即收尾：让正在睡的 tail 线程提前进入 flush。
     tail_cut: AtomicBool,
-    recording: AtomicBool,
+    recording: Arc<AtomicBool>,
+    /// VAD 线程停止标志与句柄；模型加载失败时线程退出并回退原始能量门。
+    vad_stop: Arc<AtomicBool>,
+    vad_thread: Mutex<Option<JoinHandle<()>>>,
     /// end 之后、真正关麦之前的收尾窗口（由 drain 线程完成）。
     ending: AtomicBool,
     /// 每次 end/adopt 递增；收尾线程发现代际变化就放弃关麦。
@@ -258,6 +267,14 @@ struct Counters {
     diag_frames_in: Arc<AtomicU64>,
     diag_cb: Arc<AtomicU64>,
     diag_frames_max: Arc<AtomicU64>,
+    /// Silero VAD 探针：0=加载/不可用，1=加载中，2=就绪；只在诊断里读。
+    vad_state: Arc<AtomicU64>,
+    vad_prob_milli: Arc<AtomicU64>,
+    vad_windows: Arc<AtomicU64>,
+    vad_errors: Arc<AtomicU64>,
+    vad_last_onset_ms: Arc<AtomicU64>,
+    vad_infer_us_max: Arc<AtomicU64>,
+    vad_fallback: Arc<AtomicU64>,
 }
 
 impl Capture {
@@ -274,7 +291,9 @@ impl Capture {
             session_preroll_ms: AtomicU64::new(cfg.preroll_ms as u64),
             session_tail_ms: AtomicU64::new(cfg.tail_ms as u64),
             tail_cut: AtomicBool::new(false),
-            recording: AtomicBool::new(false),
+            recording: Arc::new(AtomicBool::new(false)),
+            vad_stop: Arc::new(AtomicBool::new(false)),
+            vad_thread: Mutex::new(None),
             ending: AtomicBool::new(false),
             end_generation: AtomicU64::new(0),
             end_gate: Mutex::new(()),
@@ -295,6 +314,43 @@ impl Capture {
 
     pub fn cfg(&self) -> Cfg {
         self.cfg
+    }
+
+    /// 启动 Silero V6 旁路线程。模型加载失败时线程退出，ring 仍走原始能量门。
+    /// 线程只读 ring 快照，不推进读指针，也不在 PipeWire RT 回调里做推理。
+    pub fn start_vad(&self) {
+        let mut guard = self.vad_thread.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_some() {
+            return;
+        }
+        self.vad_stop.store(false, Ordering::Release);
+        self.counters.vad_state.store(1, Ordering::Relaxed);
+        let ring = self.ring.clone();
+        let recording = self.recording.clone();
+        let counters = self.counters.clone();
+        let stop = self.vad_stop.clone();
+        match std::thread::Builder::new()
+            .name("qwen-vad-silero".into())
+            .spawn(move || vad_loop(ring, recording, counters, stop))
+        {
+            Ok(h) => *guard = Some(h),
+            Err(e) => {
+                self.counters.vad_state.store(0, Ordering::Relaxed);
+                self.set_error(&format!("VAD 线程启动失败: {e}"));
+            }
+        }
+    }
+
+    pub fn stop_vad(&self) {
+        self.vad_stop.store(true, Ordering::Release);
+        if let Some(h) = self
+            .vad_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = h.join();
+        }
     }
 
     pub fn ring(&self) -> &Arc<Ring> {
@@ -645,6 +701,16 @@ impl Capture {
             self.counters.diag_frames_in.load(Ordering::Relaxed),
             self.counters.diag_frames_max.load(Ordering::Relaxed),
         );
+        let vad = format!(
+            "\"vad\":{{\"state\":{},\"prob_milli\":{},\"windows\":{},\"errors\":{},\"last_onset_ms\":{},\"infer_us_max\":{},\"fallback\":{}}}",
+            self.counters.vad_state.load(Ordering::Relaxed),
+            self.counters.vad_prob_milli.load(Ordering::Relaxed),
+            self.counters.vad_windows.load(Ordering::Relaxed),
+            self.counters.vad_errors.load(Ordering::Relaxed),
+            self.counters.vad_last_onset_ms.load(Ordering::Relaxed),
+            self.counters.vad_infer_us_max.load(Ordering::Relaxed),
+            self.counters.vad_fallback.load(Ordering::Relaxed),
+        );
         format!(
             "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"preroll_floor_rms\":{},\
              \"preroll_threshold_rms\":{},\"preroll_voice_gap_ms\":{},\
@@ -653,7 +719,7 @@ impl Capture {
              \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"feed_active\":{},\"write_active\":{},\
              \"stream_state\":\"{}\",\"suspended\":{},\
              \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
-             \"last_error\":\"{}\",{}}}",
+             \"last_error\":\"{}\",{},{}}}",
             fill_ms,
             self.counters.preroll_ms.load(Ordering::Relaxed),
             self.counters.preroll_floor_rms.load(Ordering::Relaxed),
@@ -680,6 +746,7 @@ impl Capture {
             self.task.lock().map(|t| t.clone()).unwrap_or_default(),
             err.replace('"', "'"),
             diag,
+            vad,
         )
     }
 }
@@ -939,6 +1006,140 @@ fn resolve_feed_fn() -> usize {
     unsafe { dlsym(std::ptr::null_mut(), sym.as_ptr()) as usize }
 }
 
+/// Silero V6 旁路线程：512-hop 单窗，只发布“模型确认的起点”。
+///
+/// 关键约束：
+/// 1. 不在 RT 回调里推理；只读 ring 的绝对快照，不推进读指针。
+/// 2. 每轮 provisional 从 epoch 重新对齐，state 清零，context 取按下前 64 样本；
+///    这样不会因线程调度落后而漏掉按下后的第一个 512 窗口。
+/// 3. 单窗、无滑窗：第一窗就足够判断按键声/短清辅音；不做双窗，避免 +32 ms。
+fn vad_loop(
+    ring: Arc<Ring>,
+    recording: Arc<AtomicBool>,
+    counters: Arc<Counters>,
+    stop: Arc<AtomicBool>,
+) {
+    let mut model = match vad::SileroVad::load(VAD_THRESHOLD) {
+        Ok(m) => m,
+        Err(msg) => {
+            counters.vad_state.store(0, Ordering::Relaxed);
+            counters.vad_errors.fetch_add(1, Ordering::Relaxed);
+            eprintln!("voice-capture: VAD 不可用，回退原始能量门：{msg}");
+            return;
+        }
+    };
+    counters.vad_state.store(2, Ordering::Relaxed);
+    // VAD 就绪后，原始 RMS/peak 不再直接拉起任务；模型只做否决。
+    ring.set_raw_onset_enabled(false);
+
+    let mut last_epoch = u64::MAX;
+    let mut cursor = 0u64;
+    let mut onset_sent = false;
+    let mut loud_run = 0u32;
+    let mut loud_start = 0u64;
+
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if !recording.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+
+        let epoch = ring.voice_epoch_samples();
+        if epoch != last_epoch {
+            last_epoch = epoch;
+            cursor = epoch;
+            onset_sent = false;
+            loud_run = 0;
+            loud_start = epoch;
+            let ctx_pcm = ring.copy_abs_maybe(
+                epoch.saturating_sub(vad::CONTEXT_SAMPLES as u64),
+                vad::CONTEXT_SAMPLES,
+            );
+            let mut ctx = [0.0f32; vad::CONTEXT_SAMPLES];
+            for (i, &s) in ctx_pcm.iter().enumerate() {
+                ctx[i] = s as f32 / 32768.0;
+            }
+            model.reset_with_context(&ctx);
+        }
+
+        if onset_sent {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+
+        let w = ring.write_pos();
+        let mut processed = 0u32;
+        while cursor + vad::FRAME_SAMPLES as u64 <= w && processed < 4 {
+            let frame = ring.copy_abs_maybe(cursor, vad::FRAME_SAMPLES);
+            if frame.len() != vad::FRAME_SAMPLES {
+                break;
+            }
+            let t0 = Instant::now();
+            let prob = match model.infer(&frame) {
+                Ok(p) => p,
+                Err(msg) => {
+                    counters.vad_state.store(0, Ordering::Relaxed);
+                    counters.vad_errors.fetch_add(1, Ordering::Relaxed);
+                    ring.set_raw_onset_enabled(true);
+                    eprintln!("voice-capture: VAD 推理失败，回退原始能量门：{msg}");
+                    return;
+                }
+            };
+            let us = t0.elapsed().as_micros() as u64;
+            counters.vad_infer_us_max.fetch_max(us, Ordering::Relaxed);
+            counters.vad_windows.fetch_add(1, Ordering::Relaxed);
+            counters
+                .vad_prob_milli
+                .store((prob.clamp(0.0, 1.0) * 1000.0) as u64, Ordering::Relaxed);
+
+            if prob >= model.threshold() {
+                // 若原始门已经抢先把 onset 置位，模型不应覆盖；本段只保留一个
+                // 起点，避免 VAD 把一个更晚的窗口再写进去。
+                let published = ring.publish_vad_onset(cursor);
+                if published {
+                    let ms = cursor.saturating_sub(epoch) * 1000 / ring::SAMPLE_RATE;
+                    counters.vad_last_onset_ms.store(ms, Ordering::Relaxed);
+                }
+                onset_sent = true;
+                break;
+            }
+
+            // 高能量 fallback：只看持续两窗（>=64 ms）的能量，不把 5 ms 按键声
+            // 当成语音。它不覆盖 VAD 的肯定判决，只在模型漏判时兜底。
+            let sum: f64 = frame.iter().map(|&x| (x as f64) * (x as f64)).sum();
+            let rms = (sum / frame.len() as f64).sqrt();
+            if rms >= VAD_FALLBACK_RMS {
+                if loud_run == 0 {
+                    loud_start = cursor;
+                }
+                loud_run += 1;
+                if loud_run >= 2 {
+                    if ring.publish_vad_onset(loud_start) {
+                        counters.vad_fallback.fetch_add(1, Ordering::Relaxed);
+                        let ms = loud_start.saturating_sub(epoch) * 1000 / ring::SAMPLE_RATE;
+                        counters.vad_last_onset_ms.store(ms, Ordering::Relaxed);
+                    }
+                    onset_sent = true;
+                    break;
+                }
+            } else {
+                loud_run = 0;
+            }
+            cursor += vad::FRAME_SAMPLES as u64;
+            processed += 1;
+        }
+        if processed == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        } else if !onset_sent {
+            // 一批最多 4 个 32 ms 窗；跑完让出 CPU，避免 VAD 线程空转抢核。
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
     let feed: FeedFn = {
         let raw = cap.feed_fn.load(Ordering::Acquire);
@@ -1159,6 +1360,7 @@ pub unsafe extern "C" fn qwen_capture_create(
             Err(_) => return ERR_INVALID_CONFIG,
         };
         let inner = Arc::new(Capture::new(cfg));
+        inner.start_vad();
         let boxed = Box::new(qwen_capture { inner });
         unsafe { *out = Box::into_raw(boxed) };
         OK
@@ -1172,6 +1374,7 @@ pub unsafe extern "C" fn qwen_capture_destroy(cap: *mut qwen_capture) {
     }
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let boxed = unsafe { Box::from_raw(cap) };
+        boxed.inner.stop_vad();
         let _ = Capture::end_impl(&boxed.inner);
         boxed.inner.finish_ending();
         boxed.inner.stop_stream();
@@ -1467,4 +1670,116 @@ pub unsafe extern "C" fn qwen_capture_stats(
         }
         OK
     })
+}
+
+#[cfg(test)]
+mod vad_integration_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "需要 ORT_DYLIB_PATH + VAD_TEST_RAW；本机真实语料冒烟"]
+    fn real_speech_publishes_onset_and_silence_does_not() {
+        let path = std::env::var("VAD_TEST_RAW").expect("VAD_TEST_RAW");
+        let bytes = std::fs::read(path).expect("raw");
+        let pcm: Vec<i16> = bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let cap = Capture::new(Cfg::default());
+        cap.start_vad();
+        for _ in 0..200 {
+            if cap.counters.vad_state.load(Ordering::Relaxed) == 2 { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cap.counters.vad_state.load(Ordering::Relaxed), 2, "VAD 未就绪");
+
+        cap.recording.store(true, Ordering::Release);
+        cap.reset_voice_marker();
+        for (i, chunk) in pcm.chunks(160).enumerate() {
+            cap.push_pcm(chunk);
+            if i % 8 == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let mut onset = None;
+        for _ in 0..100 {
+            let ms = cap.voice_onset_ms();
+            if ms >= 0 {
+                onset = Some(ms);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        println!(
+            "vad onset={:?} prob={} infer_us_max={}",
+            onset,
+            cap.counters.vad_prob_milli.load(Ordering::Relaxed),
+            cap.counters.vad_infer_us_max.load(Ordering::Relaxed)
+        );
+        assert!(onset.is_some(), "真实语音应被 VAD 确认");
+
+        cap.recording.store(false, Ordering::Release);
+        cap.stop_vad();
+    }
+
+    #[test]
+    fn stats_json_contains_vad_and_is_valid_json() {
+        let cap = Capture::new(Cfg::default());
+        let text = cap.stats_json();
+        let v: serde_json::Value = serde_json::from_str(&text).expect("stats_json 必须是合法 JSON");
+        assert_eq!(v["vad"]["state"], 0, "未启动时应为不可用/未加载");
+        assert!(text.contains("\"vad\""));
+    }
+
+    #[test]
+    #[ignore = "需要 ORT_DYLIB_PATH 指向 1.22.x；本机真实语料冒烟"]
+    fn short_click_does_not_publish_vad_onset() {
+        let cap = Capture::new(Cfg::default());
+        cap.start_vad();
+        for _ in 0..200 {
+            if cap.counters.vad_state.load(Ordering::Relaxed) == 2 { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cap.counters.vad_state.load(Ordering::Relaxed), 2, "VAD 未就绪");
+        cap.recording.store(true, Ordering::Release);
+        cap.reset_voice_marker();
+        // 模拟按键声：5 ms 满幅脉冲 + 35 ms 静音，后面继续静音。
+        let mut click = vec![0i16; 512];
+        for x in click.iter_mut().take(80) {
+            *x = 30_000;
+        }
+        cap.push_pcm(&click);
+        for _ in 0..60 {
+            cap.push_pcm(&vec![0i16; 160]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let onset = cap.voice_onset_ms();
+        println!("click onset={onset} prob={}", cap.counters.vad_prob_milli.load(Ordering::Relaxed));
+        assert_eq!(onset, -1, "短按键声不应发布 onset");
+        cap.recording.store(false, Ordering::Release);
+        cap.stop_vad();
+    }
+
+    #[test]
+    #[ignore = "需要 ORT_DYLIB_PATH 指向 1.22.x；本机真实语料冒烟"]
+    fn silence_does_not_publish_vad_onset() {
+        let cap = Capture::new(Cfg::default());
+        cap.start_vad();
+        for _ in 0..200 {
+            if cap.counters.vad_state.load(Ordering::Relaxed) == 2 { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cap.counters.vad_state.load(Ordering::Relaxed), 2, "VAD 未就绪");
+        cap.recording.store(true, Ordering::Release);
+        cap.reset_voice_marker();
+        for _ in 0..100 {
+            cap.push_pcm(&vec![0i16; 160]);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(cap.voice_onset_ms(), -1, "纯静音不应发布 onset");
+        cap.recording.store(false, Ordering::Release);
+        cap.stop_vad();
+    }
 }

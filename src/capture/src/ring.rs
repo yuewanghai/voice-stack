@@ -16,7 +16,7 @@
 //! 内存序：写方用 Release、读方用 Acquire，保证"先写缓冲内容，后发布计数器"。
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// 16 kHz / mono / S16 下 1024 ms 的样本数。必须是 2 的幂。
 pub const DEFAULT_CAPACITY_SAMPLES: usize = 16_384;
@@ -90,6 +90,9 @@ pub struct Ring {
     voice_epoch_start: Padded,
     /// 本次 provisional 第一个有效能量帧的绝对起点；`u64::MAX` 表示尚未检测到。
     voice_onset: Padded,
+    /// 是否允许生产者用原始 RMS/peak 直接发布 onset。
+    /// VAD 就绪后由独立线程关闭，改由模型判决发布；VAD 失败时重新打开。
+    raw_onset_enabled: AtomicBool,
     /// 定容样本区，长度恒为 2 的幂。
     ///
     /// 用 `UnsafeCell` 是因为生产者在写、消费者在读，两者在 Rust 的类型系统里
@@ -119,6 +122,7 @@ impl Ring {
             floor: Padded::new(0),
             voice_epoch_start: Padded::new(0),
             voice_onset: Padded::new(u64::MAX),
+            raw_onset_enabled: AtomicBool::new(true),
             buf: UnsafeCell::new(vec![0i16; cap].into_boxed_slice()),
             cap,
             mask: cap - 1,
@@ -190,7 +194,9 @@ impl Ring {
         // 只在本轮 provisional 尚未命中时扫描；一旦命中就不再扫，避免 RT 线程
         // 对后续每条音频都做平方和。命中位置取帧起点，不回溯到静音区。
         let mut onset_candidate = None;
-        if self.voice_onset.0.load(Ordering::Relaxed) == u64::MAX {
+        if self.raw_onset_enabled.load(Ordering::Relaxed)
+            && self.voice_onset.0.load(Ordering::Relaxed) == u64::MAX
+        {
             let kept_start = new_w.saturating_sub(kept.len() as u64);
             for (i, chunk) in kept.chunks_exact(VOICE_ONSET_FRAME_SAMPLES).enumerate() {
                 let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
@@ -300,6 +306,63 @@ impl Ring {
         let w = self.w.0.load(Ordering::Acquire);
         self.voice_onset.0.store(u64::MAX, Ordering::Release);
         self.voice_epoch_start.0.store(w, Ordering::Release);
+    }
+
+    /// 本次 provisional 的绝对起点（按下时的写位置）。
+    pub fn voice_epoch_samples(&self) -> u64 {
+        self.voice_epoch_start.0.load(Ordering::Acquire)
+    }
+
+    /// VAD 就绪后关闭原始能量 onset，避免按键声/底噪先于模型把任务拉起。
+    pub fn set_raw_onset_enabled(&self, enabled: bool) {
+        self.raw_onset_enabled.store(enabled, Ordering::Release);
+    }
+
+    /// 由 VAD 线程发布已确认的起点；只接受落在当前 epoch 之后的位置。
+    /// 返回值是否真正抢到了 `u64::MAX`，便于诊断。
+    pub fn publish_vad_onset(&self, pos: u64) -> bool {
+        let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
+        if pos < epoch {
+            return false;
+        }
+        self.voice_onset
+            .0
+            .compare_exchange(u64::MAX, pos, Ordering::Release, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    /// 只读快照：把绝对区间 `[start, start+len)` 拷出来；越界部分补零。
+    /// 供 VAD 线程读取，不推进读指针。调用方保证 len <= cap。
+    pub(crate) fn copy_abs_maybe(&self, start: u64, len: usize) -> Vec<i16> {
+        let mut out = vec![0i16; len];
+        if len == 0 {
+            return out;
+        }
+        let w = self.w.0.load(Ordering::Acquire);
+        let floor = w.saturating_sub(self.cap as u64);
+        let s = start.max(floor);
+        if s >= w {
+            return out;
+        }
+        let available = (w - s) as usize;
+        let copy_len = available.min(len);
+        let offset = (s - start) as usize;
+        if offset >= len {
+            return out;
+        }
+        let n = copy_len.min(len - offset);
+        let ring_start = s as usize & self.mask;
+        // SAFETY: 区间 [s, s+n) 落在 [w-cap, w) 内；生产者只写 >= w 的区域。
+        unsafe {
+            let src = &*self.buf.get();
+            let first = (self.cap - ring_start).min(n);
+            out[offset..offset + first].copy_from_slice(&src[ring_start..ring_start + first]);
+            if n > first {
+                let rest = n - first;
+                out[offset + first..offset + first + rest].copy_from_slice(&src[..rest]);
+            }
+        }
+        out
     }
 
     /// 本次 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 None。
@@ -558,7 +621,7 @@ impl Ring {
         }
     }
 
-    fn copy_abs(&self, start: u64, len: usize) -> Vec<i16> {
+    pub(crate) fn copy_abs(&self, start: u64, len: usize) -> Vec<i16> {
         let mut out = vec![0i16; len];
         if len == 0 {
             return out;
@@ -1001,6 +1064,37 @@ mod tests {
         }
         ring.write(&speech);
         assert_eq!(ring.voice_onset_ms(), Some(50), "清回 MAX 后必须重新命中");
+    }
+
+    #[test]
+    fn vad_mode_suppresses_raw_onset_and_accepts_external_publish() {
+        let ring = Ring::new(16_384);
+        ring.set_raw_onset_enabled(false);
+        ring.reset_voice_marker();
+        let mut speech = vec![0i16; 800];
+        for (i, x) in speech.iter_mut().enumerate() {
+            *x = if i % 2 == 0 { 800 } else { -800 };
+        }
+        ring.write(&speech);
+        assert!(
+            ring.voice_onset_ms().is_none(),
+            "VAD 模式下原始 RMS/peak 不得直接发布 onset"
+        );
+        assert!(ring.publish_vad_onset(0), "模型确认后应能发布起点");
+        assert_eq!(ring.voice_onset_ms(), Some(0));
+        assert!(!ring.publish_vad_onset(0), "onset 只能发布一次");
+    }
+
+    #[test]
+    fn copy_abs_maybe_pads_before_ring_floor() {
+        let ring = Ring::new(64);
+        ring.write(&vec![7i16; 64]);
+        let out = ring.copy_abs_maybe(32, 64);
+        assert_eq!(out.len(), 64);
+        assert_eq!(out[0], 7);
+        assert_eq!(out[31], 7);
+        assert_eq!(out[32], 0, "越过写指针的部分补零");
+        assert_eq!(out[63], 0);
     }
 
     #[test]

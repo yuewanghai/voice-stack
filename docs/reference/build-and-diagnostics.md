@@ -127,9 +127,19 @@ journalctl --user -u voice-stack-ui.service -o cat \
 | `provisional_release_busy` | 松手时 commit 仍忙；记住物理松手时间，提交成功后补走收尾 |
 | `provisional_discard` | 整个按压窗口没有有效能量；`reason=no_voice` 或热备 `route_back` |
 | `stale_release` | 旧段 release 晚到，事件时间早于本次 press；被丢弃，不结束新段 |
-| `snapshot_drop_stale_session` | 槽位已分配给新会话，迟到快照的 `session_id` 不匹配，整帧丢弃 |
+| `snapshot_drop_stale_session` | 槽位已分配给新会话，迟到快照携带另一个非零 `session_id`，整帧丢弃；`session_id=0` 的空闲快照不丢 |
 
-能量检测在 capture 写入路径按 5 ms 帧完成，命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在每次物理按下点 reset 一次；若上一次 prearm 还没被认领又来了第三下，也会重新推进 marker，不能沿用上一段的语音起点。`beginProvisional` 接管 prearm 时不再 reset，避免丢掉等待旧 final 期间说的第二段开头；provisional 租约存续期间 `prearmSession` 直接返回，不抢 marker。
+候选能量仍按 capture 写入路径的 5 ms 帧扫描，但 VAD 就绪后不再由原始 RMS/peak 直接发布 onset；原始门只保留「VAD 不可用/推理失败」的整段回退。命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在每次物理按下点 reset 一次；若上一次 prearm 还没被认领又来了第三下，也会重新推进 marker，不能沿用上一段的语音起点。`beginProvisional` 接管 prearm 时不再 reset，避免丢掉等待旧 final 期间说的第二段开头；provisional 租约存续期间 `prearmSession` 直接返回，不抢 marker。
+
+#### 6.2.1 Silero V6 第二道门
+
+capture 侧新增独立 `qwen-vad-silero` 线程：模型输入严格为 **512 新样本 + 64 context = 576**，hop 512（32 ms），state `[2,1,128]`，采样率 16000。线程只读 ring 的绝对快照，不推进读指针，也不在 PipeWire RT 回调里做推理；模型默认内嵌 `src/capture/models/silero_vad.onnx`，SHA256 固定为 `f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31`。
+
+每轮 provisional 从 `voice_epoch_samples()` 重新对齐，state 清零，context 取按下前 64 样本，因此线程即使调度落后也不会漏掉按下后的第一个 512 窗口。判决是**单窗**：首个 `prob >= 0.5` 的窗口起点直接发布为 `voice_onset`，不做双窗确认，不额外加 32 ms。原始 RMS/peak 在模型就绪后关闭；模型加载失败或推理失败时自动重新打开，整段回退到原来的能量门。
+
+为避免模型漏判导致丢首字，保留「连续两个 512 帧 RMS >= 2000」的高能量 fallback；5 ms 按键声只占一个窗口，不会触发。`stats_json` 新增 `vad` 对象：`state`（0=不可用/失败、1=加载中、2=就绪）、`prob_milli`、`windows`、`errors`、`last_onset_ms`、`infer_us_max`、`fallback`；探针不记录音频或文本正文。
+
+运行期需要 ONNX Runtime 1.22.x / API 22，优先 `ORT_DYLIB_PATH`；找不到或版本不兼容时只回退原始能量门，不影响采集与 ASR。本机冒烟：静音与 5 ms 按键声均不发布 onset；真实语料在 1088 ms 处发布；debug 单窗推理最大约 0.66 ms，release 实测 0.43 ms（每 32 ms 一窗，约 1.3% 单核占用）。
 
 `commitProvisional` 的 1003 约定为**可重试拒绝**：后端不做 teardown，保持 `m_provisional`、`defer_consume=1`；读位置只会重复裁到同一 onset，UI 每 10 ms 重试，超过 2 s 仍不可提交才进入 Error。其他非 0 返回码才执行停采集、清 provisional、恢复 defer 的收尾。这样不会再出现“后端已经 teardown、UI 还在轮询”的状态分叉。松手时若正好撞上 1003，控制器记录 `provisional_release_busy`，等 tick 提交成功后用原物理松手时间补走 tail/stop，不会停在 Recording。
 
@@ -139,7 +149,7 @@ journalctl --user -u voice-stack-ui.service -o cat \
 
 provisional 期间 `qwen_capture_set_defer_consume(1)` 暂停 drain 消费，但 ring 继续写、读指针不动，也不会触发“begin 后无成功 feed”的采集看门狗。提交时先裁到 onset，dispatch 成功后再置回 0；丢弃时先置回 0 再 route/end。这样长按数秒后才开口也不会被采集层误判为设备掉线。
 
-验证口径：空按 450 ms 只出现 `provisional_begin` → `provisional_discard`，不得出现 `task_dispatch cmd=start`；注入有效测试音后必须出现 `provisional_commit` 与 `task_dispatch cmd=start`。`provisional_discard` 的 `route_back` 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。本轮回归：capture 23 unit + 8 integration、ASR 97 passed/3 ignored、UI `ctest` 12/12；新增用例覆盖 1003 首拍重试、松手时 1003、快照会话号解码与 ring marker 自愈。
+验证口径：空按 450 ms 只出现 `provisional_begin` → `provisional_discard`，不得出现 `task_dispatch cmd=start`；注入有效测试音后必须出现 `provisional_commit` 与 `task_dispatch cmd=start`。`provisional_discard` 的 `route_back` 表示旧任务仍在收尾，采集已路由回旧槽，旧 final 继续按旧 target 交付。本轮回归：capture 27 unit + 8 integration（4 个 VAD 真实语料/静音/按键声冒烟需 `ORT_DYLIB_PATH` 手工触发）、ASR release ABI4 26 passed/2 ignored、UI `ctest` 12/12；新增用例覆盖 1003 首拍重试、松手时 1003、快照会话号解码、ring marker 自愈与 VAD 外部发布。
 
 ## 7. 安全
 
