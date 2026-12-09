@@ -28,12 +28,13 @@ owner: voice-stack
 src/asr/
 ├── include/qwen_asr.h       # 唯一公共头文件，9 个导出符号
 ├── src/
-│   ├── abi_v4.rs            # C ABI、状态、快照、租约看门狗、dispatch/feed
+│   ├── abi_v4.rs            # C ABI、租约看门狗、dispatch/feed
+│   ├── abi_v4_snapshot.rs   # SnapState/Sink/快照 JSON 组装（2048 B 预算）
 │   ├── abi.rs               # 旧 ABI 兼容实现（非 5.0 主路径）
 │   ├── config.rs            # 配置解析、默认值、队列容量
 │   ├── session/             # 连接、任务、音频、入站、保活、故障
 │   ├── input/               # SOXR 重采样（输入格式不是 16k 时）
-│   └── tests/               # 单测：pure/e2e/transport/keepalive/task
+│   └── tests/               # 单测：pure/e2e/transport/keepalive/task；abi-v4 下跑 pure/e2e/transport
 ├── examples/                # C 探针
 ├── tests/                   # abi4_smoke.c、e2e_cloud.c
 ├── tools/                   # 真云验收、黑盒、压测、mock

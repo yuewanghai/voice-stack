@@ -17,3 +17,15 @@ Voice Stack 首次安装
    装到 Debian 12 或 Ubuntu 24.04。
 
 5. 卸载不会删除 ~/.config/voice-stack 或系统密钥环中的条目。
+
+6. Silero VAD 是可选增强，不是默认依赖。它需要 ONNX Runtime 1.22.x
+   （ABI 22）；发行版常见的 1.21 会被探测逻辑拒绝，程序会回落到
+   RMS/peak 能量门。若使用发行版包，请把 ORT_DYLIB_PATH 指向满足
+   要求的库，或安装提供 1.22 的包：
+
+     ORT_DYLIB_PATH=/path/to/libonnxruntime.so.1.22.1
+     voice-stack-config --key-stdin
+
+7. 当前二进制基线是 Deepin 25 / Ubuntu 24.04（glibc 2.38+、Qt 6.8）。
+   Debian 12 的 glibc 2.36 / Qt 6.4 无法直接安装；需要在目标发行版
+   的构建环境里重新打包，不能把当前 .deb 当成跨发行版通用包。

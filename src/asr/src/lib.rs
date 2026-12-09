@@ -29,7 +29,7 @@ mod session;
 mod state;
 mod transport;
 
-#[cfg(all(test, not(feature = "abi-v4")))]
+#[cfg(test)]
 mod tests;
 
 // 静态校验：头文件 ABI 版本与库实现版本在编译期一致。

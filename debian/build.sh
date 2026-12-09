@@ -7,22 +7,27 @@ cd "$ROOT"
 export PATH="${HOME}/.cargo/bin:${PATH}"
 export CARGO_NET_OFFLINE=true
 
-if ! command -v cargo >/dev/null 2>&1; then
-    echo "voice-stack: cargo 不在 PATH 中" >&2
+RUSTUP="${HOME}/.cargo/bin/rustup"
+if [ ! -x "$RUSTUP" ]; then
+    echo "voice-stack: rustup 不在 ~/.cargo/bin" >&2
     exit 1
 fi
+# 系统 /usr/bin/cargo 是 1.81，低于本仓库要求的 1.85；固定用 1.92 工具链。
+cargo92() {
+    "$RUSTUP" run 1.92 cargo "$@"
+}
 
 echo "== 构建 ASR（ABI4） =="
 (
     cd src/asr
-    CARGO_TARGET_DIR=target/abi4 cargo build --release --offline --features abi-v4
+    CARGO_TARGET_DIR=target/abi4 cargo92 build --release --offline --features abi-v4
     ln -sfn libqwen_asr.so target/abi4/release/libqwen_asr.so.4
 )
 
 echo "== 构建采集库 =="
 (
     cd src/capture
-    cargo build --release --offline
+    cargo92 build --release --offline
     ln -sfn libqwen_capture.so target/release/libqwen_capture.so.4
 )
 

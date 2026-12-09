@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>剩余问题收口报告</title>
+<style>body{max-width:920px;margin:40px auto;padding:0 20px;font:16px/1.7 -apple-system,"Segoe UI","Noto Sans CJK SC",sans-serif;color:#1f2328}h1{font-size:28px}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #d0d7de;padding:8px 10px;text-align:left}code{background:#f6f8fa;padding:2px 5px;border-radius:4px}pre{background:#f6f8fa;padding:14px;border-radius:8px;overflow:auto}.ok{color:#1a7f37}.warn{color:#9a6700}</style></head><body>
+<h1>剩余问题收口报告</h1><p>2026-12-09</p>
+<h2>结论</h2><p>上一轮列出的验证、对比测试、模块拆分、重打包已完成；系统级安装受当前沙箱 <code>no_new_privs</code> 限制，需要桌面终端执行一条命令。Debian 12 未在本机验证。</p>
+<h2>Ring 吞吐</h2><table><tr><th>模型</th><th>每音频秒开销</th><th>相对</th></tr><tr><td>旧切片拷贝</td><td>0.2 µs</td><td>1×</td></tr><tr><td>AtomicI16</td><td>13.3 µs</td><td>85×</td></tr></table><p>绝对值约单核 0.0013%，对采集线程可忽略。85× 是极小基数被放大，不是端到端慢 85 倍。</p>
+<h2>并发压力</h2><p>新增三线程用例：写入、576 样本 peek/commit_if_same、seek/clear/trim 并发；断言游标不越界、读者不饥饿。capture 全量 30 passed / 4 ignored。本机无 nightly/valgrind，未跑 TSan。</p>
+<h2>stats 契约</h2><p><code>need = len + 1</code>，含 NUL；<code>cap == need</code> 可写。capture、ASR ABI4、UI 三组测试通过。</p>
+<h2>ABI4 与取消/销毁</h2><p>ABI4 全量 98 passed / 3 ignored；destroy 在途回调故障注入通过；真实 provisional 取消后重入 3 passed / 751 ms。</p>
+<h2>模块拆分</h2><table><tr><th>文件</th><th>前</th><th>后</th><th>新模块</th></tr><tr><td>session_core.cpp</td><td>1423</td><td>1296</td><td>session_core_delivery.cpp</td></tr><tr><td>asr_capture_backend.cpp</td><td>1420</td><td>1344</td><td>asr_capture_slots.cpp</td></tr><tr><td>abi_v4.rs</td><td>1490</td><td>1414</td><td>abi_v4_lease.rs</td></tr></table>
+<h2>打包</h2><p>新包 <code>voice-stack_5.0.0~alpha2-1_amd64.deb</code>，SHA256 <code>d174b38b15f45e5c8074a020d9df752b9bdd210c181713f20b94f7f097c45cd0</code>。包内 voice-ui 已离屏渲染 760×150 一帧。</p><p>依赖 <code>libc6 &gt;= 2.38</code>、<code>libqt6core6 &gt;= 6.8.0</code>、<code>fcitx5 &gt;= 5.1.12</code>：Deepin 25 匹配；Debian 12、Ubuntu 24.04 不满足；Debian 13 需核对 Qt。</p>
+<h2>系统安装</h2><p class="warn">当前 shell 无法 sudo，系统仍是 alpha1。桌面终端执行：</p><pre>sudo apt install ./voice-stack_5.0.0~alpha2-1_amd64.deb
+systemctl --user restart voice-stack-ui.service
+voice-stack-status</pre>
+<p>安装后需实机验收 F8、连续说话、快速重按、Fcitx5 注入、Esc、锁屏/敏感框。</p>
+<h2>边界</h2><ul><li>ORT 1.22 仍是 Suggests；系统 1.21 会回退能量门。</li><li>无 Docker/Podman，未做 Debian 12 重建。</li><li>destroy 不覆盖会话线程完全卡死。</li></ul></body></html>

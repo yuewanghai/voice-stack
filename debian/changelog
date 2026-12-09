@@ -1,3 +1,14 @@
+voice-stack (5.0.0~alpha2-1) unstable; urgency=medium
+
+  * Ring 改为 AtomicI16 + 读代际校验，补三线程压力测试与切片/原子吞吐对比。
+  * 统一 ASR/Capture stats 长度契约（need 含结尾 NUL，cap==need 可写）。
+  * ABI4 下补齐 keepalive/task 核心测试；补 destroy 在途回调与 provisional
+    取消后重入的真实链路回归。
+  * 拆分 session_core 交付链路、AsrCaptureBackend 槽池、ABI4 租约看门狗。
+  * ORT 1.22 改为 Suggests（VAD 缺失时回退能量门），补充 Debian 基线说明。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Wed, 09 Dec 2026 14:00:00 +0800
+
 voice-stack (5.0.0~alpha1-1) unstable; urgency=medium
 
   * First binary package for Deepin 25.

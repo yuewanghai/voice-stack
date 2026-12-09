@@ -27,6 +27,7 @@ Depends: ${shlibs:Depends}, ${misc:Depends},
          qml6-module-qtquick-window,
          qml6-module-qtqml-workerscript
 Recommends: pipewire, gnome-keyring | kwalletmanager
+Suggests: libonnxruntime1.22
 Description: Linux-native push-to-talk voice input
  Voice Stack provides a low-latency, streaming cloud ASR input method for
  Linux desktops. It uses a Fcitx5 addon as the text target broker, PipeWire

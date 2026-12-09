@@ -39,12 +39,20 @@ write_key() {
     chmod 700 "$CONFIG_DIR"
     umask 077
     local stored_in_keyring=0
+    local tmp
+    tmp="$(mktemp "${CONFIG}.XXXXXX")"
+    # 只替换 Key 行，保留 ORT_DYLIB_PATH 等非密钥配置；旧版本用 `> $CONFIG`
+    # 会把整个文件截断，导致系统 ORT 路径被静默清掉。
+    if [[ -f "$CONFIG" ]]; then
+        grep -v '^DASHSCOPE_API_KEY=' "$CONFIG" > "$tmp" || true
+    fi
     if [[ -x "$KEYRING" ]] && printf '%s' "$key" | "$KEYRING" set >/dev/null 2>&1; then
         stored_in_keyring=1
-        printf 'DASHSCOPE_API_KEY=\n' > "$CONFIG"
+        printf 'DASHSCOPE_API_KEY=\n' >> "$tmp"
     else
-        printf 'DASHSCOPE_API_KEY=%s\n' "$key" > "$CONFIG"
+        printf 'DASHSCOPE_API_KEY=%s\n' "$key" >> "$tmp"
     fi
+    mv "$tmp" "$CONFIG"
     chmod 600 "$CONFIG"
     if [[ "$stored_in_keyring" -eq 1 ]]; then
         echo "已写入系统密钥环: $CONFIG"

@@ -378,13 +378,14 @@ impl Capture {
             return PumpOutcome::NoTarget;
         }
         let mut scratch = vec![0i16; frame_samples];
+        let seq = self.ring.read_seq();
         let n = self.ring.peek(&mut scratch);
         if n == 0 {
             return PumpOutcome::RingEmpty;
         }
         match feed(&scratch[..n]) {
             None => {
-                self.ring.commit(n);
+                self.ring.commit_if_same(n, seq);
                 self.counters
                     .fed_bytes
                     .fetch_add((n * 2) as u64, Ordering::Relaxed);
@@ -534,6 +535,7 @@ impl Capture {
             if r >= end_w {
                 break;
             }
+            let seq = self.ring.read_seq();
             let n = self.ring.peek(&mut buf);
             if n == 0 {
                 break;
@@ -546,7 +548,9 @@ impl Capture {
                     .fetch_add((n * 2) as u64, Ordering::Relaxed);
                 break;
             }
-            self.ring.commit(n);
+            if !self.ring.commit_if_same(n, seq) {
+                break;
+            }
             self.counters
                 .fed_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
@@ -1223,6 +1227,7 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
             cap.stop_drain.store(true, Ordering::Release);
             break;
         }
+        let seq = cap.ring.read_seq();
         let n = cap.ring.peek(&mut buf);
         if n == 0 {
             if first_fed && last_fed_at.elapsed().as_millis() as u64 >= CAPTURE_STALL_MS {
@@ -1265,7 +1270,11 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
 
         let rc = unsafe { feed(asr, buf.as_ptr() as *const u8, n * 2) };
         if rc == 0 {
-            cap.ring.commit(n);
+            if !cap.ring.commit_if_same(n, seq) {
+                // 控制线程在 feed 期间重定位了读指针：这帧已经送出，但不能再
+                // 用旧窗口推进 r；让下一轮从新窗口重新开始。
+                continue;
+            }
             cap.counters
                 .fed_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
@@ -1653,19 +1662,21 @@ pub unsafe extern "C" fn qwen_capture_stats(
             return ERR_INVALID_HANDLE;
         }
         let json = h.inner.stats_json();
-        let need = json.len();
+        // 与 qwen_asr_stats 统一：need 含结尾 NUL，容量 >= need 即可写；
+        // 容量不足时只回填 need，不写 buf。
+        let need = json.len() + 1;
         if buf.is_null() {
-            unsafe { *len = need + 1 };
+            unsafe { *len = need };
             return OK;
         }
         let cap_len = unsafe { *len };
-        if cap_len <= need {
-            unsafe { *len = need + 1 };
+        if cap_len < need {
+            unsafe { *len = need };
             return OK;
         }
         unsafe {
-            std::ptr::copy_nonoverlapping(json.as_ptr(), buf as *mut u8, need);
-            *buf.add(need) = 0;
+            std::ptr::copy_nonoverlapping(json.as_ptr(), buf as *mut u8, json.len());
+            *buf.add(json.len()) = 0;
             *len = need;
         }
         OK
@@ -1729,6 +1740,39 @@ mod vad_integration_tests {
         let v: serde_json::Value = serde_json::from_str(&text).expect("stats_json 必须是合法 JSON");
         assert_eq!(v["vad"]["state"], 0, "未启动时应为不可用/未加载");
         assert!(text.contains("\"vad\""));
+    }
+
+    #[test]
+    fn stats_c_api_accepts_exact_and_rejects_short_buffer() {
+        let cap = Box::into_raw(Box::new(qwen_capture {
+            inner: Arc::new(Capture::new(Cfg::default())),
+        }));
+        // 探长度：buf=null，只回填 need（含 NUL）。
+        let mut need = 0usize;
+        assert_eq!(unsafe { qwen_capture_stats(cap, std::ptr::null_mut(), &mut need) }, OK);
+        assert!(need > 1);
+        let mut exact = vec![0u8; need];
+        let mut exact_len = need;
+        assert_eq!(
+            unsafe { qwen_capture_stats(cap, exact.as_mut_ptr() as *mut c_char, &mut exact_len) },
+            OK
+        );
+        assert_eq!(exact_len, need, "精确容量也应可写，并回填完整 need");
+        assert_eq!(exact[need - 1], 0, "必须写结尾 NUL");
+        let v: serde_json::Value = serde_json::from_slice(&exact[..need - 1]).expect("JSON");
+        assert_eq!(v["vad"]["state"], 0);
+
+        // 少 1 字节：不得写入，*len 仍回填 need。
+        let mut short = vec![0xAAu8; need - 1];
+        let mut short_len = short.len();
+        assert_eq!(
+            unsafe { qwen_capture_stats(cap, short.as_mut_ptr() as *mut c_char, &mut short_len) },
+            OK
+        );
+        assert_eq!(short_len, need, "容量不足时回填完整 need");
+        assert!(short.iter().all(|b| *b == 0xAA), "容量不足时不得写 buf");
+
+        unsafe { qwen_capture_destroy(cap) };
     }
 
     #[test]

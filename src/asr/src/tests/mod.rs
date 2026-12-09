@@ -157,11 +157,11 @@ fn mock_factory(
 }
 
 async fn poll_until<F: Fn() -> bool>(cond: F, label: &str) {
-    // 10 s：整套用例默认并行跑，满载时 1 s 退避 + run-task 往返曾摸到 5 s 边界
-    // （bundle 构建期间出现过一次 `续跑重发 run-task` 超时，单跑 3/3 与整包 5/5 均通过）。
+    // 20 s：整套用例默认并行跑，满载时 1 s 退避 + run-task 往返会在 10 s 边界附近抖动
+    // （bundle 构建期间出现过 `续跑重发 run-task` 偶发超时，单跑与空载整包均通过）。
     let start = Instant::now();
     while !cond() {
-        if start.elapsed() > Duration::from_secs(10) {
+        if start.elapsed() > Duration::from_secs(20) {
             panic!("等待 {label} 超时");
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -275,6 +275,7 @@ fn stalled_ws_peer() -> String {
     format!("ws://{addr}")
 }
 
+#[cfg(not(feature = "abi-v4"))]
 fn abi_configure(s: *mut crate::abi::QwenAsrSession, endpoint: &str) -> i32 {
     let cfg = format!(
         "{{\"api_key\":\"test-key\",\"endpoint\":\"{endpoint}\",\"task_started_timeout_ms\":2500}}"

@@ -1,5 +1,41 @@
 # voice-stack CHANGELOG
 
+## [Unreleased] 2026-12-09（第二轮收口）
+
+### 验证闭环
+- ring 新增三线程压力用例：生产者写入、读者 `peek/commit_if_same`、控制线程 `seek_preroll/seek_voice_onset/trim_to/clear` 并发；断言游标不越界、读者不饥饿。capture 全量 **30 passed / 4 ignored**。
+- `ring_bench` 增加旧 `Vec<i16>` 切片模型对照：120 s 音频、10 ms 帧、8192 ms 容量下，plain **0.2 µs/audio-s**，AtomicI16 **13.3 µs/audio-s**，比值 **85×**；绝对值仍只占单核约 **0.0013%**。
+- `qwen_capture_stats` 与 `qwen_asr_stats` 统一为 `need = text.len()+1`（含 NUL），`cap == need` 可写；C++ 侧走 `stats_json_reader.h`，新增 capture/ASR/UI 三组精确容量测试。
+- ABI4 下 `keepalive/task` 核心用例已迁移；全量 **98 passed / 3 ignored**。`destroy` 增加在途快照回调故障注入；真实采集链路补 provisional 取消后重入，**3 passed**。
+- UI 全量 CTest **14/14 passed**；`startup_send_failure...` 在满载下曾摸到 10 s 轮询边界，轮询上限放宽到 20 s，避免把调度抖动误报为产品失败。
+
+### 模块拆分（第二轮）
+- `SessionCore` 交付链路抽到 `session_core_delivery.cpp`（`session_core.cpp` 1423 → 1296 行）。
+- `AsrCaptureBackend` 槽池查找/预热抽到 `asr_capture_slots.cpp`（`asr_capture_backend.cpp` 1420 → 1344 行）。
+- `abi_v4.rs` 租约看门狗抽到 `abi_v4_lease.rs`（`abi_v4.rs` 1490 → 1414 行）。
+- 共用 `controller/probe.h`，去掉 session/backend 两份重复探针实现。
+
+### 打包
+- 版本升到 `5.0.0~alpha2-1`；`debian/build.sh` 固定 Rust 1.92（系统 cargo 1.81 低于仓库要求）。
+- 新包 SHA256 `d174b38b15f45e5c8074a020d9df752b9bdd210c181713f20b94f7f097c45cd0`。
+
+
+### 代码体检修复
+- **ring 并发模型**：样本区从 `UnsafeCell<[i16]>` 改为 `AtomicI16`，VAD/绝对窗口读取不再依赖 unsafe 切片；新增 `r_seq` 代际，`seek_*`/`clear`/`trim_to` 与生产者溢出都会推进代际，`peek` 校验后返回，`commit_if_same` 拒绝过期窗口，生产消费路径（pump/flush/drain）已接入。新增“clear 后旧窗口 commit 必须被拒”“溢出推进代际”两条回归。
+- **provisional 状态泄漏**：`AsrCaptureBackend::cancel()` 统一复位 `m_provisional`、`m_provisionalPreviousSlot`、`m_prearmMarkerArmed`，并显式清掉 `defer_consume`；避免 provisional 阶段 Esc/焦点丢失/断开后下一次按 F8 持续 1003。
+- **销毁窗口**：`qwen_asr_destroy()` 先清快照订阅，再 `Shutdown` 并等待 `SessionShared.done`；800 ms 未退出则 `Cancel` + 200 ms 兜底，仍不退就泄漏句柄，绝不释放可能仍被回调访问的内存。
+- **stats 长度契约**：C++ 侧改为“探长度→分配→二次读取”，`statsJson`、`slotPrewarmReady`、capture stats 日志不再用固定 4096/2048 栈缓冲把回填长度当有效长度，消除越界读。
+- **配置脚本**：`voice-stack-config` 写 Key 时保留 `ORT_DYLIB_PATH` 等非密钥行，不再整文件截断。
+- **打包声明**：`debian/control` 增加 `Suggests: libonnxruntime1.22`；README 明确 VAD 可选、1.21 会被探测拒绝、当前二进制基线为 glibc 2.38+/Qt 6.8（Debian 12 需在目标发行版重建）。
+
+### ABI4 测试覆盖
+- 旧 `tests` 模块改为在 `abi-v4` 下也编译；保留 `pure/e2e/transport` 三组，`keepalive/task` 因直接断言旧 ABI 结构仍只在旧 ABI 下运行。ABI4 下由 7 个测试提升到 **70 passed / 3 ignored**，覆盖 mock 全链路、并发 feed/snapshot、cancel 竞态、传输握手/401/重连清理。
+
+### 模块拆分
+- `SessionCore` 的快照应用、UI 状态组装、电平平滑与发布抽到 `session_core_view.cpp`（`session_core.cpp` 1560 → 1423 行）。
+- `abi_v4.rs` 的 `SnapState`/`Sink`/快照序列化抽到 `abi_v4_snapshot.rs`（`abi_v4.rs` 1724 → 1401 行，快照模块 356 行）。
+- `ring.rs` 的 409 行测试抽到 `ring_tests.rs`（`ring.rs` 1177 → 774 行）。
+
 ## [Unreleased] 2026-12-08
 
 ### UI 快照通道去掉重复 JSON 解析

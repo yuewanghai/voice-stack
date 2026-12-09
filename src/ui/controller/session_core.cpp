@@ -2,6 +2,7 @@
 
 #include "deferred_delivery_queue.h"
 #include "session_snapshot.h"
+#include "probe.h"
 
 #include <QDateTime>
 #include <QDebug>
@@ -13,6 +14,8 @@
 #include <chrono>
 
 namespace voice::ui {
+
+using detail::probeEvent;
 
 namespace {
 
@@ -49,24 +52,6 @@ qint64 eventElapsedMs(quint64 eventMonoMs, qint64 fallback)
     return dt;
 }
 
-bool probeEnabled()
-{
-    static const bool enabled = []() {
-        const QByteArray raw = qgetenv("VOICE_STACK_PROBE");
-        return raw.isEmpty() || (raw != "0" && raw.toLower() != "false");
-    }();
-    return enabled;
-}
-
-// 固定前缀 + 单行 JSON，便于 journalctl/grep 做机器可读排查。
-void probeEvent(const QJsonObject &event)
-{
-    if (!probeEnabled())
-        return;
-    qInfo().noquote() << (QStringLiteral("voice-probe: ")
-                          + QString::fromUtf8(
-                                QJsonDocument(event).toJson(QJsonDocument::Compact)));
-}
 } // namespace
 
 SessionCore::SessionCore(VoiceBackend *backend,
@@ -1256,100 +1241,6 @@ void SessionCore::failSession(int code,
     }
 }
 
-void SessionCore::applySnapshot(const SnapshotFrame &frame)
-{
-    if (!m_snapshotText.acceptSequence(frame.seq)) {
-        return;
-    }
-
-    const QString asrState = frame.state;
-    // Cancelling 是终端过渡态：旧任务的 finishing/streaming 不能把它拉回
-    // Finalizing/Recording，更不能把已清掉的文本重新拼回来。
-    if (m_state == SessionState::Cancelling) {
-        if (asrState == QStringLiteral("idle") || asrState == QStringLiteral("failed")) {
-            finishCancel();
-        }
-        return;
-    }
-
-    if (frame.hasLevel && frame.level != m_level) {
-        m_level = frame.level;
-        publishUiState();
-    }
-
-    const SnapshotTextAccumulator::TextChange textChange = m_snapshotText.applyText(frame);
-    if (textChange.partialChanged) {
-        if (m_partialText.isEmpty()) {
-            qInfo().noquote() << "voice-ui: evt first_partial" << QDateTime::currentMSecsSinceEpoch();
-        }
-        m_partialText = textChange.partialText;
-        publishUiState();
-    }
-    if (textChange.finalChanged) {
-        m_finalText = textChange.finalText;
-        publishUiState();
-    }
-
-    const int errorCode = frame.errorCode;
-    const QString errorMessage = frame.errorMessage;
-
-    if (asrState == QStringLiteral("starting")) {
-        return;
-    }
-    if (asrState == QStringLiteral("streaming")) {
-        m_armingTimer.stop();
-        if (m_state == SessionState::Arming) {
-            qInfo().noquote() << "voice-ui: evt first_streaming"
-                              << QDateTime::currentMSecsSinceEpoch();
-        }
-        if (m_state == SessionState::Arming || m_state == SessionState::Recording) {
-            setState(SessionState::Recording);
-        }
-        return;
-    }
-    if (asrState == QStringLiteral("finishing")) {
-        m_leaseTimer.stop();
-        m_armingTimer.stop();
-        if (m_state != SessionState::Error) {
-            setState(SessionState::Finalizing);
-        }
-        m_finalizeTimer.start();
-        return;
-    }
-    if (asrState == QStringLiteral("failed")) {
-        // 正在取消时收到的 failed 属于旧任务，不应再弹错误；以 idle/超时为准回 Idle。
-        if (m_state == SessionState::Cancelling) {
-            finishCancel();
-            return;
-        }
-        // dismissError 会 cancel 旧任务；如果旧任务的 failed 快照在复位后才到，
-        // 此时 Idle 且没有活跃会话，不能把已经复位掉的错误再弹回来。
-        if (!m_sessionActive && m_state == SessionState::Idle) {
-            return;
-        }
-        failSession(errorCode > 0 ? errorCode : 1008,
-                    errorUserText(errorCode > 0 ? errorCode : 1008),
-                    errorMessage,
-                    actionForErrorCode(errorCode > 0 ? errorCode : 1008));
-        return;
-    }
-    if (asrState == QStringLiteral("idle")) {
-        if (m_state == SessionState::Cancelling) {
-            finishCancel();
-            return;
-        }
-        if (m_state == SessionState::Finalizing || m_snapshotText.endedSeq() > 0) {
-            finishSession();
-        } else if (m_state == SessionState::Arming && !m_sessionActive) {
-            setState(SessionState::Idle);
-        }
-        if (errorCode > 0 && m_finalText.trimmed().isEmpty()
-            && m_state != SessionState::Error) {
-            setError(errorCode, errorUserText(errorCode), errorMessage, actionForErrorCode(errorCode));
-        }
-    }
-}
-
 void SessionCore::finishSession()
 {
     if (m_finished) {
@@ -1401,160 +1292,6 @@ void SessionCore::finishSession()
     }
 
     deliverFinal();
-}
-
-void SessionCore::deliverFinal()
-{
-    if (m_deliveryInFlight) {
-        return;
-    }
-    m_deliveryInFlight = true;
-    const QString text = m_finalText.trimmed();
-    QPointer<SessionCore> self(this);
-    m_delivery->deliver(text, m_sessionTarget, [self](const DeliveryResult &result) {
-        if (self) {
-            self->handleDelivery(result);
-        }
-    });
-}
-
-void SessionCore::handleDelivery(const DeliveryResult &result)
-{
-    m_deliveryInFlight = false;
-    m_lastDelivery = result;
-    m_deliveryOutcome = outcomeName(result.outcome);
-    m_deliveryDetail = result.detail;
-    qInfo().noquote() << "voice-ui: delivery" << m_deliveryOutcome << m_deliveryDetail;
-    publishUiState();
-    emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
-
-    switch (result.outcome) {
-    case DeliveryOutcome::Inserted:
-    case DeliveryOutcome::CopiedFallback:
-        clearError();
-        setState(SessionState::Idle);
-        if (!m_restartPending) {
-            invalidateTarget();
-        }
-        settleAndMaybeRestart();
-        break;
-    case DeliveryOutcome::TargetUnavailable:
-        clearRestartPending();
-        setError(UI_ERR_TARGET_LOST, localErrorUserText(result.outcome), result.detail,
-                 actionForOutcome(result.outcome));
-        break;
-    case DeliveryOutcome::SensitiveBlocked:
-        clearRestartPending();
-        setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(result.outcome), result.detail,
-                 actionForOutcome(result.outcome));
-        break;
-    case DeliveryOutcome::Unsupported:
-        clearRestartPending();
-        setError(UI_ERR_TARGET_UNSUPPORTED, localErrorUserText(result.outcome), result.detail,
-                 actionForOutcome(result.outcome));
-        break;
-    case DeliveryOutcome::OutcomeUnknown:
-        clearRestartPending();
-        setError(UI_ERR_DELIVERY_UNKNOWN, localErrorUserText(result.outcome), result.detail,
-                 actionForOutcome(result.outcome));
-        break;
-    case DeliveryOutcome::None:
-        setState(SessionState::Idle);
-        if (!m_restartPending) {
-            invalidateTarget();
-        }
-        settleAndMaybeRestart();
-        break;
-    }
-}
-
-void SessionCore::onDeferredFinal(int slot, const QString &text)
-{
-    if (!m_deferred) {
-        return;
-    }
-    switch (m_deferred->submit(slot, text)) {
-    case DeferredDeliveryQueue::SubmitResult::Submitted:
-        qInfo().noquote() << "voice-ui: evt deferred_deliver"
-                          << QDateTime::currentMSecsSinceEpoch();
-        break;
-    case DeferredDeliveryQueue::SubmitResult::MissingTarget:
-        ++m_probeDeferredDropCount;
-        {
-            QJsonObject ev;
-            ev.insert(QStringLiteral("evt"), QStringLiteral("deferred_drop"));
-            ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
-            ev.insert(QStringLiteral("slot"), slot);
-            ev.insert(QStringLiteral("text_chars"), text.trimmed().size());
-            ev.insert(QStringLiteral("target_valid"), m_sessionTarget.isValid());
-            ev.insert(QStringLiteral("state"), stateName(m_state));
-            ev.insert(QStringLiteral("deferred_drop_total"),
-                     static_cast<double>(m_probeDeferredDropCount));
-            probeEvent(ev);
-        }
-        qWarning("voice-ui: unexpected deferred final dropped slot=%d", slot);
-        break;
-    case DeferredDeliveryQueue::SubmitResult::EmptyText:
-        break;
-    }
-}
-
-void SessionCore::clearDeferred()
-{
-    if (m_deferred) {
-        // 不清 busy：已在途的旧 commit 仍会回调；提前清掉会让下一次热切换
-        // 在旧 commit 未落地时又发一笔，造成串序。
-        m_deferred->clearPending();
-    }
-}
-
-void SessionCore::invalidateTarget()
-{
-    m_target.invalidate();
-    publishUiState();
-}
-
-SessionUiState SessionCore::uiState() const
-{
-    SessionUiState state;
-    state.sessionState = m_state;
-    state.state = stateName(m_state);
-    state.partialText = m_partialText;
-    state.finalText = m_finalText;
-    state.level = qRound(m_visualLevel);
-    state.elapsedMs = m_elapsedMs;
-    state.error = m_error;
-    state.errorAction = errorActionName(m_error.action);
-    state.deliveryOutcome = m_deliveryOutcome;
-    state.deliveryDetail = m_deliveryDetail;
-    state.lastDelivery = m_lastDelivery;
-    state.target = m_target;
-    state.targetApp = m_target.appId;
-    state.targetValid = m_target.isValid();
-    return state;
-}
-
-void SessionCore::onLevelTick()
-{
-    if (m_state != SessionState::Recording) {
-        return;
-    }
-    const qreal target = m_backend ? static_cast<qreal>(m_backend->level()) : 0.0;
-    // 快攻击、慢释放：说话时柱子跟得上，停顿不会被瞬间抽空。
-    const qreal alpha = target > m_visualLevel ? 0.50 : 0.18;
-    m_visualLevel += (target - m_visualLevel) * alpha;
-    if (qAbs(target - m_visualLevel) < 0.02) {
-        m_visualLevel = target;
-    }
-    if (qAbs(m_visualLevel - m_lastEmittedLevel) > 0.02) {
-        m_lastEmittedLevel = m_visualLevel;
-        emit levelVisualChanged(m_visualLevel);
-    }
-}
-
-void SessionCore::publishUiState()
-{
-    emit uiStateChanged(uiState());
 }
 
 } // namespace voice::ui

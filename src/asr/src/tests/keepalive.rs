@@ -255,6 +255,7 @@ async fn close_frame_reason_recorded_in_last_error() {
 // ---- 统计出口（2.0.0 `qwen_asr_session_get_stats`） ----
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[test]
 fn stats_abi_prefix_contract_and_error_codes() {
     use crate::abi::{qwen_asr_session_get_stats, QwenAsrStatsC, STATS_SIZE};
@@ -308,6 +309,7 @@ fn stats_abi_prefix_contract_and_error_codes() {
 
 /// 回归：握手期喂入的音频必须被接受（不得返回 1003）。
 /// 2.0.4 形态下此处返回 1003，2×/3× 压频实测丢 0.5–0.77 s，表现为开头缺字。
+#[cfg(not(feature = "abi-v4"))]
 #[test]
 fn feed_ex_accepts_audio_during_handshake() {
     use crate::abi::{qwen_asr_session_feed_pcm_ex, qwen_asr_session_free,
@@ -330,6 +332,7 @@ fn feed_ex_accepts_audio_during_handshake() {
 
 
 /// 聚合契约：48 kHz 双声道 1 s → 16 kHz 单声道 16000 样本 → 7 帧 2048 样本。
+#[cfg(not(feature = "abi-v4"))]
 #[test]
 fn feed_ex_aggregates_48k_stereo_into_128ms_frames() {
     use crate::abi::{qwen_asr_session_feed_pcm_ex, qwen_asr_session_free,
@@ -363,6 +366,7 @@ fn feed_ex_aggregates_48k_stereo_into_128ms_frames() {
 }
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[test]
 fn stats_zero_on_gate_rejected_feed() {
     // Idle 态喂帧被入口门禁拒绝（1003），既不投递也不计入 submitted/buffered。

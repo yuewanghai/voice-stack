@@ -44,6 +44,10 @@ add_library(voice_ui_core STATIC
     controller/deferred_delivery_queue.cpp
     controller/session_core.h
     controller/session_core.cpp
+    controller/session_core_delivery.cpp
+    controller/session_core_view.cpp
+    controller/probe.h
+    controller/stats_json_reader.h
     controller/threaded_text_delivery.h
     controller/threaded_text_delivery.cpp
     delivery/protocol_sink.h
@@ -176,6 +180,11 @@ target_link_libraries(voice-ui-broker-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-broker-tests COMMAND voice-ui-broker-tests)
 set_tests_properties(voice-ui-broker-tests PROPERTIES TIMEOUT 90)
 
+add_executable(voice-ui-stats-tests tests/stats_json_reader_test.cpp)
+target_link_libraries(voice-ui-stats-tests PRIVATE Qt6::Core Qt6::Test)
+target_include_directories(voice-ui-stats-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/controller)
+add_test(NAME voice-ui-stats-tests COMMAND voice-ui-stats-tests)
+
 add_executable(voice-ui-snapshot-tests tests/snapshot_test.cpp)
 target_link_libraries(voice-ui-snapshot-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-snapshot-tests COMMAND voice-ui-snapshot-tests)
@@ -240,6 +249,7 @@ if(VOICE_UI_WITH_REAL_BACKEND)
         target_sources(voice_ui_core PRIVATE
             controller/asr_capture_backend.h
             controller/asr_capture_backend.cpp
+            controller/asr_capture_slots.cpp
         )
         target_include_directories(voice_ui_core PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/../asr/include
@@ -249,6 +259,12 @@ if(VOICE_UI_WITH_REAL_BACKEND)
         target_link_libraries(voice_ui_core PUBLIC ${QWEN_ASR_LIB} ${QWEN_CAPTURE_LIB})
         set_target_properties(voice-ui PROPERTIES BUILD_RPATH
             "${CMAKE_CURRENT_SOURCE_DIR}/../asr/target/abi4/release;${CMAKE_CURRENT_SOURCE_DIR}/../capture/target/release")
+        add_executable(voice-ui-provisional-tests tests/provisional_cancel_test.cpp)
+        target_link_libraries(voice-ui-provisional-tests PRIVATE voice_ui_core Qt6::Test)
+        set_target_properties(voice-ui-provisional-tests PROPERTIES
+            BUILD_RPATH "${CMAKE_CURRENT_SOURCE_DIR}/../asr/target/abi4/release;${CMAKE_CURRENT_SOURCE_DIR}/../capture/target/release")
+        add_test(NAME voice-ui-provisional-tests COMMAND voice-ui-provisional-tests)
+        set_tests_properties(voice-ui-provisional-tests PROPERTIES TIMEOUT 30)
         message(STATUS "voice-ui: real backend enabled (${QWEN_ASR_LIB}, ${QWEN_CAPTURE_LIB})")
     else()
         message(WARNING "voice-ui: real backend requested but libqwen_asr/libqwen_capture not found")

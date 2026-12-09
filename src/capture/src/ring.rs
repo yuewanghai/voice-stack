@@ -15,8 +15,7 @@
 //! 生产者只写 `w`，消费者只写 `r`，两者都读对方的计数器。
 //! 内存序：写方用 Release、读方用 Acquire，保证"先写缓冲内容，后发布计数器"。
 
-use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, Ordering};
 
 /// 16 kHz / mono / S16 下 1024 ms 的样本数。必须是 2 的幂。
 pub const DEFAULT_CAPACITY_SAMPLES: usize = 16_384;
@@ -77,15 +76,19 @@ impl Padded {
 
 /// 定容环形缓冲。
 ///
-/// 生命周期：`Ring` 本身可被两个线程共享（`&Ring`），不提供 `Send` 包装——
-/// 由调用方保证"单生产者 + 单消费者"这一约束不被破坏。
+/// 生命周期：`Ring` 本身可被两个线程共享（`&Ring`）。样本区是逐样本原子，
+/// 生产者/消费者可以并发触碰同一块内存；读窗口的有效性由 `r_seq` 与写指针
+/// 覆盖下界共同校验，调用方不再需要 unsafe 切片访问。
 pub struct Ring {
     /// 写计数器（样本，单调）。只有生产者写。
     w: Padded,
-    /// 读计数器（样本，单调）。只有消费者写。
+    /// 读计数器（样本，单调）。正常由消费者推进；生产者溢出覆盖时也会
+    /// `fetch_max` 把 r 推到覆盖下界，避免消费者读到已被覆盖的样本。
     r: Padded,
     /// pre-roll 下限：锁屏等隐私边界推进到当时写位置，之后 seek 不得回退到它之前。
     floor: Padded,
+    /// 显式重定位 `r` 的代际；消费者用于拒绝已经失效的读窗口。
+    r_seq: Padded,
     /// 本次 provisional 的起点；onset 是相对这条绝对样本轴记录的。
     voice_epoch_start: Padded,
     /// 本次 provisional 第一个有效能量帧的绝对起点；`u64::MAX` 表示尚未检测到。
@@ -95,21 +98,18 @@ pub struct Ring {
     raw_onset_enabled: AtomicBool,
     /// 定容样本区，长度恒为 2 的幂。
     ///
-    /// 用 `UnsafeCell` 是因为生产者在写、消费者在读，两者在 Rust 的类型系统里
-    /// 同时持有 `&Ring`。安全前提：写区间 `[w_new - n, w_new)` 与读区间
-    /// `[r, min(r + n, w_old))` 不重叠——由 `w - r <= N` 这个不变量保证，
-    /// 而它由生产者"覆盖最旧"的逻辑维持。
-    buf: UnsafeCell<Box<[i16]>>,
+    /// 用 `AtomicI16` 而不是 `UnsafeCell<[i16]>`：生产者和消费者可能因为
+    /// 溢出覆盖而短暂重叠访问同一块内存。逐样本原子读写消除了 Rust 层面的
+    /// 数据竞争/UB；逻辑上是否会读到被覆盖的样本，由 `r` 前后校验处理。
+    buf: Box<[AtomicI16]>,
     /// 样本容量 N（2 的幂）。
     cap: usize,
     /// `cap - 1`。
     mask: usize,
 }
 
-// SAFETY: 单生产者/单消费者模型由调用方保证；跨线程共享 `&Ring` 只读写原子计数器
-// 与互不重叠的缓冲区间。详见各方法注释。
-unsafe impl Sync for Ring {}
-unsafe impl Send for Ring {}
+// `Ring` 的字段全部是原子类型，`AtomicI16` 的逐样本读写不需要额外的
+// `unsafe impl Sync`；生产者/消费者的逻辑约束仍由调用方保证。
 
 impl Ring {
     /// 以样本数创建。`cap` 必须是 2 的幂且 >= 2。
@@ -119,11 +119,12 @@ impl Ring {
         Ring {
             w: Padded::new(0),
             r: Padded::new(0),
+            r_seq: Padded::new(0),
             floor: Padded::new(0),
             voice_epoch_start: Padded::new(0),
             voice_onset: Padded::new(u64::MAX),
             raw_onset_enabled: AtomicBool::new(true),
-            buf: UnsafeCell::new(vec![0i16; cap].into_boxed_slice()),
+            buf: (0..cap).map(|_| AtomicI16::new(0)).collect::<Vec<_>>().into_boxed_slice(),
             cap,
             mask: cap - 1,
         }
@@ -147,6 +148,25 @@ impl Ring {
     /// 当前读位置（单调）。
     pub fn read_pos(&self) -> u64 {
         self.r.0.load(Ordering::Acquire)
+    }
+
+    /// 读指针/写指针之外的重定位代际：`seek_*`、`clear`、`trim_to` 等
+    /// 显式改 `r` 的操作会递增。消费者用它判断自己读到的窗口是否已经失效。
+    pub fn read_seq(&self) -> u64 {
+        self.r_seq.0.load(Ordering::Acquire)
+    }
+
+    /// 从环形区间的 `[start, start+len)` 逐样本拷到 `dst[offset..]`。
+    /// `start` 是环内下标，调用方已经取模；越界回绕由本函数处理。
+    fn copy_ring_range(&self, start: usize, len: usize, dst: &mut [i16], offset: usize) {
+        let first = (self.cap - start).min(len);
+        for i in 0..first {
+            dst[offset + i] = self.buf[start + i].load(Ordering::Relaxed);
+        }
+        let rest = len - first;
+        for i in 0..rest {
+            dst[offset + first + i] = self.buf[i].load(Ordering::Relaxed);
+        }
     }
 
     /// 未消费样本数 = `w - r`。
@@ -178,16 +198,16 @@ impl Ring {
         let w = self.w.0.load(Ordering::Relaxed); // 只有本线程写 w，Relaxed 足够
         let start = w as usize & self.mask;
 
-        // SAFETY: 本线程是唯一写者；写区间与消费者正在读的区间由
-        //        "w - r <= cap" 不变量保证不重叠（消费者读的是 [r, w_old)）。
-        unsafe {
-            let buf = &mut *self.buf.get();
-            let first = (self.cap - start).min(kept.len());
-            buf[start..start + first].copy_from_slice(&kept[..first]);
-            if kept.len() > first {
-                let rest = kept.len() - first;
-                buf[..rest].copy_from_slice(&kept[first..]);
-            }
+        // 逐样本 Relaxed 存储：`w` 的 Release store 会把这些写发布给消费者；
+        // 消费者用 Acquire load `w`。样本本身不走 slice，避免在溢出窗口里
+        // 与读者的 `&[i16]` 形成 Rust 数据竞争。
+        let first = (self.cap - start).min(kept.len());
+        for i in 0..first {
+            self.buf[start + i].store(kept[i], Ordering::Relaxed);
+        }
+        let rest = kept.len() - first;
+        for i in 0..rest {
+            self.buf[i].store(kept[first + i], Ordering::Relaxed);
         }
 
         let new_w = w + kept.len() as u64;
@@ -237,7 +257,9 @@ impl Ring {
                 .compare_exchange_weak(r, target, Ordering::Release, Ordering::Acquire)
             {
                 Ok(_) => {
+                    self.r_seq.0.fetch_add(1, Ordering::Release);
                     r = target;
+                    self.r_seq.0.fetch_add(1, Ordering::Release);
                 }
                 Err(actual) => r = actual,
             }
@@ -261,26 +283,26 @@ impl Ring {
     /// 返回实际拷出的样本数。调用方拿到返回值后，只有在 `feed_pcm` 成功时
     /// 才调用 [`commit`](Self::commit)——这是 pre-roll 能成立的前提。
     pub fn peek(&self, dst: &mut [i16]) -> usize {
-        let w = self.w.0.load(Ordering::Acquire);
-        let r = self.r.0.load(Ordering::Acquire);
-        let avail = w.saturating_sub(r) as usize;
-        let n = avail.min(dst.len());
-        if n == 0 {
-            return 0;
-        }
-        let start = r as usize & self.mask;
-        // SAFETY: 读区间 [r, r+n) 全部落在 [r, w) 内，生产者不会回写这段
-        //        （它只会写到 >= w 的位置，最多覆盖到 w - cap，而 r >= w - cap）。
-        unsafe {
-            let buf = &*self.buf.get();
-            let first = (self.cap - start).min(n);
-            dst[..first].copy_from_slice(&buf[start..start + first]);
-            if n > first {
-                let rest = n - first;
-                dst[first..first + rest].copy_from_slice(&buf[..rest]);
+        // 重试有限次：控制线程可能在这一轮拷贝途中 seek/clear；
+        // 如果 r 或重定位代际变了，拷出来的窗口就不可信，丢弃重来。
+        for _ in 0..3 {
+            let seq = self.r_seq.0.load(Ordering::Acquire);
+            let w = self.w.0.load(Ordering::Acquire);
+            let r = self.r.0.load(Ordering::Acquire);
+            let avail = w.saturating_sub(r) as usize;
+            let n = avail.min(dst.len());
+            if n == 0 {
+                return 0;
+            }
+            let start = r as usize & self.mask;
+            self.copy_ring_range(start, n, dst, 0);
+            let seq_after = self.r_seq.0.load(Ordering::Acquire);
+            let r_after = self.r.0.load(Ordering::Acquire);
+            if seq_after == seq && r_after == r {
+                return n;
             }
         }
-        n
+        0
     }
 
     /// 消费者：推进读指针。只在 `feed_pcm` 返回 0 之后调用。
@@ -293,8 +315,22 @@ impl Ring {
         let w = self.w.0.load(Ordering::Acquire);
         let r = self.r.0.load(Ordering::Acquire);
         let new_r = (r + n as u64).min(w);
-        // Release：保证"已消费"这件事对生产者可见（它据此算覆盖量）。
-        self.r.0.store(new_r, Ordering::Release);
+        // 单调推进：生产者在溢出时也可能把 r 推到更前面；绝不能把 r 写回去。
+        // `fetch_max` 保证并发覆盖时读指针只前进或保持，不会回退。
+        let _ = self.r.0.fetch_max(new_r, Ordering::Release);
+    }
+
+    /// 带代际校验的 commit：`peek` 之后如果控制线程做了 seek/clear，
+    /// 这一帧的数据已经不属于新窗口，不能推进读指针。
+    pub fn commit_if_same(&self, n: usize, seq: u64) -> bool {
+        if n == 0 {
+            return true;
+        }
+        if self.r_seq.0.load(Ordering::Acquire) != seq {
+            return false;
+        }
+        self.commit(n);
+        true
     }
 
     /// 开始一轮 provisional：把当前写位置作为绝对起点，清掉上一轮命中。
@@ -351,17 +387,23 @@ impl Ring {
             return out;
         }
         let n = copy_len.min(len - offset);
-        let ring_start = s as usize & self.mask;
-        // SAFETY: 区间 [s, s+n) 落在 [w-cap, w) 内；生产者只写 >= w 的区域。
-        unsafe {
-            let src = &*self.buf.get();
-            let first = (self.cap - ring_start).min(n);
-            out[offset..offset + first].copy_from_slice(&src[ring_start..ring_start + first]);
-            if n > first {
-                let rest = n - first;
-                out[offset + first..offset + first + rest].copy_from_slice(&src[..rest]);
+        // 若生产者在拷贝期间溢出并推进了 r，[s, s+n) 可能已被覆盖：
+        // 丢弃这次结果并重试，宁可晚一窗，也不把撕裂音频送进 VAD。
+        for _ in 0..3 {
+            let w_before = self.w.0.load(Ordering::Acquire);
+            let ring_start = s as usize & self.mask;
+            self.copy_ring_range(ring_start, n, &mut out, offset);
+            let w_after = self.w.0.load(Ordering::Acquire);
+            // 生产者的覆盖下界是 w - cap；只要它没有越过 s，[s,s+n) 就仍然有效。
+            if s >= w_after.saturating_sub(self.cap as u64) {
+                return out;
+            }
+            if w_after == w_before {
+                return out;
             }
         }
+        // 连续与生产者竞争，返回零填充；VAD 会把它当成静音，不会误触发。
+        out.fill(0);
         out
     }
 
@@ -416,7 +458,9 @@ impl Ring {
             .max(floor)
             .max(ring_floor)
             .min(w);
+        self.r_seq.0.fetch_add(1, Ordering::Release);
         self.r.0.store(target, Ordering::Release);
+        self.r_seq.0.fetch_add(1, Ordering::Release);
         Some(target)
     }
 
@@ -434,13 +478,12 @@ impl Ring {
         }
         let mut buf = vec![0i16; n];
         let start = r as usize & self.mask;
-        // SAFETY: 读区间 [r, r+n) 落在 [r, w) 内，与生产者写入区间不重叠。
-        unsafe {
-            let src = &*self.buf.get();
-            let first = (self.cap - start).min(n);
-            buf[..first].copy_from_slice(&src[start..start + first]);
-            if n > first {
-                buf[first..].copy_from_slice(&src[..n - first]);
+        // 读区间可能在拷贝途中被生产者覆盖；r 一变就重来。
+        for _ in 0..3 {
+            let r_before = self.r.0.load(Ordering::Acquire);
+            self.copy_ring_range(start, n, &mut buf, 0);
+            if self.r.0.load(Ordering::Acquire) == r_before {
+                break;
             }
         }
         let frame = frame_samples.max(1);
@@ -627,16 +670,20 @@ impl Ring {
             return out;
         }
         let offset = start as usize & self.mask;
-        // SAFETY: 调用方保证 [start, start+len) 落在 [w-cap, w) 内；生产者只写
-        //        >= w 的区域，不会回写这段。单次拷贝长度不超过环容量。
-        unsafe {
-            let src = &*self.buf.get();
-            let first = (self.cap - offset).min(len);
-            out[..first].copy_from_slice(&src[offset..offset + first]);
-            if len > first {
-                out[first..].copy_from_slice(&src[..len - first]);
+        // 调用方通常已把窗口限制在 [w-cap, w)；这里仍做一次 r 校验，
+        // 防止生产者在我们拷贝时溢出覆盖。校验失败时重试，最多三次。
+        for _ in 0..3 {
+            let w_before = self.w.0.load(Ordering::Acquire);
+            self.copy_ring_range(offset, len, &mut out, 0);
+            let w_after = self.w.0.load(Ordering::Acquire);
+            if start >= w_after.saturating_sub(self.cap as u64) {
+                return out;
+            }
+            if w_after == w_before {
+                return out;
             }
         }
+        out.fill(0);
         out
     }
 
@@ -656,7 +703,9 @@ impl Ring {
         let ring_floor = w.saturating_sub(self.cap as u64);
         let target = w.saturating_sub(preroll).max(ring_floor).max(floor);
         if target != r {
+            self.r_seq.0.fetch_add(1, Ordering::Release);
             self.r.0.store(target, Ordering::Release);
+            self.r_seq.0.fetch_add(1, Ordering::Release);
             target
         } else {
             r
@@ -670,14 +719,18 @@ impl Ring {
         self.floor.0.store(w, Ordering::Release);
         let r = self.r.0.load(Ordering::Acquire);
         if w > r {
+            self.r_seq.0.fetch_add(1, Ordering::Release);
             self.r.0.store(w, Ordering::Release);
+            self.r_seq.0.fetch_add(1, Ordering::Release);
         }
     }
 
     /// 清空：`r = w`。用于 `end` 与 `set_active(1)`。
     pub fn clear(&self) {
         let w = self.w.0.load(Ordering::Acquire);
+        self.r_seq.0.fetch_add(1, Ordering::Release);
         self.r.0.store(w, Ordering::Release);
+        self.r_seq.0.fetch_add(1, Ordering::Release);
     }
 
     /// 空闲裁剪：只保留最近 `keep` 个样本，把更早的可回捞窗口丢弃。
@@ -689,7 +742,9 @@ impl Ring {
         let r = self.r.0.load(Ordering::Acquire);
         let target = w.saturating_sub(keep).min(w);
         if target > r {
+            self.r_seq.0.fetch_add(1, Ordering::Release);
             self.r.0.store(target, Ordering::Release);
+            self.r_seq.0.fetch_add(1, Ordering::Release);
         }
     }
 
@@ -715,407 +770,5 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn write_then_read_roundtrip() {
-        let ring = Ring::new(1024);
-        let data: Vec<i16> = (0..100).collect();
-        assert_eq!(ring.write(&data), 0);
-        assert_eq!(ring.available(), 100);
-
-        let mut out = vec![0i16; 100];
-        assert_eq!(ring.peek(&mut out), 100);
-        assert_eq!(out, data);
-        // peek 不推进
-        assert_eq!(ring.available(), 100);
-        ring.commit(100);
-        assert_eq!(ring.available(), 0);
-    }
-
-    #[test]
-    fn peek_does_not_advance_without_commit() {
-        let ring = Ring::new(1024);
-        let data: Vec<i16> = (0..40).collect();
-        ring.write(&data);
-
-        // 模拟 feed_pcm 三次失败：读指针原地不动，重读同一段
-        for _ in 0..3 {
-            let mut out = vec![0i16; 40];
-            assert_eq!(ring.peek(&mut out), 40);
-            assert_eq!(out, data, "重试必须读到完全相同的内容");
-            assert_eq!(ring.read_pos(), 0);
-        }
-        ring.commit(40);
-        assert_eq!(ring.read_pos(), 40);
-    }
-
-    #[test]
-    fn overflow_drops_oldest_and_counts() {
-        let cap = 64;
-        let ring = Ring::new(cap);
-        // 写 100 个，前 36 个应被覆盖
-        let data: Vec<i16> = (0..100).collect();
-        let dropped = ring.write(&data);
-        assert_eq!(dropped, 36, "丢最旧：100 - 64");
-        assert_eq!(ring.available(), 64);
-
-        let mut out = vec![0i16; 64];
-        ring.peek(&mut out);
-        assert_eq!(out[0], 36, "最旧的 0..36 被覆盖，起点应为 36");
-        assert_eq!(out[63], 99);
-    }
-
-    #[test]
-    fn has_voice_detects_silence_and_speech() {
-        let ring = Ring::new(1024);
-        ring.write(&vec![0i16; 320]);
-        assert!(!ring.has_voice(320, 300), "全静音不应判为有语音");
-
-        let mut speech = vec![0i16; 320];
-        for (i, x) in speech.iter_mut().enumerate() {
-            *x = if i % 2 == 0 { 800 } else { -800 };
-        }
-        ring.write(&speech);
-        assert!(ring.has_voice(320, 300), "周期信号应判为有语音");
-    }
-
-    fn tone(n: usize, amp: i16) -> Vec<i16> {
-        (0..n)
-            .map(|i| if i % 2 == 0 { amp } else { -amp })
-            .collect()
-    }
-
-    fn speech_then_silence(pre_speech_ms: u64, trailing_silence_ms: u64) -> Vec<i16> {
-        let mut v = tone(ms_to_samples(pre_speech_ms) as usize, 800);
-        v.extend(std::iter::repeat_n(
-            0,
-            ms_to_samples(trailing_silence_ms) as usize,
-        ));
-        v
-    }
-
-    #[test]
-    fn preroll_selects_128ms_for_short_word_at_edge_after_guard() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        ring.write(&speech_then_silence(64, 0));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(
-            sel.samples,
-            ms_to_samples(128),
-            "64 ms 短词 + 32 ms 起点护栏应保留 128 ms"
-        );
-        assert_eq!(sel.last_voice_gap_ms, 0);
-        assert_eq!(sel.voiced_blocks, 1);
-    }
-
-    #[test]
-    fn preroll_rounds_short_voice_up_to_64ms() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        ring.write(&speech_then_silence(24, 0));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(
-            sel.samples,
-            ms_to_samples(64),
-            "不足 64 ms 应向上补到 64 ms"
-        );
-        assert_eq!(sel.last_voice_gap_ms, 0);
-    }
-
-    #[test]
-    fn preroll_trims_leading_silence_but_keeps_contiguous_tail() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        // 128 ms 语音 + 128 ms 静音：语音结束点距按键 128 ms，属于上一句尾巴。
-        ring.write(&speech_then_silence(128, 128));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, 0, "末次语音距按键超过 64 ms 应判为上一句尾巴");
-
-        // 192 ms 语音 + 64 ms 静音：结束点仍在 64 ms 窗口内，保留完整后缀。
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        ring.write(&speech_then_silence(192, 64));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, ms_to_samples(256));
-        assert_eq!(sel.last_voice_gap_ms, 64);
-    }
-
-    #[test]
-    fn preroll_selects_192ms_then_256ms() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        ring.write(&speech_then_silence(128, 0));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, ms_to_samples(192));
-        assert_eq!(sel.voiced_blocks, 2);
-
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; ms_to_samples(1_000) as usize]);
-        ring.write(&speech_then_silence(256, 0));
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, ms_to_samples(256));
-        assert_eq!(sel.voiced_blocks, 4);
-    }
-
-    #[test]
-    fn preroll_rejects_low_level_noise_only() {
-        let ring = Ring::new(16_384);
-        let mut v = vec![0i16; ms_to_samples(1_000) as usize];
-        v.extend(tone(ms_to_samples(256) as usize, 50));
-        ring.write(&v);
-        let sel = ring.select_preroll(ms_to_samples(256));
-        assert_eq!(sel.samples, 0, "低电平噪声不应被当成语音");
-    }
-
-    #[test]
-    fn preroll_adaptive_floor_does_not_swallow_speech_after_noise() {
-        let ring = Ring::new(16_384);
-        let mut v = tone(ms_to_samples(1_000) as usize, 60); // 持续底噪
-        v.extend(tone(ms_to_samples(128) as usize, 900)); // 明显高于底噪的语音
-        ring.write(&v);
-        let sel = ring.select_preroll(ms_to_samples(128));
-        assert_eq!(sel.samples, ms_to_samples(128));
-        assert!(
-            sel.threshold_rms > 140.0,
-            "门限应随底噪抬高：{}",
-            sel.threshold_rms
-        );
-        assert!(
-            sel.threshold_rms < 900.0,
-            "门限不应高到吞掉语音：{}",
-            sel.threshold_rms
-        );
-    }
-
-    #[test]
-    fn write_larger_than_capacity_keeps_tail() {
-        let ring = Ring::new(64);
-        let data: Vec<i16> = (0..1000).collect();
-        let dropped = ring.write(&data);
-        assert_eq!(dropped, 1000 - 64);
-        let mut out = vec![0i16; 64];
-        ring.peek(&mut out);
-        assert_eq!(out[0], 1000 - 64);
-        assert_eq!(out[63], 999);
-    }
-
-    #[test]
-    fn preroll_cold_start_gives_what_it_has() {
-        let ring = Ring::new(16384);
-        // 只有 100 ms（1600 样本），要 320 ms
-        let data = vec![7i16; 1600];
-        ring.write(&data);
-        let pos = ring.seek_preroll(ms_to_samples(320));
-        // 起点被夹到 w - cap 的下界之上；实际可回捞 1600，所以 r 应为 0
-        assert_eq!(pos, 0);
-        assert_eq!(ring.backlog(), 1600);
-    }
-
-    #[test]
-    fn preroll_exact_320ms() {
-        let ring = Ring::new(16384);
-        // 写 1 s，读指针停在 0
-        let data = vec![1i16; 16000];
-        ring.write(&data);
-        let pos = ring.seek_preroll(ms_to_samples(320));
-        assert_eq!(pos, 16000 - 5120);
-        assert_eq!(ring.backlog(), 5120);
-    }
-
-    #[test]
-    fn preroll_can_rewind_but_not_before_floor() {
-        let ring = Ring::new(16384);
-        ring.write(&vec![1i16; 16000]);
-        let _pos1 = ring.seek_preroll(ms_to_samples(320));
-        ring.commit(1000);
-        // 再 seek：允许回退到 w-320ms，保证 end 后流常开也能回捞按键前音频。
-        let pos2 = ring.seek_preroll(ms_to_samples(320));
-        assert_eq!(pos2, ring.write_pos() - ms_to_samples(320));
-        // floor 之后不得再回退。
-        ring.mark_floor();
-        let pos3 = ring.seek_preroll(ms_to_samples(320));
-        assert_eq!(pos3, ring.write_pos(), "锁屏 floor 之后不允许回捞更早音频");
-    }
-
-    #[test]
-    fn preroll_clamped_by_capacity() {
-        let cap = 1024;
-        let ring = Ring::new(cap);
-        // 写 10 个整环，r 仍在 0，w - cap 早已超过 preroll
-        for _ in 0..10 {
-            ring.write(&vec![3i16; cap]);
-        }
-        let w = ring.write_pos();
-        let pos = ring.seek_preroll(ms_to_samples(320)); // 5120 > cap
-        assert_eq!(pos, w - cap as u64, "preroll 大于容量时夹到 w - cap");
-    }
-
-    #[test]
-    fn wrap_around_preserves_order() {
-        let cap = 128;
-        let ring = Ring::new(cap);
-        let mut expect: i16 = 0;
-        for round in 0..50 {
-            let chunk: Vec<i16> = (0..cap as i16).map(|i| i + round * 128).collect();
-            let d = ring.write(&chunk);
-            assert_eq!(d, 0, "恰好整环写入不丢弃（r 同步跟进）");
-            let mut out = vec![0i16; cap];
-            assert_eq!(ring.peek(&mut out), cap);
-            for (i, v) in out.iter().enumerate() {
-                assert_eq!(*v, chunk[i], "round {} idx {}", round, i);
-            }
-            ring.commit(cap);
-            expect = chunk[cap - 1];
-        }
-        let _ = expect;
-    }
-
-    #[test]
-    fn clear_sets_r_to_w() {
-        let ring = Ring::new(1024);
-        ring.write(&vec![5i16; 500]);
-        assert_eq!(ring.available(), 500);
-        ring.clear();
-        assert_eq!(ring.available(), 0);
-        let mut out = vec![0i16; 16];
-        assert_eq!(ring.peek(&mut out), 0);
-    }
-
-    #[test]
-    fn idle_trim_keeps_latest_window() {
-        let ring = Ring::new(16384);
-        ring.write(&vec![7i16; 24_000]);
-        assert_eq!(ring.available(), 16_384);
-        ring.trim_to(ms_to_samples(1_000));
-        assert_eq!(
-            ring.available(),
-            ms_to_samples(1_000),
-            "空闲裁剪只保留最近 1 秒"
-        );
-        // 下一次 begin 仍能在 1 秒窗口内回捞 256 ms 的 pre-roll。
-        let pos = ring.seek_preroll(ms_to_samples(256));
-        assert_eq!(pos, ring.write_pos() - ms_to_samples(256));
-        // 更短的保留窗口只会继续丢弃，不会把读指针拉回到更早位置。
-        ring.trim_to(ms_to_samples(64));
-        assert_eq!(
-            ring.available(),
-            ms_to_samples(64),
-            "trim_to 只前移读指针，不回退"
-        );
-        ring.trim_to(0);
-        assert_eq!(ring.available(), 0, "keep=0 等价清空");
-    }
-
-
-    #[test]
-    fn voice_marker_finds_first_energy_frame() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; 1_600]); // 100 ms 旧音频，不能算进本轮
-        ring.reset_voice_marker();
-        ring.write(&vec![0i16; 800]); // 50 ms 前导静音
-        let mut speech = vec![0i16; 800];
-        for (i, x) in speech.iter_mut().enumerate() {
-            *x = if i % 2 == 0 { 800 } else { -800 };
-        }
-        ring.write(&speech);
-
-        assert_eq!(ring.voice_onset_ms(), Some(50));
-        let pos = ring.seek_voice_onset(0).expect("应能定位到能量起点");
-        assert_eq!(pos, 2_400, "100 ms 旧音频 + 50 ms 静音后才是起点");
-        assert_eq!(ring.read_pos(), pos);
-    }
-
-    #[test]
-    fn voice_marker_reset_ignores_previous_speech() {
-        let ring = Ring::new(16_384);
-        let mut speech = vec![0i16; 800];
-        for (i, x) in speech.iter_mut().enumerate() {
-            *x = if i % 2 == 0 { 800 } else { -800 };
-        }
-        ring.write(&speech);
-        // 构造后写入的语音会自然命中；provisional 的语义由 reset 重新划界。
-        ring.reset_voice_marker();
-        ring.write(&vec![0i16; 1_600]);
-        assert!(ring.voice_onset_ms().is_none(), "reset 后的静音不能触发");
-        assert!(ring.seek_voice_onset(0).is_none(), "无能量时读指针不应移动");
-    }
-
-    #[test]
-    fn stale_onset_is_cleared_and_rescanned() {
-        let ring = Ring::new(16_384);
-        ring.write(&vec![0i16; 1_600]);
-        ring.reset_voice_marker();
-        // 模拟 reset 与生产者发布之间的窗口：旧 epoch 的 onset 落在新 epoch 之前。
-        ring.voice_onset.0.store(1_500, Ordering::Release);
-        assert!(ring.voice_onset_ms().is_none());
-        assert_eq!(
-            ring.voice_onset.0.load(Ordering::Acquire),
-            u64::MAX,
-            "无效 onset 必须被清回 MAX，否则后续写入永远不再扫描"
-        );
-
-        ring.write(&vec![0i16; 800]);
-        let mut speech = vec![0i16; 800];
-        for (i, x) in speech.iter_mut().enumerate() {
-            *x = if i % 2 == 0 { 800 } else { -800 };
-        }
-        ring.write(&speech);
-        assert_eq!(ring.voice_onset_ms(), Some(50), "清回 MAX 后必须重新命中");
-    }
-
-    #[test]
-    fn vad_mode_suppresses_raw_onset_and_accepts_external_publish() {
-        let ring = Ring::new(16_384);
-        ring.set_raw_onset_enabled(false);
-        ring.reset_voice_marker();
-        let mut speech = vec![0i16; 800];
-        for (i, x) in speech.iter_mut().enumerate() {
-            *x = if i % 2 == 0 { 800 } else { -800 };
-        }
-        ring.write(&speech);
-        assert!(
-            ring.voice_onset_ms().is_none(),
-            "VAD 模式下原始 RMS/peak 不得直接发布 onset"
-        );
-        assert!(ring.publish_vad_onset(0), "模型确认后应能发布起点");
-        assert_eq!(ring.voice_onset_ms(), Some(0));
-        assert!(!ring.publish_vad_onset(0), "onset 只能发布一次");
-    }
-
-    #[test]
-    fn copy_abs_maybe_pads_before_ring_floor() {
-        let ring = Ring::new(64);
-        ring.write(&vec![7i16; 64]);
-        let out = ring.copy_abs_maybe(32, 64);
-        assert_eq!(out.len(), 64);
-        assert_eq!(out[0], 7);
-        assert_eq!(out[31], 7);
-        assert_eq!(out[32], 0, "越过写指针的部分补零");
-        assert_eq!(out[63], 0);
-    }
-
-    #[test]
-    fn counters_on_separate_cache_lines() {
-        let ring = Ring::new(64);
-        assert!(ring.counters_are_separate(), "w 与 r 必须不同 cache line");
-        assert_eq!(std::mem::align_of::<Padded>(), 64);
-    }
-
-    #[test]
-    fn peek_across_boundary_splits_correctly() {
-        let cap = 16;
-        let ring = Ring::new(cap);
-        // 先消耗 10，让 r = 10；再写 10 个绕回的开头
-        ring.write(&vec![0i16; 10]);
-        ring.commit(10);
-        let data: Vec<i16> = (100..110).collect();
-        ring.write(&data);
-        // r=10, w=20，跨 N 边界（10..16 + 0..4）
-        let mut out = vec![0i16; 10];
-        assert_eq!(ring.peek(&mut out), 10);
-        assert_eq!(out, data);
-    }
-}
+#[path = "ring_tests.rs"]
+mod tests;

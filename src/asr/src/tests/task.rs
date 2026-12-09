@@ -1,6 +1,7 @@
 use super::*;
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[test]
 fn abi_v3_struct_sizes_are_frozen() {
     // 事件 56 → 80（尾部 2×u64 + level/保留）；stats 88 → 152（+7 u64，保留位 2→1）；
@@ -190,6 +191,7 @@ async fn start_task_inside_tail_window_cancels_finish() {
 }
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[tokio::test]
 async fn idle_feed_rejected_1003() {
     // 预录归宿主（§21.3）：内核在空闲期不接收音频，ABI 门禁直接 1003。
@@ -209,6 +211,7 @@ async fn idle_feed_rejected_1003() {
 }
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[tokio::test]
 async fn frame_len_mismatch_rejected_1002() {
     // 按帧透传契约：长度必须等于该档位整帧（128 ms → 4096 B），不等即 1002（§21.8）。
@@ -226,6 +229,7 @@ async fn frame_len_mismatch_rejected_1002() {
 }
 
 
+#[cfg(not(feature = "abi-v4"))]
 #[tokio::test]
 async fn frame_tier_192ms_accepted_and_len_enforced() {
     // 3.0.6 起 192 ms 进白名单（真云 A-14 实测：10 s / 17.9 s 均正常收尾）：
