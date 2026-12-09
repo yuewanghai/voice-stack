@@ -127,7 +127,7 @@ journalctl --user -u voice-stack-ui.service -o cat \
 | `provisional_release_busy` | 松手时 commit 仍忙；记住物理松手时间，提交成功后补走收尾 |
 | `provisional_discard` | 整个按压窗口没有有效能量；`reason=no_voice` 或热备 `route_back` |
 | `stale_release` | 旧段 release 晚到，事件时间早于本次 press；被丢弃，不结束新段 |
-| `snapshot_drop_stale_session` | 槽位已分配给新会话，迟到快照携带另一个非零 `session_id`，整帧丢弃；`session_id=0` 的空闲快照不丢 |
+| `snapshot_drop_stale_session` | 槽位已分配给新会话，迟到快照携带另一个非零 `session_id` 且状态为 `streaming/finishing` 或带正文，整帧丢弃并按槽 5 s 限频记录；`session_id=0` 的空闲快照和旧槽 `idle` 心跳静默吸收，不刷日志 |
 
 候选能量仍按 capture 写入路径的 5 ms 帧扫描，但 VAD 就绪后不再由原始 RMS/peak 直接发布 onset；原始门只保留「VAD 不可用/推理失败」的整段回退。命中点取帧起点，不向前回溯已确认的静音。`qwen_capture_voice_onset_ms` 只读轮询，`qwen_capture_trim_to_voice` 在 `run-task` 前移动读指针。`prearmSession` 会在每次物理按下点 reset 一次；若上一次 prearm 还没被认领又来了第三下，也会重新推进 marker，不能沿用上一段的语音起点。`beginProvisional` 接管 prearm 时不再 reset，避免丢掉等待旧 final 期间说的第二段开头；provisional 租约存续期间 `prearmSession` 直接返回，不抢 marker。
 

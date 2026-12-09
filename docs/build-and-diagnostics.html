@@ -236,7 +236,7 @@ bash tools/dev_probe/run_real.sh 10 cloud
 </tr>
 <tr>
 <td><code>snapshot_drop_stale_session</code></td>
-<td>槽位已分配给新会话，迟到快照携带另一个非零 <code>session_id</code>，整帧丢弃；<code>session_id=0</code> 的空闲快照不丢</td>
+<td>槽位已分配给新会话，迟到快照携带另一个非零 <code>session_id</code> 且状态为 <code>streaming/finishing</code> 或带正文，整帧丢弃并按槽 5 s 限频记录；<code>session_id=0</code> 的空闲快照和旧槽 <code>idle</code> 心跳静默吸收，不刷日志</td>
 </tr>
 </tbody>
 </table>

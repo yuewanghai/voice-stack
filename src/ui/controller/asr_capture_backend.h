@@ -144,6 +144,9 @@ private:
     // 在槽位复用后污染新会话。
     quint64 m_nextSessionId = 1;
     quint64 m_slotSessionId[kSlotCount] = {0, 0, 0};
+    // 旧槽 idle 快照是 ASR 的周期性心跳，不是残留；静默吸收。只有带正文
+    // 或非 idle 的 session 不匹配才告警，并限制到每槽 5s 一条，避免日志洪水。
+    qint64 m_lastStaleSnapshotLogMs[kSlotCount] = {0, 0, 0};
 };
 
 } // namespace voice::ui

@@ -1291,22 +1291,37 @@ void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
     }
     const quint64 sessionId = static_cast<quint64>(
         root.value(QStringLiteral("session_id")).toDouble(0));
+    const QString state = root.value(QStringLiteral("state")).toString();
+    const QJsonArray committedTail = root.value(QStringLiteral("committed_tail")).toArray();
+    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
+    const QString composingText = composing.value(QStringLiteral("text")).toString();
+    const bool hasPayload = !committedTail.isEmpty() || !composingText.isEmpty();
     // session_id=0 是空闲槽的合法快照（尚未派发任务，或任务收尾后回到 idle）。
     // 只有“槽位已分配新任务、快照又带着另一个非零 session”时才是旧任务残留；
     // 把 0 也当残留会让空闲 snapshot 被永久丢弃，并每秒刷日志。
     if (sessionId != 0 && m_slotSessionId[slot] != 0
         && sessionId != m_slotSessionId[slot]) {
-        // 槽位已经分配给新任务，但队列里还有旧任务的 finishing/committed_tail。
-        // 整帧丢弃，不能拿旧文本或旧状态驱动新会话。
-        probeEvent(QJsonObject{
-            {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
-            {QStringLiteral("slot"), slot},
-            {QStringLiteral("got"), static_cast<double>(sessionId)},
-            {QStringLiteral("want"), static_cast<double>(m_slotSessionId[slot])},
-        });
+        // ASR 每个槽会周期性吐 idle 快照，里面带的是上一次 run-task 的旧
+        // session_id。它是心跳，不是残留；静默丢弃，不能每 500ms 刷一条日志。
+        if (state == QStringLiteral("idle") && !hasPayload) {
+            return;
+        }
+        // 真正的旧任务 streaming/finishing/committed_tail 才告警；同槽限频，
+        // 避免异常时又形成新的日志洪水。
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - m_lastStaleSnapshotLogMs[slot] >= 5000) {
+            m_lastStaleSnapshotLogMs[slot] = now;
+            probeEvent(QJsonObject{
+                {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
+                {QStringLiteral("slot"), slot},
+                {QStringLiteral("got"), static_cast<double>(sessionId)},
+                {QStringLiteral("want"), static_cast<double>(m_slotSessionId[slot])},
+                {QStringLiteral("state"), state},
+                {QStringLiteral("has_payload"), hasPayload},
+            });
+        }
         return;
     }
-    const QString state = root.value(QStringLiteral("state")).toString();
     const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
 
     // 代际过滤：新任务 dispatch 之后，先到的旧 idle 不能把新会话结束掉。
