@@ -83,7 +83,7 @@ Rectangle {
 
             SettingsCard {
                 heading: "快捷键"
-                hint: "按住录音键说话，松开结束；设置键用于打开本窗口。字母/数字快捷键必须带 Ctrl、Alt 或 Super，避免影响正常输入。"
+                hint: "按住录音键说话，松开结束；设置键用于打开本窗口。录音键支持 F1–F24、Insert 或带 Ctrl/Alt/Super 的组合；取消键只在录音中生效，默认 Esc。"
 
                 Column {
                     width: parent.width
@@ -115,6 +115,22 @@ Rectangle {
                         id: settingsHotkeyField
                         text: settingsController.settingsHotkey
                         placeholderText: "点击后按下快捷键，例如 Ctrl+Alt+V"
+                    }
+
+                    Item { width: 1; height: 4 }
+
+                    Text {
+                        text: "取消录音键"
+                        color: root.ink
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    SettingsHotkeyField {
+                        id: cancelHotkeyField
+                        text: settingsController.cancelHotkey
+                        placeholderText: "点击后按下 Esc、Backspace 或 Ctrl+Backspace"
+                        captureCancelKeys: true
                     }
                 }
             }
@@ -357,7 +373,8 @@ Rectangle {
                         primary: false
                         onActivated: {
                             if (settingsController.save(root.selectedTheme, keyField.text,
-                                                        recordingHotkeyField.text, settingsHotkeyField.text))
+                                                        recordingHotkeyField.text, settingsHotkeyField.text,
+                                                        cancelHotkeyField.text))
                                 keyField.text = ""
                         }
                     }
@@ -367,7 +384,8 @@ Rectangle {
                         primary: true
                         onActivated: {
                             if (settingsController.save(root.selectedTheme, keyField.text,
-                                                        recordingHotkeyField.text, settingsHotkeyField.text)) {
+                                                        recordingHotkeyField.text, settingsHotkeyField.text,
+                                                        cancelHotkeyField.text)) {
                                 keyField.text = ""
                                 settingsController.restartService()
                             }

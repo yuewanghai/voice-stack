@@ -20,6 +20,7 @@ private slots:
     void acceptsSingleModifierHotkey();
     void rejectsModifierOnlyConflict();
     void normalizesHotkeysAndWritesThem();
+    void acceptsInsertAndBackspaceCancel();
     void realtimeCaptureDefaultsOnAndPersists();
 };
 
@@ -64,7 +65,8 @@ void SettingsControllerTest::savesThemeAndKeyWithoutExposingKey()
     QVERIFY(controller.save(QStringLiteral("ribbon"),
                             QStringLiteral("sk-new-abcdefghij"),
                             QStringLiteral("F9"),
-                            QStringLiteral("Control+Alt+S")));
+                            QStringLiteral("Control+Alt+S"),
+                            QStringLiteral("Escape")));
     QCOMPARE(controller.theme(), QStringLiteral("ribbon"));
     QVERIFY(controller.apiKeyMasked().endsWith(QStringLiteral("ghij")));
 
@@ -101,7 +103,8 @@ void SettingsControllerTest::keepsKeyWhenFieldIsEmpty()
     QVERIFY(controller.save(QStringLiteral("classic"),
                             QString(),
                             QStringLiteral("F8"),
-                            QStringLiteral("Control+Alt+V")));
+                            QStringLiteral("Control+Alt+V"),
+                            QStringLiteral("Escape")));
 
     QFile env(tmp.path() + QStringLiteral("/voice-stack/voice-ui.env"));
     QVERIFY(env.open(QIODevice::ReadOnly));
@@ -118,19 +121,24 @@ void SettingsControllerTest::rejectsUnknownThemeAndBadHotkeys()
 
     SettingsController controller;
     QVERIFY(!controller.save(QStringLiteral("unknown"), QString(),
-                             QStringLiteral("F8"), QStringLiteral("Control+Alt+V")));
+                             QStringLiteral("F8"), QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("主题")));
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
-                             QStringLiteral("V"), QStringLiteral("Control+Alt+V")));
+                             QStringLiteral("V"), QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("Ctrl")));
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
-                             QStringLiteral("Shift+V"), QStringLiteral("Control+Alt+V")));
+                             QStringLiteral("Shift+V"), QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("Ctrl")));
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
-                             QStringLiteral("Escape"), QStringLiteral("Control+Alt+V")));
+                             QStringLiteral("Escape"), QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("Esc")));
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
-                             QStringLiteral("F8"), QStringLiteral("F8")));
+                             QStringLiteral("F8"), QStringLiteral("F8"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("相同")));
 }
 
@@ -144,7 +152,8 @@ void SettingsControllerTest::acceptsSingleModifierHotkey()
     SettingsController controller;
     QVERIFY(controller.save(QStringLiteral("classic"), QString(),
                             QStringLiteral("Ctrl"),
-                            QStringLiteral("F9")));
+                            QStringLiteral("F9"),
+                            QStringLiteral("Escape")));
     QCOMPARE(controller.recordingHotkey(), QStringLiteral("Control"));
     QCOMPARE(controller.settingsHotkey(), QStringLiteral("F9"));
 }
@@ -159,11 +168,13 @@ void SettingsControllerTest::rejectsModifierOnlyConflict()
     SettingsController controller;
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
                              QStringLiteral("Control"),
-                             QStringLiteral("Control+Alt+V")));
+                             QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("共用")));
     QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
                              QStringLiteral("F8"),
-                             QStringLiteral("Control")));
+                             QStringLiteral("Control"),
+                             QStringLiteral("Escape")));
     QVERIFY(controller.message().contains(QStringLiteral("设置快捷键")));
 }
 
@@ -178,7 +189,8 @@ void SettingsControllerTest::normalizesHotkeysAndWritesThem()
     QVERIFY(controller.save(QStringLiteral("classic"),
                             QString(),
                             QStringLiteral("Ctrl+Alt+Shift+V"),
-                            QStringLiteral("f9")));
+                            QStringLiteral("f9"),
+                            QStringLiteral("Escape")));
     QCOMPARE(controller.recordingHotkey(), QStringLiteral("Control+Alt+Shift+V"));
     QCOMPARE(controller.settingsHotkey(), QStringLiteral("F9"));
 
@@ -189,6 +201,37 @@ void SettingsControllerTest::normalizesHotkeysAndWritesThem()
              QStringLiteral("Control+Alt+Shift+V"));
     QCOMPARE(object.value(QStringLiteral("settings_hotkey")).toString(),
              QStringLiteral("F9"));
+}
+
+void SettingsControllerTest::acceptsInsertAndBackspaceCancel()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QCOMPARE(controller.cancelHotkey(), QStringLiteral("Escape"));
+    QVERIFY(controller.save(QStringLiteral("classic"), QString(),
+                            QStringLiteral("Insert"),
+                            QStringLiteral("Control+Alt+V"),
+                            QStringLiteral("Backspace")));
+    QCOMPARE(controller.recordingHotkey(), QStringLiteral("Insert"));
+    QCOMPARE(controller.cancelHotkey(), QStringLiteral("Backspace"));
+
+    QFile settings(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    const QJsonObject object = QJsonDocument::fromJson(settings.readAll()).object();
+    QCOMPARE(object.value(QStringLiteral("recording_hotkey")).toString(),
+             QStringLiteral("Insert"));
+    QCOMPARE(object.value(QStringLiteral("cancel_hotkey")).toString(),
+             QStringLiteral("Backspace"));
+
+    QVERIFY(!controller.save(QStringLiteral("classic"), QString(),
+                             QStringLiteral("Insert"),
+                             QStringLiteral("Control+Alt+V"),
+                             QStringLiteral("Insert")));
+    QVERIFY(controller.message().contains(QStringLiteral("取消键")));
 }
 
 void SettingsControllerTest::realtimeCaptureDefaultsOnAndPersists()
@@ -210,7 +253,8 @@ void SettingsControllerTest::realtimeCaptureDefaultsOnAndPersists()
 
     // 保存表单不能把采集策略字段冲掉。
     QVERIFY(controller.save(QStringLiteral("classic"), QString(),
-                            QStringLiteral("F8"), QStringLiteral("Control+Alt+V")));
+                            QStringLiteral("F8"), QStringLiteral("Control+Alt+V"),
+                            QStringLiteral("Escape")));
     QFile after(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
     QVERIFY(after.open(QIODevice::ReadOnly));
     const QJsonObject saved = QJsonDocument::fromJson(after.readAll()).object();

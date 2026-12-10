@@ -16,6 +16,7 @@
 namespace {
 const QString kDefaultRecordingHotkey = QStringLiteral("F8");
 const QString kDefaultSettingsHotkey = QStringLiteral("Control+Alt+V");
+const QString kDefaultCancelHotkey = QStringLiteral("Escape");
 
 bool isModifierOnlyHotkey(const QString &value)
 {
@@ -88,6 +89,7 @@ QString normalizeHotkey(const QString &input, QString *error)
         QStringLiteral("slash"), QStringLiteral("semicolon"), QStringLiteral("colon"),
         QStringLiteral("minus"), QStringLiteral("equal"), QStringLiteral("tab"),
         QStringLiteral("return"), QStringLiteral("backspace"),
+        QStringLiteral("insert"),
     };
     if (key.size() == 1 && key.at(0).unicode() < 128
         && key.at(0).isLetterOrNumber()) {
@@ -98,7 +100,8 @@ QString normalizeHotkey(const QString &input, QString *error)
                && QString::number(lowerKey.mid(1).toInt()) == lowerKey.mid(1)) {
         canonicalKey = QStringLiteral("F") + lowerKey.mid(1);
     } else if (namedKeys.contains(lowerKey)) {
-        canonicalKey = lowerKey;
+        canonicalKey = lowerKey == QLatin1String("insert") ? QStringLiteral("Insert")
+                                                           : lowerKey;
     } else {
         if (error)
             *error = QStringLiteral("不支持的按键：") + key;
@@ -108,10 +111,11 @@ QString normalizeHotkey(const QString &input, QString *error)
     const bool isFunctionKey = canonicalKey.startsWith(QLatin1Char('F'))
                                && canonicalKey.size() >= 2
                                && canonicalKey.mid(1).toInt() >= 1;
+    const bool isInsert = canonicalKey == QLatin1String("Insert");
     const bool hasStrongModifier = modifiers.contains(QStringLiteral("Control"))
                                    || modifiers.contains(QStringLiteral("Alt"))
                                    || modifiers.contains(QStringLiteral("Super"));
-    if (!hasStrongModifier && !isFunctionKey) {
+    if (!hasStrongModifier && !isFunctionKey && !isInsert) {
         if (error)
             *error = QStringLiteral("字母/数字快捷键必须包含 Ctrl、Alt 或 Super，或改用 F1–F24");
         return {};
@@ -125,6 +129,28 @@ QString normalizeHotkey(const QString &input, QString *error)
     }
     ordered.append(canonicalKey);
     return ordered.join(QLatin1Char('+'));
+}
+
+QString normalizeCancelHotkey(const QString &input, QString *error)
+{
+    const QString value = input.trimmed();
+    if (value.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("取消键不能为空");
+        return {};
+    }
+    const QString lower = value.toLower();
+    if (lower == QLatin1String("escape") || lower == QLatin1String("esc"))
+        return QStringLiteral("Escape");
+    if (lower == QLatin1String("backspace") || lower == QLatin1String("back"))
+        return QStringLiteral("Backspace");
+    if (lower == QLatin1String("control+backspace")
+        || lower == QLatin1String("ctrl+backspace")) {
+        return QStringLiteral("Control+Backspace");
+    }
+    if (error)
+        *error = QStringLiteral("取消键只支持 Esc、Backspace、Ctrl+Backspace");
+    return {};
 }
 
 QString configRoot()
@@ -262,6 +288,9 @@ void SettingsController::readSettings()
         object.value(QStringLiteral("settings_hotkey")).toString(), &error);
     if (!settings.isEmpty())
         m_settingsHotkey = settings;
+    const QString cancel = normalizeCancelHotkey(
+        object.value(QStringLiteral("cancel_hotkey")).toString(), &error);
+    m_cancelHotkey = cancel.isEmpty() ? kDefaultCancelHotkey : cancel;
 
     // 默认实时采集：只把音频留在本地 ring，按键后才上传/识别。
     m_realtimeCapture = object.value(QStringLiteral("realtime_capture")).toBool(true);
@@ -329,7 +358,8 @@ bool SettingsController::writeEnv(const QString &apiKey)
 
 bool SettingsController::writeSettings(const QString &theme,
                                        const QString &recordingHotkey,
-                                       const QString &settingsHotkey)
+                                       const QString &settingsHotkey,
+                                       const QString &cancelHotkey)
 {
     // 从现有对象出发，保留 realtime_capture 等不在本页表单里的字段。
     QJsonObject object;
@@ -342,6 +372,7 @@ bool SettingsController::writeSettings(const QString &theme,
     object.insert(QStringLiteral("theme"), theme);
     object.insert(QStringLiteral("recording_hotkey"), recordingHotkey);
     object.insert(QStringLiteral("settings_hotkey"), settingsHotkey);
+    object.insert(QStringLiteral("cancel_hotkey"), cancelHotkey);
     QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
     return writePrivateFile(settingsPath(),
                             QJsonDocument(object).toJson(QJsonDocument::Indented));
@@ -350,7 +381,8 @@ bool SettingsController::writeSettings(const QString &theme,
 bool SettingsController::save(const QString &theme,
                               const QString &apiKey,
                               const QString &recordingHotkey,
-                              const QString &settingsHotkey)
+                              const QString &settingsHotkey,
+                              const QString &cancelHotkey)
 {
     const QString normalizedTheme = theme.trimmed();
     if (normalizedTheme != QLatin1String("classic")
@@ -373,8 +405,19 @@ bool SettingsController::save(const QString &theme,
         setMessage(QStringLiteral("保存失败：设置快捷键 ") + hotkeyError);
         return false;
     }
+    const QString normalizedCancel =
+        normalizeCancelHotkey(cancelHotkey, &hotkeyError);
+    if (normalizedCancel.isEmpty()) {
+        setMessage(QStringLiteral("保存失败：取消键 ") + hotkeyError);
+        return false;
+    }
     if (normalizedRecording == normalizedSettings) {
         setMessage(QStringLiteral("保存失败：录音快捷键和设置快捷键不能相同"));
+        return false;
+    }
+    if (normalizedCancel == normalizedRecording
+        || normalizedCancel == normalizedSettings) {
+        setMessage(QStringLiteral("保存失败：取消键不能与录音或设置快捷键相同"));
         return false;
     }
     // 单个修饰键只用于录音。设置键若也只用 Ctrl/Alt，会在每次按修饰键时弹窗。
@@ -396,7 +439,8 @@ bool SettingsController::save(const QString &theme,
         return false;
     }
 
-    if (!writeSettings(normalizedTheme, normalizedRecording, normalizedSettings)) {
+    if (!writeSettings(normalizedTheme, normalizedRecording, normalizedSettings,
+                       normalizedCancel)) {
         setMessage(QStringLiteral("保存失败：无法写入 ") + settingsPath());
         return false;
     }
@@ -420,6 +464,7 @@ bool SettingsController::save(const QString &theme,
     m_keyStorage = storage;
     m_recordingHotkey = normalizedRecording;
     m_settingsHotkey = normalizedSettings;
+    m_cancelHotkey = normalizedCancel;
     updateMask();
     emit themeChanged();
     emit hotkeysChanged();
@@ -593,6 +638,8 @@ void SettingsController::setRealtimeCapture(bool enabled)
         object.insert(QStringLiteral("recording_hotkey"), m_recordingHotkey);
     if (object.value(QStringLiteral("settings_hotkey")).toString().isEmpty())
         object.insert(QStringLiteral("settings_hotkey"), m_settingsHotkey);
+    if (object.value(QStringLiteral("cancel_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("cancel_hotkey"), m_cancelHotkey);
     QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
     if (!writePrivateFile(settingsPath(),
                           QJsonDocument(object).toJson(QJsonDocument::Indented))) {

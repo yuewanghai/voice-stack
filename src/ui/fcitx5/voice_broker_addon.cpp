@@ -92,6 +92,21 @@ Key parseHotkey(const QString &value)
     return Key(value.toStdString());
 }
 
+Key parseCancelHotkey(const QString &value)
+{
+    const QString trimmed = value.trimmed();
+    const QString lower = trimmed.toLower();
+    if (lower == QLatin1String("backspace") || lower == QLatin1String("back"))
+        return Key(FcitxKey_BackSpace);
+    if (lower == QLatin1String("control+backspace")
+        || lower == QLatin1String("ctrl+backspace")) {
+        return Key(FcitxKey_BackSpace, fcitx::KeyState::Ctrl);
+    }
+    if (lower == QLatin1String("escape") || lower == QLatin1String("esc"))
+        return Key(FcitxKey_Escape);
+    return Key(trimmed.toStdString());
+}
+
 bool keyMatches(const Key &event, const Key &configured)
 {
     if (!configured.isValid())
@@ -173,6 +188,7 @@ private:
         QFile file(root + QStringLiteral("/voice-stack/settings.json"));
         QString recording = QStringLiteral("F8");
         QString settings = QStringLiteral("Control+Alt+V");
+        QString cancel = QStringLiteral("Escape");
         if (file.open(QIODevice::ReadOnly)) {
             const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
             if (doc.isObject()) {
@@ -184,6 +200,10 @@ private:
                     object.value(QStringLiteral("settings_hotkey")).toString();
                 if (!settingsValue.isEmpty())
                     settings = settingsValue;
+                const QString cancelValue =
+                    object.value(QStringLiteral("cancel_hotkey")).toString();
+                if (!cancelValue.isEmpty())
+                    cancel = cancelValue;
             }
         }
 
@@ -203,11 +223,21 @@ private:
             settingsKey = fcitx::Key();
             FCITX_WARN() << "voicebroker: recording/settings hotkey collide; settings hotkey disabled";
         }
+        fcitx::Key cancelKey = parseCancelHotkey(cancel);
+        if (!cancelKey.isValid())
+            cancelKey = fcitx::Key(FcitxKey_Escape);
+        if (cancelKey.normalize() == recordingKey.normalize()
+            || cancelKey.normalize() == settingsKey.normalize()) {
+            cancelKey = fcitx::Key(FcitxKey_Escape);
+            FCITX_WARN() << "voicebroker: cancel hotkey collides; fallback to Escape";
+        }
         m_recordingKey = recordingKey.normalize();
         m_settingsKey = settingsKey.normalize();
+        m_cancelKey = cancelKey.normalize();
         FCITX_INFO() << "voicebroker: hotkeys"
                      << m_recordingKey.toString().c_str()
-                     << m_settingsKey.toString().c_str();
+                     << m_settingsKey.toString().c_str()
+                     << m_cancelKey.toString().c_str();
     }
 
     void connectToUi()
@@ -316,7 +346,7 @@ private:
         m_keyHeld = false;
         m_modifierRecording = false;
         m_settingsKeyHeld = false;
-        m_escConsumed = false;
+        m_cancelConsumed = false;
     }
 
     void readFromUi()
@@ -583,13 +613,13 @@ private:
             }
             return;
         }
-        // Esc 只在录音会话活跃时被拦截。空闲时 Esc 必须原样交给应用，
-        // 否则会把编辑器/浏览器的正常 Esc 抢掉。
-        if (key.sym() == FcitxKey_Escape) {
-            if (m_escConsumed) {
+        // 取消键只在录音会话活跃时被拦截。空闲时 Esc/Backspace 必须原样
+        // 交给应用，否则会把编辑器/浏览器的正常 Esc、删除键抢掉。
+        if (m_cancelKey.isValid() && keyMatches(key, m_cancelKey)) {
+            if (m_cancelConsumed) {
                 keyEvent.filterAndAccept();
                 if (keyEvent.isRelease()) {
-                    m_escConsumed = false;
+                    m_cancelConsumed = false;
                 }
                 return;
             }
@@ -599,9 +629,10 @@ private:
             if (!m_pressed || !m_connected) {
                 return;
             }
-            m_escConsumed = true;
+            m_cancelConsumed = true;
             keyEvent.filterAndAccept();
-            FCITX_INFO() << "voicebroker: Esc cancel";
+            FCITX_INFO() << "voicebroker: cancel key"
+                         << m_cancelKey.toString().c_str();
             sendCancel();
             return;
         }
@@ -814,7 +845,7 @@ private:
                 m_releaseTimer.reset();
                 m_keyHeld = false;
                 m_modifierRecording = false;
-                m_escConsumed = false;
+                m_cancelConsumed = false;
                 if (!m_pressed) {
                     return false;
                 }
@@ -948,8 +979,9 @@ private:
     quint64 m_modifierPressedMonoMs = 0;
     fcitx::Key m_recordingKey{FcitxKey_F8};
     fcitx::Key m_settingsKey;
-    // 当前 Esc 按键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
-    bool m_escConsumed = false;
+    fcitx::Key m_cancelKey{FcitxKey_Escape};
+    // 当前取消键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
+    bool m_cancelConsumed = false;
     quint64 m_pressEventMonoMs = 0;
     QByteArray m_buffer;
 

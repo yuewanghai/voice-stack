@@ -15,6 +15,7 @@ class SettingsController : public QObject
     Q_PROPERTY(bool hasKey READ hasKey NOTIFY keyChanged)
     Q_PROPERTY(QString recordingHotkey READ recordingHotkey NOTIFY hotkeysChanged)
     Q_PROPERTY(QString settingsHotkey READ settingsHotkey NOTIFY hotkeysChanged)
+    Q_PROPERTY(QString cancelHotkey READ cancelHotkey NOTIFY hotkeysChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
@@ -41,6 +42,7 @@ public:
 
     QString recordingHotkey() const { return m_recordingHotkey; }
     QString settingsHotkey() const { return m_settingsHotkey; }
+    QString cancelHotkey() const { return m_cancelHotkey; }
 
     QString statusText() const { return m_statusText; }
     QString message() const { return m_message; }
@@ -56,7 +58,8 @@ public:
     Q_INVOKABLE bool save(const QString &theme,
                           const QString &apiKey,
                           const QString &recordingHotkey,
-                          const QString &settingsHotkey);
+                          const QString &settingsHotkey,
+                          const QString &cancelHotkey);
     Q_INVOKABLE void checkStatus();
     Q_INVOKABLE void restartService();
     Q_INVOKABLE void setAutostartEnabled(bool enabled);
@@ -80,7 +83,8 @@ private:
     void readSettings();
     bool writeSettings(const QString &theme,
                        const QString &recordingHotkey,
-                       const QString &settingsHotkey);
+                       const QString &settingsHotkey,
+                       const QString &cancelHotkey);
     void readEnv();
     bool writeEnv(const QString &apiKey);
     void updateMask();
@@ -98,6 +102,7 @@ private:
     bool m_hasKey = false;
     QString m_recordingHotkey = QStringLiteral("F8");
     QString m_settingsHotkey = QStringLiteral("Control+Alt+V");
+    QString m_cancelHotkey = QStringLiteral("Escape");
     QString m_statusText;
     QString m_message;
     bool m_busy = false;

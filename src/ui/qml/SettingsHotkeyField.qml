@@ -8,6 +8,8 @@ Rectangle {
     property string text: ""
     property string placeholderText: "点击后按下快捷键"
     property var heldModifiers: []
+    // 取消键字段需要把 Esc / Backspace 本身录成值，而不是当作“清空/退出”。
+    property bool captureCancelKeys: false
 
     width: parent ? parent.width : 400
     height: 46
@@ -53,6 +55,7 @@ Rectangle {
         case Qt.Key_Tab: return "Tab"
         case Qt.Key_Return:
         case Qt.Key_Enter: return "Return"
+        case Qt.Key_Insert: return "Insert"
         default: return ""
         }
     }
@@ -73,6 +76,22 @@ Rectangle {
     }
 
     Keys.onPressed: (event) => {
+        if (root.captureCancelKeys) {
+            if (event.key === Qt.Key_Escape) {
+                root.text = "Escape"
+                root.heldModifiers = []
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Backspace) {
+                const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+                    || root.heldModifiers.indexOf("Control") >= 0
+                root.text = ctrl ? "Control+Backspace" : "Backspace"
+                root.heldModifiers = []
+                event.accepted = true
+                return
+            }
+        }
         if (event.key === Qt.Key_Escape) {
             root.focus = false
             event.accepted = true

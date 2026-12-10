@@ -1,3 +1,21 @@
+voice-stack (5.0.0~alpha5-1) unstable; urgency=medium
+
+  * 录音热键支持 Insert，并允许在设置页把取消键改为 Backspace 或 Ctrl+Backspace。
+  * 取消键只在录音/收尾会话中动态拦截；空闲时 Backspace 原样交给应用。
+  * 设置页新增取消键录制字段，保存到 settings.json 的 cancel_hotkey。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 10:30:00 +0800
+
+voice-stack (5.0.0~alpha4-1) unstable; urgency=medium
+
+  * 补 PTT 会话分段 trace：press/release 收发时延、first_partial、
+    first_streaming、delivery_sent/ack 与 session_end 汇总。
+  * WSS 握手后设置 TCP_NODELAY，覆盖 plain/rustls 两条路径。
+  * 新增 ASR 服务端能力探针，验证压缩协商、上行帧长与 partial 节奏。
+  * voice_perf_suite 显式关闭 permessage-deflate，匹配产品链路。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Wed, 09 Dec 2026 19:10:00 +0800
+
 voice-stack (5.0.0~alpha3-1) unstable; urgency=medium
 
   * 修复过期敏感票据绕过开麦门禁；票据每次按下续租，commit 侧补过期兜底。
