@@ -165,6 +165,46 @@ Rectangle {
             }
 
             SettingsCard {
+                heading: "句间拼接"
+                hint: "同一段口述里出现多个识别句时，用哪种方式连接。换行适合文档，空格适合聊天，句号适合正式文本。"
+
+                Column {
+                    width: parent.width
+                    spacing: 10
+
+                    Row {
+                        spacing: 10
+
+                        SettingsButton {
+                            label: "换行"
+                            primary: settingsController.sentenceSeparator === "newline"
+                            onActivated: settingsController.setSentenceSeparator("newline")
+                        }
+
+                        SettingsButton {
+                            label: "空格"
+                            primary: settingsController.sentenceSeparator === "space"
+                            onActivated: settingsController.setSentenceSeparator("space")
+                        }
+
+                        SettingsButton {
+                            label: "句号"
+                            primary: settingsController.sentenceSeparator === "period"
+                            onActivated: settingsController.setSentenceSeparator("period")
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "当前：" + (settingsController.sentenceSeparator === "space" ? "空格"
+                                         : settingsController.sentenceSeparator === "period" ? "句号" : "换行")
+                        color: root.muted
+                        font.pixelSize: 11
+                    }
+                }
+            }
+
+            SettingsCard {
                 heading: "语音服务"
                 hint: "内置唯一识别模型，不提供 Endpoint 编辑。API Key 优先保存在系统密钥环；密钥环不可用时回退到权限 0600 的本地文件。"
 

@@ -238,16 +238,16 @@ private slots:
     void pressDuringFinalizingWaitsForDelivery();
     void pressDuringFinalizingKeepsOldTarget();
     void dualHandleOverlapsBeforeOldFinal();
-    void resumeWithinGraceKeepsSameSession();
-    void pressAtGraceBoundarySplits();
+    void immediateRepressStartsSecondSession();
+    void immediateRepressSplitsAndOverlaps();
     void splitSkipsEndNowWhenOldCaptureAlreadyEnded();
     void rapidShortPressIsDiscarded();
     void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
     void focusOutStaleTicketDoesNotCancelNewSession();
-    void cancelDuringTailGraceDoesNotResume();
+    void cancelDuringFinalizingDoesNotRestart();
     void cancelIgnoresLateFinishingSnapshot();
-    void delayedReleaseSkipsExpiredGrace();
+    void delayedReleaseStillUsesFullTail();
     void splitFallbackKeepsRapidMode();
     void provisionalNoVoiceSkipsRunTask();
     void provisionalVoiceCommitsFromOnset();
@@ -312,7 +312,7 @@ void UiContractTest::beginAndStopOrder()
     const QStringList calls = m_backend->calls();
     const int captureBegin = calls.indexOf(QStringLiteral("capture_begin"));
     const int dispatchStart = calls.indexOf(QStringLiteral("dispatch_start"));
-    const int captureEnd = calls.indexOf(QStringLiteral("capture_end_tail_196"));
+    const int captureEnd = calls.indexOf(QStringLiteral("capture_end_tail_256"));
     const int dispatchStop = calls.indexOf(QStringLiteral("dispatch_stop"));
 
     QVERIFY(captureBegin >= 0);
@@ -330,7 +330,7 @@ void UiContractTest::shortPressStopsWithoutWaitingLease()
 
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     const QStringList calls = m_backend->calls();
-    QVERIFY(calls.contains(QStringLiteral("capture_end_tail_196")));
+    QVERIFY(calls.contains(QStringLiteral("capture_end_tail_256")));
     QVERIFY(calls.contains(QStringLiteral("dispatch_stop")));
 }
 
@@ -536,18 +536,19 @@ void UiContractTest::pressDuringFinalizingRestartsAfterFinal()
     m_controller->onHotkeyReleased();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
-    // 松开后已超过 60 ms 去抖窗口，第二次按下落在 Finalizing。
+    // 已超过 addon 的自动重复确认窗，第二次按下落在 Finalizing。
     // 这次按键不能被丢弃；旧任务 final/交付完成后应自动开下一段。
     QTest::qWait(80);
     m_controller->onHotkeyPressed();
     QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
-    // 预开采集必须在旧任务 final 之前发生，第二段开头才不会丢。
-    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
+    // 采集流常开、ring 继续写；第二段等 ready slot 后直接用 release 精确 pre 起会话，
+    // 不再在 press 点 prearm 把读指针推到 press。
+    QVERIFY(!m_backend->calls().contains(QStringLiteral("capture_arm")));
 
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
-    QCOMPARE(m_backend->calls().count(QStringLiteral("capture_begin")), 1);
+    QCOMPARE(m_backend->calls().count(QStringLiteral("capture_begin")), 2);
     QCOMPARE(m_delivery->deliverCalls(), 1);
 }
 
@@ -563,7 +564,7 @@ void UiContractTest::releaseDuringFinalizingDoesNotStart()
     m_controller->onHotkeyReleased();
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
-    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_arm")));
+    QVERIFY(!m_backend->calls().contains(QStringLiteral("capture_arm")));
     QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end_now")));
 }
 
@@ -662,9 +663,7 @@ void UiContractTest::dualHandleOverlapsBeforeOldFinal()
     controller.onHotkeyReleased();
     QTRY_COMPARE(controller.state(), QStringLiteral("Finalizing"));
 
-    // 新窗口在旧 final 之前按下：双句柄应直接进入 Recording，而不是停在 Finalizing。
-    // 必须等过 G，否则这次按下属于同一段的续接，不应切槽。
-    QTest::qWait(80);
+    // 新窗口在旧 final 之前按下：不再有 G 观察窗，双句柄应立即切槽。
     controller.setMockTarget(QStringLiteral("new-editor"), false, 60000);
     controller.onHotkeyPressed();
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
@@ -681,26 +680,25 @@ void UiContractTest::dualHandleOverlapsBeforeOldFinal()
     QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
 }
 
-void UiContractTest::resumeWithinGraceKeepsSameSession()
+void UiContractTest::immediateRepressStartsSecondSession()
 {
     m_controller->onHotkeyPressedAt(500);
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
     m_controller->onHotkeyReleasedAt(1000);
     QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
 
-    // G=60ms，1050 仍在续接窗口内：不结束旧 ASR，不新建会话。
+    // 松键后立刻再按：不再续接同一句，旧段在 press 点收尾，新段直接开。
     m_controller->onHotkeyPressedAt(1050);
-    QCOMPARE(m_controller->state(), QStringLiteral("Recording"));
-    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
-    QVERIFY(!m_backend->calls().contains(QStringLiteral("capture_end_tail_196")));
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end_tail_256")));
 
     m_controller->onHotkeyReleasedAt(1300);
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
-    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 1);
-    QCOMPARE(m_delivery->deliverCalls(), 1);
+    QCOMPARE(m_delivery->deliverCalls(), 2);
 }
 
-void UiContractTest::pressAtGraceBoundarySplits()
+void UiContractTest::immediateRepressSplitsAndOverlaps()
 {
     OverlapBackend backend;
     MockTextDelivery delivery;
@@ -713,7 +711,7 @@ void UiContractTest::pressAtGraceBoundarySplits()
     controller.onHotkeyReleasedAt(1000);
     QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
 
-    // dt==G：边界按切分处理，旧段在 press 点收尾，新段 rapid 接管。
+    // 松键 60 ms 后再按，仍在 tail 窗口内：旧段立即在 press 点收尾，新段接管。
     controller.onHotkeyPressedAt(1060);
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
     QVERIFY(backend.calls.contains(QStringLiteral("end_now")));
@@ -733,10 +731,7 @@ void UiContractTest::splitSkipsEndNowWhenOldCaptureAlreadyEnded()
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
     controller.onHotkeyReleasedAt(1000);
     QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
-    // 让 G 定时器真正跑完并发出收尾；m_endInstant 让旧段立即结束。
-    QTest::qWait(80);
-
-    // G 已过、旧段已实际结束：旧段不再补 end_now，但仍应开新 rapid 会话。
+    // m_endInstant 让旧段在 release 时立即结束；再按不补 end_now，但仍开新 rapid 会话。
     controller.onHotkeyPressedAt(1080);
     QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
     QVERIFY(!backend.calls.contains(QStringLiteral("end_now")));
@@ -833,7 +828,7 @@ void UiContractTest::focusOutStaleTicketDoesNotCancelNewSession()
     QCOMPARE(m_delivery->deliverCalls(), 2);
 }
 
-void UiContractTest::cancelDuringTailGraceDoesNotResume()
+void UiContractTest::cancelDuringFinalizingDoesNotRestart()
 {
     const quint64 releaseAt = monoNow();
     m_controller->onHotkeyPressedAt(releaseAt - 120);
@@ -845,7 +840,7 @@ void UiContractTest::cancelDuringTailGraceDoesNotResume()
     m_controller->onFocusOut();
     QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
 
-    // G 窗口已经因为 focus_out 结束：这次按下必须排队等 cancel 完成，
+    // 收尾中 focus_out 进入 Cancelling：这次按下必须排队等 cancel 完成，
     // 不能把 UI 直接拉回 Recording 去续一个已经 cancel 的后端。
     m_controller->onHotkeyPressedAt(releaseAt + 30);
     QCOMPARE(m_controller->state(), QStringLiteral("Cancelling"));
@@ -874,28 +869,20 @@ void UiContractTest::cancelIgnoresLateFinishingSnapshot()
     QCOMPARE(m_delivery->deliverCalls(), 0);
 }
 
-void UiContractTest::delayedReleaseSkipsExpiredGrace()
+void UiContractTest::delayedReleaseStillUsesFullTail()
 {
     const quint64 releaseAt = monoNow() - 80;
     m_controller->onHotkeyPressedAt(releaseAt - 400);
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
 
-    // release 消息晚到 80 ms：G=60 已经过去，不能再额外等一个完整 G。
+    // 没有 G 之后，release 消息晚到只影响状态切换，tail 仍按完整 256 ms 收尾。
     m_controller->onHotkeyReleasedAt(releaseAt);
     QCOMPARE(m_controller->state(), QStringLiteral("Finalizing"));
-    bool sawTail = false;
-    for (const QString &call : m_backend->calls()) {
-        if (call.startsWith(QStringLiteral("capture_end_tail_"))) {
-            sawTail = true;
-            QVERIFY(call != QStringLiteral("capture_end_tail_196"));
-        }
-    }
-    QVERIFY(sawTail);
+    QVERIFY(m_backend->calls().contains(QStringLiteral("capture_end_tail_256")));
 
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QCOMPARE(m_delivery->deliverCalls(), 1);
 }
-
 
 void UiContractTest::splitFallbackKeepsRapidMode()
 {

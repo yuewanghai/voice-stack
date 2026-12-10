@@ -33,4 +33,11 @@ if [[ ! -x "$UI_BIN" ]]; then
     UI_BIN="$SELF_DIR/voice-ui"
 fi
 
+# Silero VAD 需要 ORT API 22。包内自带 1.22.1；显式指定，避免 ort
+# 按默认库名加载到系统的 1.21 后静默回退能量门。
+ORT_LIB="$SELF_DIR/../lib/voice-stack/libonnxruntime.so.1.22.1"
+if [[ -f "$ORT_LIB" ]]; then
+    export ORT_DYLIB_PATH="$ORT_LIB"
+fi
+
 exec "$UI_BIN" --real --broker "$@"

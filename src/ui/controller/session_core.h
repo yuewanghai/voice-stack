@@ -15,7 +15,7 @@
 
 namespace voice::ui {
 
-class DeferredDeliveryQueue;
+class OrderedDeliveryQueue;
 
 /**
  * 一个会话的完整 UI 状态快照。
@@ -100,7 +100,6 @@ private slots:
     void onUiTick();
     void onLeaseTick();
     void onFinalizeTimeout();
-    void onResumeTimeout();
     void onArmingTimeout();
     void onCancelTimeout();
     void onLevelTick();
@@ -125,8 +124,8 @@ private:
     void applySnapshot(const SnapshotFrame &frame);
     void finishSession();
     void deliverFinal();
-    void handleDelivery(const DeliveryResult &result);
-    void onDeferredFinal(int slot, const QString &text);
+    void handleDelivery(quint64 seq, const DeliveryResult &result);
+    void onOrderedDeferredFinal(int slot, const QString &text);
     void clearDeferred();
     void invalidateTarget();
     void publishUiState();
@@ -154,7 +153,7 @@ private:
     QTimer m_levelTimer;
     QTimer m_leaseTimer;
     QTimer m_finalizeTimer;
-    QTimer m_resumeTimer;
+    QTimer m_splitWaitTimer;
     QTimer m_armingTimer;
     QTimer m_cancelTimer;
     // provisional 能量门：按下后等第一个有效能量帧，检测到才 dispatch(run-task)。
@@ -163,27 +162,33 @@ private:
     void settleAndMaybeRestart();
     void clearRestartPending();
 
+    enum class PendingStart {
+        None,
+        AfterCancel,
+        AfterFinal,
+        SplitWaitSlot,
+        AfterError,
+    };
+
     SnapshotTextAccumulator m_snapshotText;
+    QString m_sentenceSeparator = QStringLiteral("newline");
     bool m_finished = false;
     bool m_sessionActive = false;
-    bool m_restartPending = false;
-    bool m_restartReleased = false;
-    qint64 m_restartPressedMonoMs = 0;
+    PendingStart m_pendingStart = PendingStart::None;
+    bool m_pendingReleased = false;
     bool m_keyDown = false;
     bool m_prearmEnabled = true;
     bool m_deliveryInFlight = false;
-    bool m_tailGraceActive = false;
     bool m_endStarted = false;
-    bool m_splitPending = false;
-    bool m_splitReleased = false;
-    qint64 m_splitPressedMonoMs = 0;
     bool m_rapidSession = false;
-    bool m_rapidPendingStart = false;
     bool m_shortDiscard = false;
+    // 快速重按第二段的精确 pre-roll（press-release）；0 表示从 press 开始。
+    int m_splitPrerollMs = 0;
     qint64 m_releaseEventMonoMs = 0;
     qint64 m_sessionPressMonoMs = 0;
     qint64 m_currentPressMonoMs = 0;
-    int m_resumeWindowMs = 0;
+    quint64 m_deliverySeq = 0;
+    QHash<int, quint64> m_slotSessionSeq;
 
     bool m_provisionalActive = false;
     bool m_provisionalHadVoice = false;
@@ -212,7 +217,7 @@ private:
     qint64 m_traceDeliverySentMonoMs = 0;
     int m_tracePartialUpdates = 0;
 
-    std::unique_ptr<DeferredDeliveryQueue> m_deferred;
+    std::unique_ptr<OrderedDeliveryQueue> m_ordered;
     bool m_shutdown = false;
 };
 

@@ -31,6 +31,20 @@ public:
      */
     virtual int beginSessionRapid() { return beginSession(); }
     /**
+     * 快速重按第二段：显式指定 pre-roll 毫秒数，切点由 release/press 事件决定。
+     * 默认退回 beginSessionRapid()，不支持精确 pre-roll 的后端仍可工作。
+     */
+    /**
+     * 上一次收尾真正 flush 的终点到当前写位置的毫秒数。
+     * 旧段已经在 tail 窗口内提前结束时，新段要用这个边界，不能退回 release。
+     */
+    virtual int lastEndPrerollMs() const { return 0; }
+
+    virtual int beginSessionRapidAt(int prerollMs) {
+        Q_UNUSED(prerollMs);
+        return beginSessionRapid();
+    }
+    /**
      * 预开采集但不启动 ASR 任务：用于 Finalizing 期间第二次按下。
      * 音频先留在 capture ring，等旧会话收尾后再 dispatch(start)。
      * 默认空实现，Mock/真实后端可覆盖。
@@ -45,6 +59,14 @@ public:
      */
     virtual bool supportsProvisional() const { return false; }
     virtual int beginProvisional() { return beginSession(); }
+    /**
+     * 快速重按第二段的 provisional：按 release/press 的精确 pre-roll 开采集，
+     * 等第一个有效语音帧再提交。默认退回 beginProvisional()。
+     */
+    virtual int beginProvisionalAt(int prerollMs) {
+        Q_UNUSED(prerollMs);
+        return beginProvisional();
+    }
     /**
      * 首个有效能量帧出现后提交：后端应先把读指针裁到能量起点，再 dispatch(start)。
      * 默认无操作；旧后端在 beginProvisional 时已经启动任务，不需要补提交。

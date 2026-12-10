@@ -40,8 +40,8 @@ add_library(voice_ui_core STATIC
     controller/mock_text_delivery.cpp
     controller/session_snapshot.h
     controller/session_snapshot.cpp
-    controller/deferred_delivery_queue.h
-    controller/deferred_delivery_queue.cpp
+    controller/ordered_delivery_queue.h
+    controller/ordered_delivery_queue.cpp
     controller/session_core.h
     controller/session_core.cpp
     controller/session_core_delivery.cpp
@@ -193,9 +193,9 @@ add_executable(voice-ui-control-thread-tests tests/control_thread_test.cpp)
 target_link_libraries(voice-ui-control-thread-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-control-thread-tests COMMAND voice-ui-control-thread-tests)
 
-add_executable(voice-ui-deferred-queue-tests tests/deferred_delivery_queue_test.cpp)
-target_link_libraries(voice-ui-deferred-queue-tests PRIVATE voice_ui_core Qt6::Test)
-add_test(NAME voice-ui-deferred-queue-tests COMMAND voice-ui-deferred-queue-tests)
+add_executable(voice-ui-ordered-delivery-tests tests/ordered_delivery_queue_test.cpp)
+target_link_libraries(voice-ui-ordered-delivery-tests PRIVATE voice_ui_core Qt6::Test)
+add_test(NAME voice-ui-ordered-delivery-tests COMMAND voice-ui-ordered-delivery-tests)
 
 add_executable(voice-ui-delivery-router-tests tests/router_text_delivery_test.cpp)
 target_link_libraries(voice-ui-delivery-router-tests PRIVATE

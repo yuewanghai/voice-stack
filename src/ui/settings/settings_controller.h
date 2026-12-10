@@ -22,6 +22,7 @@ class SettingsController : public QObject
     Q_PROPERTY(bool autostartEnabled READ autostartEnabled NOTIFY systemTogglesChanged)
     Q_PROPERTY(bool watchdogEnabled READ watchdogEnabled NOTIFY systemTogglesChanged)
     Q_PROPERTY(bool realtimeCapture READ realtimeCapture NOTIFY realtimeCaptureChanged)
+    Q_PROPERTY(QString sentenceSeparator READ sentenceSeparator NOTIFY sentenceSeparatorChanged)
     Q_PROPERTY(QString keyStorageLabel READ keyStorageLabel NOTIFY keyChanged)
     Q_PROPERTY(QString modelName READ modelName CONSTANT)
     Q_PROPERTY(QString modelUrl READ modelUrl CONSTANT)
@@ -50,6 +51,7 @@ public:
     bool autostartEnabled() const { return m_autostartEnabled; }
     bool watchdogEnabled() const { return m_watchdogEnabled; }
     bool realtimeCapture() const { return m_realtimeCapture; }
+    QString sentenceSeparator() const { return m_sentenceSeparator; }
 
     QString configPath() const;
     QString settingsPath() const;
@@ -65,6 +67,7 @@ public:
     Q_INVOKABLE void setAutostartEnabled(bool enabled);
     Q_INVOKABLE void setWatchdogEnabled(bool enabled);
     Q_INVOKABLE void setRealtimeCapture(bool enabled);
+    Q_INVOKABLE void setSentenceSeparator(const QString &separator);
 
 signals:
     void themeChanged();
@@ -75,6 +78,7 @@ signals:
     void busyChanged();
     void systemTogglesChanged();
     void realtimeCaptureChanged();
+    void sentenceSeparatorChanged();
 
 private:
     void setMessage(const QString &message);
@@ -109,6 +113,7 @@ private:
     bool m_autostartEnabled = true;
     bool m_watchdogEnabled = true;
     bool m_realtimeCapture = true;
+    QString m_sentenceSeparator = QStringLiteral("newline");
 
     QProcess m_statusProcess;
 };

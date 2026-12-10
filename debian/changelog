@@ -1,3 +1,83 @@
+voice-stack (5.0.0~alpha12-1) unstable; urgency=medium
+
+  * 随包携带 ONNX Runtime 1.22.1，并在启动脚本设置 ORT_DYLIB_PATH；修复
+    Silero VAD 因系统 1.21 只提供 API 21 而静默回退能量门的问题。
+  * 采集流在 begin 时检测默认源变化；用户在两次按键之间切换麦克风后，
+    下一次按键自动重开流，不再继续钉在旧设备。
+  * 所有 voice-probe 事件增加 mono_ms，并新增 session_begin_return；首字
+    延迟可按 press → begin → dispatch → first_partial 分段统计。
+  * 新增句间拼接设置：换行 / 空格 / 句号；设置页可改，默认仍为换行。
+  * 回归：ctest 14/14，Rust capture 31 + 4 ignored 通过；VAD 在 1.22.1
+    下实际加载测试通过。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Fri, 11 Dec 2026 02:20:00 +0800
+
+voice-stack (5.0.0~alpha11-1) unstable; urgency=medium
+
+  * 修复 provisional 新会话复用同一 ASR 槽时未清空槽位文本：上一轮甚至前几轮
+    committed_tail 会累积到 m_text[slot]，下一段 deferredFinal 把旧句重新交付，
+    表现为新句前面又出现上一句。
+  * pre-roll 回捞增加“上次收尾终点”硬边界，避免跨过上一段 flush 点把旧尾音
+    重新送进新任务。
+  * 其余 release 对齐切点、精确 pre-roll、自适应 tail 行为不变。
+  * 回归：ctest 14/14，Rust capture 30+8 通过。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 22:05:00 +0800
+
+voice-stack (5.0.0~alpha10-1) unstable; urgency=medium
+
+  * 补充旧段在 tail 窗口内提前结束的边界：记录上次收尾实际 flush 的写位置，
+    新段从该终点接着走，不再从 release 重捞已经进了旧 ASR 的音频，避免
+    第二段首字重复。
+  * 保留 alpha9 的 release 对齐切点、精确 pre-roll 和正常结束自适应收尾。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 21:35:00 +0800
+
+voice-stack (5.0.0~alpha9-1) unstable; urgency=medium
+
+  * 松键后的快速重按改为 release 对齐切点：旧段不再实时喂 release→press
+    的音频，tail 先留在 ring；tail 未到期就重按时，旧段 flush 到 release，
+    新段从 release 精确回捞，避免第二段首字重复或被吞。
+  * 新增精确 pre-roll 采集接口（不做 64 ms 网格对齐与语音门控裁切），
+    provisional 路径同步支持，并允许语音起点回退到 release。
+  * 正常结束仍保留自适应收尾：tail 下限之后没有新的有效语音就提前 flush，
+    不再固定等满 256 ms。
+  * 删除切分 fallback 里的 press 点 prearm，避免读指针被推到 press 而绕开
+    release 锚点；句柄池未就绪时由 ring 继续缓存，ready 后再精确起会话。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 21:20:00 +0800
+
+voice-stack (5.0.0~alpha8-1) unstable; urgency=medium
+
+  * 修复录音中按 Esc 取消后，松键不清理 m_keyHeld，导致下一次按录音键被
+    当成长按重复吞掉、表现为“取消一次后不能再开始”的问题。
+  * 取消/失焦/敏感框路径仍保留物理键按住状态，但 release 到达时按当前
+    press serial 清除 m_keyHeld，避免影响后续新会话。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 20:35:00 +0800
+
+voice-stack (5.0.0~alpha7-1) unstable; urgency=medium
+
+  * Fcitx5 addon 改为按 X11 物理按键状态和服务器时间戳区分真实松键与自动
+    重复：真实松键立即上报，不再固定等待 60 ms；30 ms 以上的快速再按可以
+    稳定切出新 session。
+  * DEB 升级时在可识别桌面用户的情况下重启 fcitx5 与 voice-stack-ui，
+    避免新 addon 已落盘但旧进程仍持有旧 inode。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 19:35:00 +0800
+
+voice-stack (5.0.0~alpha6-1) unstable; urgency=medium
+
+  * 修复 Fcitx5 addon 在旧 final 提交时清掉当前按键状态，导致松键丢失、
+    快速重按被并进上一段的问题。
+  * final 交付改为按 session seq 单写者队列；所有 commit 严格按会话开始顺序
+    提交，旧 final 不再越过新 final。
+  * 去掉松键后的 60 ms G 续接窗口；快速再按一律在 press 点切分旧段并切到
+    下一个 ABC 句柄。
+  * 补充有序交付、热备目标恢复与无 G 切分的契约测试。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 10 Dec 2026 16:20:00 +0800
+
 voice-stack (5.0.0~alpha5-1) unstable; urgency=medium
 
   * 录音热键支持 Insert，并允许在设置页把取消键改为 Backspace 或 Ctrl+Backspace。

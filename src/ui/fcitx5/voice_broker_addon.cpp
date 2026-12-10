@@ -63,9 +63,13 @@ using fcitx::TrackableObjectReference;
 constexpr int kReconnectDelayUs = 1000 * 1000;
 // Controller 的硬上限是 300 s；ticket 多留 30 s，避免长口述在 commit 前刚好过期。
 constexpr int kTicketTtlSeconds = 330;
-// X11 自动重复会成对发送 release+press。延迟 60 ms 再向 UI 宣告松键，
-// 若期间收到 press，则判定为自动重复并取消这次 release。
-constexpr int kReleaseDelayMs = 60;
+// X11 自动重复会成对发送 release+press。真实松键在 XQueryKeymap 里按键已经
+// 抬起，可以立即上报；只有“物理键仍按下”的 release 才可能是自动重复，需要
+// 等下一次 press 的服务器时间戳确认。确认窗口必须大于常见自动重复间隔。
+constexpr int kAutoRepeatConfirmMs = 45;
+// 自动重复的 release→press 间隔通常是 1–5 ms；超过这个值就视为用户真的
+// 松开后又按了一次，必须切成两个 session。
+constexpr int kRepeatPressMaxGapMs = 15;
 // 单修饰键录音不能按下即触发：先观察 250 ms，期间出现任何其他键就判定为
 // 普通快捷键（Ctrl+C、Alt+Tab），取消录音意图且不吞键。
 constexpr int kModifierHoldMs = 300;
@@ -344,6 +348,7 @@ private:
         m_helloAck = false;
         m_pressed = false;
         m_keyHeld = false;
+        m_activePressSerial = 0;
         m_modifierRecording = false;
         m_settingsKeyHeld = false;
         m_cancelConsumed = false;
@@ -483,7 +488,10 @@ private:
             outcome = QStringLiteral("Inserted");
             detail = QStringLiteral("已插入");
             FCITX_INFO() << "voicebroker: committed" << text.size() << "chars";
-            m_pressed = false;
+            // commit 只结束“这一段文本的交付”，不结束“当前按键仍被按住”。
+            // 旧会话的 deferred final 可能在新一轮 press 期间到达；如果这里清
+            // m_pressed，当前 press 的 release 会被 scheduleRelease 静默丢掉，
+            // UI 就会把下一段话接在上一条长录音后面。
         }
 
         QJsonObject result;
@@ -685,7 +693,7 @@ private:
             if (!m_modifierRecording)
                 keyEvent.filterAndAccept();
             m_modifierRecording = false;
-            scheduleRelease(eventMs);
+            scheduleRelease(eventMs, keyEvent.time());
             return;
         }
 
@@ -694,12 +702,18 @@ private:
             return;
         }
         if (m_releaseTimer) {
-            // 自动重复：release 后紧跟着 press。取消待发送的 release，不新开会话。
-            m_releaseTimer.reset();
-            m_keyHeld = true;
-            if (!m_recordingKey.isModifier())
-                keyEvent.filterAndAccept();
-            return;
+            // 这一次 press 紧跟在 release 后面。只有服务器时间戳差在自动重复
+            // 间隔内才是长按重复；否则是用户真的松开又按，先把旧段结束掉，
+            // 再继续走下面的新 press 流程。
+            const int releaseToPressMs = keyEvent.time() - m_releaseEventTime;
+            if (releaseToPressMs >= 0 && releaseToPressMs <= kRepeatPressMaxGapMs) {
+                m_releaseTimer.reset();
+                m_keyHeld = true;
+                if (!m_recordingKey.isModifier())
+                    keyEvent.filterAndAccept();
+                return;
+            }
+            flushPendingRelease();
         }
         if (m_keyHeld) {
             // 已经按着录音键；重复 press 只过滤，不重复开 session。
@@ -819,6 +833,7 @@ private:
     void sendRecordPress(quint64 eventMs)
     {
         m_pressed = true;
+        m_activePressSerial = ++m_pressSerial;
         m_pressEventMonoMs = eventMs;
         FCITX_INFO() << "voicebroker: record press"
                      << "pid=" << m_targetPid
@@ -832,39 +847,95 @@ private:
         writeJson(press);
     }
 
-    void scheduleRelease(quint64 eventMs)
+    void scheduleRelease(quint64 eventMs, int eventTime)
     {
         if (!m_instance) {
             return;
         }
+        const quint64 pressSerial = m_activePressSerial;
+        m_pendingReleaseSerial = pressSerial;
+        m_pendingReleaseMonoMs = eventMs;
+        m_releaseEventTime = eventTime;
+        // 真实松键时物理键已经抬起，直接上报，不再等 60 ms。
+        if (!recordingKeyPhysicallyDown()) {
+            sendReleaseNow(pressSerial, eventMs);
+            return;
+        }
+        // 物理键仍按下：可能是自动重复。等一次后续 press 的时间戳来判定；
+        // 等不到就把这次 release 当作真实松键上报。
         m_releaseTimer = m_instance->eventLoop().addTimeEvent(
             CLOCK_MONOTONIC,
-            fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kReleaseDelayMs) * 1000,
+            fcitx::now(CLOCK_MONOTONIC) + static_cast<uint64_t>(kAutoRepeatConfirmMs) * 1000,
             0,
-            [this, eventMs](EventSourceTime *, uint64_t) {
-                m_releaseTimer.reset();
-                m_keyHeld = false;
-                m_modifierRecording = false;
-                m_cancelConsumed = false;
-                if (!m_pressed) {
+            [this, pressSerial](EventSourceTime *, uint64_t) {
+                if (m_activePressSerial != pressSerial || !m_pressed) {
                     return false;
                 }
-                if (m_focusOutTimer) {
-                    // 松键时目标仍在宽限期内失焦：按取消处理，不向旧 target 提交。
-                    flushFocusOutNow();
-                    return false;
-                }
-                m_pressed = false;
-                if (!m_connected) {
-                    return false;
-                }
-                FCITX_INFO() << "voicebroker: record release";
-                QJsonObject release;
-                release.insert(QStringLiteral("type"), QStringLiteral("release"));
-                release.insert(QStringLiteral("event_ms"), static_cast<double>(eventMs));
-                writeJson(release);
+                sendReleaseNow(pressSerial, m_pendingReleaseMonoMs);
                 return false;
             });
+    }
+
+    bool recordingKeyPhysicallyDown()
+    {
+#ifdef VOICE_HAVE_X11
+        if (!m_display) {
+            m_display = XOpenDisplay(nullptr);
+        }
+        if (!m_display) {
+            return true;
+        }
+        const KeyCode code = XKeysymToKeycode(m_display, m_recordingKey.sym());
+        if (!code) {
+            return true;
+        }
+        char keys[32]{};
+        XQueryKeymap(m_display, keys);
+        return (keys[code / 8] & (1 << (code % 8))) != 0;
+#else
+        return true;
+#endif
+    }
+
+    void flushPendingRelease()
+    {
+        if (!m_releaseTimer) {
+            return;
+        }
+        sendReleaseNow(m_pendingReleaseSerial, m_pendingReleaseMonoMs);
+    }
+
+    void sendReleaseNow(quint64 pressSerial, quint64 eventMs)
+    {
+        m_releaseTimer.reset();
+        if (m_activePressSerial != pressSerial) {
+            return;
+        }
+        // 取消/失焦/敏感框路径会先把 m_pressed 置 false，但物理键仍然按着。
+        // 这里必须先按当前 press serial 清掉 m_keyHeld，否则松键时会被
+        // `!m_pressed` 提前返回，m_keyHeld 永远为 true，下一次按键会被当成
+        // 长按重复吞掉，表现为“取消一次后不能再开始”。
+        m_keyHeld = false;
+        m_modifierRecording = false;
+        m_cancelConsumed = false;
+        if (!m_pressed) {
+            return;
+        }
+        if (m_focusOutTimer) {
+            // 松键时目标仍在宽限期内失焦：按取消处理，不向旧 target 提交。
+            flushFocusOutNow();
+            return;
+        }
+        m_pressed = false;
+        if (!m_connected) {
+            return;
+        }
+        FCITX_INFO() << "voicebroker: record release"
+                     << "press_serial=" << pressSerial;
+        QJsonObject release;
+        release.insert(QStringLiteral("type"), QStringLiteral("release"));
+        release.insert(QStringLiteral("event_ms"), static_cast<double>(eventMs));
+        writeJson(release);
     }
 
     void refreshTargetIdentity()
@@ -973,6 +1044,9 @@ private:
     bool m_connectFailureLogged = false;
     bool m_pressed = false;
     bool m_keyHeld = false;
+    // press 代际只用于让“旧 release 定时器”失效；commit 不拥有它。
+    quint64 m_pressSerial = 0;
+    quint64 m_activePressSerial = 0;
     bool m_settingsKeyHeld = false;
     // 单修饰键录音：先 armed，按住超过阈值才真正按下；其他键会撤销 armed。
     bool m_modifierRecording = false;
@@ -983,6 +1057,10 @@ private:
     // 当前取消键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
     bool m_cancelConsumed = false;
     quint64 m_pressEventMonoMs = 0;
+    // release 定时器只用于“物理键仍按下”的自动重复确认；真实松键直接上报。
+    quint64 m_pendingReleaseSerial = 0;
+    quint64 m_pendingReleaseMonoMs = 0;
+    int m_releaseEventTime = 0;
     QByteArray m_buffer;
 
     std::unique_ptr<EventSourceTime> m_releaseTimer;

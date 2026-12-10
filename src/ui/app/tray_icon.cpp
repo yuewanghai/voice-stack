@@ -19,7 +19,11 @@
 namespace {
 QIcon trayIcon()
 {
-    // 不用系统主题的通用麦克风图标，避免和输入设备指示器混淆；
+    // 优先使用安装到 hicolor 的应用图标；开发环境未安装时退回蓝底麦克风。
+    const QIcon themed = QIcon::fromTheme(QStringLiteral("voice-stack"));
+    if (!themed.isNull())
+        return themed;
+
     // 固定使用蓝底白麦克风，保证在深色/浅色任务栏都可辨认。
     QPixmap pixmap(32, 32);
     pixmap.fill(Qt::transparent);

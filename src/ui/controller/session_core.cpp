@@ -1,15 +1,20 @@
 #include "session_core.h"
 
-#include "deferred_delivery_queue.h"
+#include "ordered_delivery_queue.h"
 #include "session_snapshot.h"
 #include "probe.h"
 
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointer>
+#include <QStandardPaths>
 #include <QTimer>
+
+#include <algorithm>
 
 namespace voice::ui {
 
@@ -21,26 +26,29 @@ namespace {
 // Finalizing 里“按下又松开”的最短有效按住时长。只用于挡掉 keyboard 去抖级别的
 // 误触；物理时长由 addon 的 event_ms 提供，不能用 UI 处理事件的时刻计算。
 constexpr int kPendingReleaseMinHoldMs = 20;
-// release -> press 的续接门限；必须落在普通 tail 内，不能当成额外 sleep。
-constexpr int kRapidResumeWindowMs = 60;
 // rapid 新会话的最短有效按住时长；低于它的段没有可用信息，直接 cancel。
 constexpr int kRapidMinHoldMs = 64;
 // provisional commit 撞 1003 的最长重试窗口；覆盖旧任务 final 收尾的常见尾长。
 constexpr int kProvisionalRetryWindowMs = 2000;
 
-// event_ms 来自 addon 的 CLOCK_MONOTONIC；UI 用 steady_clock，同为同一时钟。
-// 只有明显不合理的值才回退，避免测试用的合成时间把 G 窗口整段跳过。
-qint64 eventElapsedMs(quint64 eventMonoMs, qint64 fallback)
+QString readSentenceSeparatorSetting()
 {
-    if (eventMonoMs == 0) {
-        return fallback;
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
+    const QString path = (root.isEmpty() ? QDir::homePath() + QStringLiteral("/.config") : root)
+                         + QStringLiteral("/voice-stack/settings.json");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("newline");
     }
-    const qint64 now = static_cast<qint64>(monotonicMs());
-    const qint64 dt = now - static_cast<qint64>(eventMonoMs);
-    if (dt < 0 || dt > 5000) {
-        return fallback;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) {
+        return QStringLiteral("newline");
     }
-    return dt;
+    const QString value = doc.object().value(QStringLiteral("sentence_separator")).toString();
+    if (value == QLatin1String("space") || value == QLatin1String("period")) {
+        return value;
+    }
+    return QStringLiteral("newline");
 }
 
 } // namespace
@@ -58,8 +66,10 @@ SessionCore::SessionCore(VoiceBackend *backend,
     m_leaseTimer.setInterval(1000);
     m_finalizeTimer.setSingleShot(true);
     m_finalizeTimer.setInterval(6000);
-    m_resumeTimer.setSingleShot(true);
-    m_resumeTimer.setInterval(kRapidResumeWindowMs);
+    // 句柄池耗尽时的有界等待：超过 800 ms 还没有 ready slot，就放弃第二段，
+    // 不能让用户一直停在“等待切分”状态。
+    m_splitWaitTimer.setSingleShot(true);
+    m_splitWaitTimer.setInterval(800);
     m_armingTimer.setSingleShot(true);
     m_armingTimer.setInterval(8000);
     // ASR cancel 会进 finishing：等 task-finished，或 1.5 s 宽限后 Reset 回 idle。
@@ -69,10 +79,13 @@ SessionCore::SessionCore(VoiceBackend *backend,
     // 5 ms 检测帧，轮询取 10 ms：控制线程只做一次原子读，开销可忽略。
     m_provisionalTimer.setInterval(10);
 
+    m_sentenceSeparator = readSentenceSeparatorSetting();
+    m_snapshotText.setSentenceSeparator(m_sentenceSeparator);
+
     // QTimer 是 QObject 子对象；SessionCore 整体 moveToThread 时定时器必须跟着走，
     // 否则定时器仍绑在 GUI 线程，QTimer::start 会从错误线程调用。
     for (QTimer *timer : {&m_uiTimer, &m_levelTimer, &m_leaseTimer, &m_finalizeTimer,
-                          &m_resumeTimer, &m_armingTimer, &m_cancelTimer,
+                          &m_splitWaitTimer, &m_armingTimer, &m_cancelTimer,
                           &m_provisionalTimer}) {
         timer->setParent(this);
     }
@@ -81,12 +94,18 @@ SessionCore::SessionCore(VoiceBackend *backend,
     connect(&m_levelTimer, &QTimer::timeout, this, &SessionCore::onLevelTick);
     connect(&m_leaseTimer, &QTimer::timeout, this, &SessionCore::onLeaseTick);
     connect(&m_finalizeTimer, &QTimer::timeout, this, &SessionCore::onFinalizeTimeout);
-    connect(&m_resumeTimer, &QTimer::timeout, this, &SessionCore::onResumeTimeout);
+    connect(&m_splitWaitTimer, &QTimer::timeout, this, [this] {
+        if (m_pendingStart != PendingStart::SplitWaitSlot) {
+            return;
+        }
+        qWarning("voice-ui: split_wait_timeout, discard second segment");
+        clearRestartPending();
+    });
     connect(&m_armingTimer, &QTimer::timeout, this, &SessionCore::onArmingTimeout);
     connect(&m_cancelTimer, &QTimer::timeout, this, &SessionCore::onCancelTimeout);
     connect(&m_provisionalTimer, &QTimer::timeout, this, &SessionCore::onProvisionalTick);
 
-    m_deferred = std::make_unique<DeferredDeliveryQueue>(
+    m_ordered = std::make_unique<OrderedDeliveryQueue>(
         [this](const QString &text, const TargetTicket &target,
                std::function<void(const DeliveryResult &)> done) {
             if (!m_delivery) {
@@ -95,15 +114,8 @@ SessionCore::SessionCore(VoiceBackend *backend,
             m_delivery->deliver(text, target, std::move(done));
             return true;
         },
-        [this](const DeliveryResult &result) {
-            qInfo().noquote() << "voice-ui: evt deferred_delivery_done"
-                              << outcomeName(result.outcome) << result.detail;
-            if (result.outcome != DeliveryOutcome::Inserted
-                && result.outcome != DeliveryOutcome::CopiedFallback
-                && result.outcome != DeliveryOutcome::None) {
-                // 新会话可能正在录音，不能把旧会话的交付失败升级成全局 Error。
-                emit deliveryEvent(QStringLiteral("DeferredFailed"), result.detail);
-            }
+        [this](quint64 seq, const DeliveryResult &result) {
+            handleDelivery(seq, result);
         },
         [this](const QString &detail) {
             emit deliveryEvent(QStringLiteral("SensitiveBlocked"), detail);
@@ -122,7 +134,7 @@ SessionCore::SessionCore(VoiceBackend *backend,
         connect(m_backend, &VoiceBackend::backendError,
                 this, &SessionCore::onBackendError);
         connect(m_backend, &VoiceBackend::deferredFinal,
-                this, &SessionCore::onDeferredFinal);
+                this, &SessionCore::onOrderedDeferredFinal);
     }
 }
 
@@ -162,13 +174,16 @@ void SessionCore::shutdown()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
-    m_resumeTimer.stop();
+    m_splitWaitTimer.stop();
     m_armingTimer.stop();
     m_cancelTimer.stop();
+    if (m_ordered && m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
     resetTimingState();
     m_sessionActive = false;
-    m_rapidPendingStart = false;
-    m_restartPending = false;
+    m_pendingStart = PendingStart::None;
+    m_pendingReleased = false;
     m_keyDown = false;
     clearDeferred();
     if (m_backend) {
@@ -270,27 +285,9 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     if (rejectUnusableTarget()) {
         return;
     }
-    // release 后的 G 观察窗内：这次按下属于同一段，取消 pending end。
-    if (m_tailGraceActive) {
-        const qint64 dt = static_cast<qint64>(eventMonoMs) - m_releaseEventMonoMs;
-        if (dt < m_resumeWindowMs) {
-            m_resumeTimer.stop();
-            m_tailGraceActive = false;
-            m_uiTimer.start();
-            m_leaseTimer.start();
-            setState(SessionState::Recording);
-            qInfo().noquote() << "voice-ui: evt tail_resume" << dt
-                              << "event_mono" << eventMonoMs;
-            return;
-        }
-        // UI 被阻塞导致 G 定时器还没跑：直接进入切分，不能再等。
-        m_resumeTimer.stop();
-        m_tailGraceActive = false;
-        beginSplit(static_cast<qint64>(eventMonoMs));
-        return;
-    }
     // end 已发出但 tail 还没结束：旧段在 press 点有界收尾，新段 rapid 接管。
-    if (m_state == SessionState::Finalizing && m_endStarted && !m_splitPending) {
+    if (m_state == SessionState::Finalizing && m_endStarted
+        && m_pendingStart != PendingStart::SplitWaitSlot) {
         const qint64 dt = static_cast<qint64>(eventMonoMs) - m_releaseEventMonoMs;
         if (dt >= 0 && dt < m_backend->tailMs()) {
             beginSplit(static_cast<qint64>(eventMonoMs));
@@ -299,11 +296,8 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     }
     // 正在等旧任务 cancel 收尾：记住这次按键，idle 后直接开新会话。
     if (m_state == SessionState::Cancelling) {
-        if (!m_restartPending) {
-            m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
-        }
-        m_restartPending = true;
-        m_restartReleased = false;
+        m_pendingStart = PendingStart::AfterCancel;
+        m_pendingReleased = false;
         return;
     }
     // 松键后旧任务还在 final/交付：第二次按下不能丢。先排队，等旧会话真正
@@ -312,20 +306,16 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     if (m_state == SessionState::Finalizing) {
         // 双句柄热备：旧任务还在 final，直接切到已预连接的备用句柄。
         // 旧 final 不再阻塞新会话，稍后由 deferredFinal 用旧 target 单独交付。
-        if (m_backend && m_backend->canStartOverlap()
-            && !(m_deferred && m_deferred->busy())) {
+        if (m_backend && m_backend->canStartOverlap()) {
             qInfo().noquote() << "voice-ui: evt overlap_start"
                               << QDateTime::currentMSecsSinceEpoch();
-            m_restartPending = false;
-            m_restartReleased = false;
+            m_pendingStart = PendingStart::None;
+            m_pendingReleased = false;
             startSession(true);
             return;
         }
-        if (!m_restartPending) {
-            m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
-        }
-        m_restartPending = true;
-        m_restartReleased = false;
+        m_pendingStart = PendingStart::AfterFinal;
+        m_pendingReleased = false;
         // 单句柄回退：先开采集，把用户在旧任务收尾期间说的话留在 ring 里；
         // 旧 final/commit 完成后再 dispatch(start)，不丢第二段开头。
         if (m_prearmEnabled && m_backend) {
@@ -344,9 +334,8 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     if (m_state == SessionState::Error
         && m_error.action == ErrorAction::Retry
         && m_finalText.trimmed().isEmpty()) {
-        m_restartPressedMonoMs = static_cast<qint64>(eventMonoMs);
-        m_restartPending = true;
-        m_restartReleased = false;
+        m_pendingStart = PendingStart::AfterError;
+        m_pendingReleased = false;
         dismissError();
         // Mock 的 cancel 是同步的，dismissError 里可能已经完成了重启；
         // 真实后端异步时由 idle/超时回调完成。
@@ -368,28 +357,32 @@ void SessionCore::startSession(bool overlap)
     if (m_sessionActive && !overlapAllowed) {
         return;
     }
-    int deferredSlot = -1;
     if (overlapAllowed) {
-        // 旧 final 可能比新会话先到；按旧槽位保存 target，不能只存一份。
-        deferredSlot = m_backend ? m_backend->activeSlot() : -1;
-        if (deferredSlot >= 0) {
-            if (m_deferred) {
-                m_deferred->rememberTarget(deferredSlot, m_sessionTarget);
-            }
+        // 旧 final 可能比新会话先到；把旧槽位映射到旧 session_seq。
+        const int oldSlot = m_backend ? m_backend->activeSlot() : -1;
+        if (oldSlot >= 0 && m_probeSessionId > 0) {
+            m_slotSessionSeq.insert(oldSlot, m_probeSessionId);
         }
         m_finalizeTimer.stop();
         qInfo().noquote() << "voice-ui: evt deferred_arm"
-                          << QDateTime::currentMSecsSinceEpoch();
+                          << QDateTime::currentMSecsSinceEpoch()
+                          << "old_slot" << oldSlot
+                          << "old_sid" << m_probeSessionId;
     }
-    m_restartPending = false;
-    m_restartReleased = false;
+    const bool rapidStart = overlapAllowed || m_pendingStart == PendingStart::SplitWaitSlot;
+    const int rapidPrerollMs = rapidStart ? m_splitPrerollMs : 0;
+    m_splitPrerollMs = 0;
+    m_pendingStart = PendingStart::None;
+    m_pendingReleased = false;
+    m_splitWaitTimer.stop();
     m_sessionActive = true;
     m_probeSessionId = ++m_probeSessionSeq;
-    const bool rapidStart = overlapAllowed || m_rapidPendingStart;
-    m_rapidPendingStart = false;
+    if (m_ordered) {
+        m_ordered->beginSession(m_probeSessionId, m_target);
+    }
     m_rapidSession = rapidStart;
     m_sessionPressMonoMs = m_currentPressMonoMs != 0
-        ? m_currentPressMonoMs : m_restartPressedMonoMs;
+        ? m_currentPressMonoMs : static_cast<qint64>(monotonicMs());
     m_traceFirstPartialMonoMs = 0;
     m_traceFirstStreamingMonoMs = 0;
     m_traceDeliverySentMonoMs = 0;
@@ -408,9 +401,7 @@ void SessionCore::startSession(bool overlap)
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
         probeEvent(ev);
     }
-    m_tailGraceActive = false;
     m_endStarted = false;
-    m_splitPending = false;
     m_shortDiscard = false;
     m_provisionalPreviousTarget = overlapAllowed ? m_sessionTarget : TargetTicket{};
     m_sessionTarget = m_target;
@@ -430,13 +421,28 @@ void SessionCore::startSession(bool overlap)
     int rc = 0;
     if (provisional) {
         // 只开采集、做 WS 预连接；第一个有效能量帧到达后才 dispatch(run-task)。
-        rc = m_backend->beginProvisional();
+        rc = rapidStart ? m_backend->beginProvisionalAt(rapidPrerollMs)
+                        : m_backend->beginProvisional();
         if (rc == 0) {
             m_provisionalActive = true;
             m_provisionalTimer.start();
         }
     } else {
-        rc = rapidStart ? m_backend->beginSessionRapid() : m_backend->beginSession();
+        rc = rapidStart ? m_backend->beginSessionRapidAt(rapidPrerollMs)
+                        : m_backend->beginSession();
+    }
+    {
+        const qint64 now = static_cast<qint64>(monotonicMs());
+        QJsonObject ev;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("session_begin_return"));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("rc"), rc);
+        ev.insert(QStringLiteral("begin_ms"),
+                 m_sessionPressMonoMs > 0
+                     ? static_cast<double>(now - m_sessionPressMonoMs)
+                     : -1.0);
+        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        probeEvent(ev);
     }
     if (rc != 0) {
         // begin 失败时后端可能仍留着上一任务（例如 1003）；必须 cancel 收口，
@@ -499,7 +505,8 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
         ev.insert(QStringLiteral("active"), m_sessionActive);
         ev.insert(QStringLiteral("ending"), m_backend ? m_backend->isEnding() : false);
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
-        ev.insert(QStringLiteral("split_pending"), m_splitPending);
+        ev.insert(QStringLiteral("split_pending"),
+                  m_pendingStart == PendingStart::SplitWaitSlot);
         probeEvent(ev);
     }
     m_probeLastReleaseMonoMs = static_cast<qint64>(eventMonoMs);
@@ -536,13 +543,12 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
     // 第二段在 Finalizing 里按下又松开：如果按住足够长，保留预开采集，
     // 等旧 final 后补一段 start→stop；短按则当作误触，放弃预开采集。
     if (m_state == SessionState::Finalizing) {
-        if (m_splitPending) {
-            const qint64 held = static_cast<qint64>(eventMonoMs) - m_splitPressedMonoMs;
-            m_splitReleased = held >= kRapidMinHoldMs;
-            m_restartReleased = m_splitReleased;
-            if (!m_splitReleased) {
-                m_restartPending = false;
-                m_rapidPendingStart = false;
+        if (m_pendingStart == PendingStart::SplitWaitSlot) {
+            const qint64 held = static_cast<qint64>(eventMonoMs) - m_currentPressMonoMs;
+            const bool splitReleased = held >= kRapidMinHoldMs;
+            m_pendingReleased = splitReleased;
+            if (!splitReleased) {
+                m_pendingStart = PendingStart::None;
                 if (m_backend) {
                     m_backend->discardPrearm();
                 }
@@ -550,12 +556,12 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
             qInfo().noquote() << "voice-ui: evt split_release" << held;
             return;
         }
-        if (m_restartPending) {
+        if (m_pendingStart != PendingStart::None) {
             // 必须用 addon 上报的物理事件时间，而不是 UI 处理事件的时刻；
             // UI 被 capture_end 阻塞时，排队事件的处理时间差会被压成 0。
-            const qint64 held = static_cast<qint64>(eventMonoMs) - m_restartPressedMonoMs;
+            const qint64 held = static_cast<qint64>(eventMonoMs) - m_currentPressMonoMs;
             if (held >= kPendingReleaseMinHoldMs) {
-                m_restartReleased = true;
+                m_pendingReleased = true;
                 qInfo().noquote() << "voice-ui: evt pending_released" << held
                                   << "event_mono" << eventMonoMs;
             } else {
@@ -591,26 +597,12 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
         }
     }
 
+    // 松键立即进入正常 tail，不再为“同一句续接”保留 G 观察窗。
+    // 快速再按一律把旧段切在 release、新段从 release 精确回捞，由 beginSplit() 有界收尾。
     const int tail = m_backend ? m_backend->tailMs() : 256;
     m_releaseEventMonoMs = static_cast<qint64>(eventMonoMs);
-    m_resumeWindowMs = qMin(kRapidResumeWindowMs, qMax(0, tail));
-    const qint64 elapsed = eventElapsedMs(eventMonoMs, 0);
-    if (m_resumeWindowMs > 0 && elapsed < m_resumeWindowMs) {
-        m_tailGraceActive = true;
-        // 定时器只等“物理 release 之后还剩的 G”，不能把 broker/UI 的传输延迟
-        // 再加到 256 ms tail 上。
-        const int waitMs = static_cast<int>(m_resumeWindowMs - elapsed);
-        m_resumeTimer.start(waitMs);
-        qInfo().noquote() << "voice-ui: evt tail_grace" << waitMs
-                          << "elapsed" << elapsed
-                          << "event_mono" << eventMonoMs;
-        return;
-    }
-
-    // release 消息到得太晚，G 窗口已经过去：直接按剩余 tail 收尾。
     m_endStarted = true;
-    const int remaining = tail - static_cast<int>(qMin<qint64>(elapsed, tail));
-    const int rc = m_backend->endAndStopWithTail(remaining);
+    const int rc = m_backend->endAndStopWithTail(tail);
     if (rc != 0) {
         m_sessionActive = false;
         setError(rc, errorUserText(rc), QStringLiteral("endAndStop rc=%1").arg(rc), actionForErrorCode(rc));
@@ -625,9 +617,9 @@ void SessionCore::onCancel()
         || m_state == SessionState::Cancelling) {
         return;
     }
-    // commit 已经发出，取消无法撤回目标框里已经写入的文字；交给交付回调定性，
-    // 不能在这里假装“已取消”。
-    if (m_deliveryInFlight) {
+    // 只有“当前会话”的 commit 已经发出时才不能取消；旧会话的在途交付
+    // 不能阻止新会话取消自己的采集。
+    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
         return;
     }
 
@@ -671,8 +663,8 @@ void SessionCore::onFocusOut(const QString &ticketId)
     const bool targetMatch = m_target.ticketId == ticketId;
     if (!sessionMatch && !targetMatch) {
         // 旧会话的 deferred target 只清对应项，不能误杀当前新会话。
-        if (m_deferred) {
-            m_deferred->dropTicket(ticketId);
+        if (m_ordered) {
+            m_ordered->dropTicket(ticketId);
         }
         return;
     }
@@ -691,7 +683,7 @@ void SessionCore::cancelForFocusLoss()
         && m_state != SessionState::Finalizing) {
         return;
     }
-    if (m_deliveryInFlight) {
+    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
         return;
     }
 
@@ -709,7 +701,7 @@ void SessionCore::cancelForFocusLoss()
 
 void SessionCore::retryDelivery()
 {
-    if (m_deliveryInFlight) {
+    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
         return;
     }
     const QString text = m_finalText.trimmed();
@@ -727,13 +719,23 @@ void SessionCore::retryDelivery()
         return;
     }
 
+    if (!m_ordered) {
+        return;
+    }
+    // 重试是新的提交动作：占用新的序号，排在所有已开始会话之后，
+    // 不能绕过队列直写，也不能复用已经被移除的旧 seq。
+    const quint64 retrySeq = ++m_probeSessionSeq;
+    m_probeSessionId = retrySeq;
+    m_deliverySeq = retrySeq;
     m_deliveryInFlight = true;
-    QPointer<SessionCore> self(this);
-    m_delivery->deliver(text, m_sessionTarget, [self](const DeliveryResult &result) {
-        if (self) {
-            self->handleDelivery(result);
-        }
-    });
+    m_ordered->beginSession(retrySeq, m_sessionTarget);
+    const auto submitted = m_ordered->submit(retrySeq, text);
+    if (submitted != OrderedDeliveryQueue::SubmitResult::Submitted) {
+        m_deliveryInFlight = false;
+        m_deliverySeq = 0;
+        setError(UI_ERR_DELIVERY_UNKNOWN, localErrorUserText(DeliveryOutcome::OutcomeUnknown),
+                 QStringLiteral("retry submit failed"), ErrorAction::Dismiss);
+    }
 }
 
 void SessionCore::copyCurrentText()
@@ -743,10 +745,13 @@ void SessionCore::copyCurrentText()
         return;
     }
 
+    // 复制不进入提交序列，但仍复用同一条回调路径更新 UI 状态。
+    m_deliverySeq = m_probeSessionId;
+    m_deliveryInFlight = true;
     QPointer<SessionCore> self(this);
     m_delivery->copy(text, [self](const DeliveryResult &result) {
         if (self) {
-            self->handleDelivery(result);
+            self->handleDelivery(self->m_probeSessionId, result);
         }
     });
 }
@@ -766,11 +771,7 @@ void SessionCore::dismissError()
 
 void SessionCore::resetTimingState()
 {
-    m_tailGraceActive = false;
     m_endStarted = false;
-    m_splitPending = false;
-    m_splitReleased = false;
-    m_resumeTimer.stop();
     m_provisionalTimer.stop();
     m_provisionalActive = false;
     m_provisionalRetryStartMonoMs = 0;
@@ -786,11 +787,15 @@ void SessionCore::beginCancelTransition()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
-    m_resumeTimer.stop();
     m_armingTimer.stop();
+    if (m_ordered && m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
     resetTimingState();
     m_rapidSession = false;
-    m_rapidPendingStart = false;
+    if (m_pendingStart == PendingStart::SplitWaitSlot) {
+        m_pendingStart = PendingStart::AfterCancel;
+    }
     m_shortDiscard = false;
     m_sessionActive = false;
     setState(SessionState::Cancelling);
@@ -808,7 +813,9 @@ void SessionCore::finishCancel()
     m_cancelTimer.stop();
     resetTimingState();
     m_rapidSession = false;
-    m_rapidPendingStart = false;
+    if (m_pendingStart == PendingStart::SplitWaitSlot) {
+        m_pendingStart = PendingStart::AfterCancel;
+    }
     m_shortDiscard = false;
     setState(SessionState::Idle);
     settleAndMaybeRestart();
@@ -819,10 +826,9 @@ void SessionCore::settleAndMaybeRestart()
     if (m_state != SessionState::Idle || m_sessionActive) {
         return;
     }
-    if (m_restartPending && (m_keyDown || m_restartReleased)) {
-        const bool released = !m_keyDown && m_restartReleased;
-        m_restartPending = false;
-        m_restartReleased = false;
+    if (m_pendingStart != PendingStart::None && (m_keyDown || m_pendingReleased)) {
+        const bool released = !m_keyDown && m_pendingReleased;
+        // pending 必须原样交给 startSession：SplitWaitSlot 携带 rapid 意图。
         startSession();
         // 这段的按下已经结束：把预开采集 ring 里的音频当成一个完整短会话，
         // 立即 start→stop，而不是再等用户按住。
@@ -838,8 +844,9 @@ void SessionCore::settleAndMaybeRestart()
 
 void SessionCore::clearRestartPending()
 {
-    m_restartPending = false;
-    m_restartReleased = false;
+    m_pendingStart = PendingStart::None;
+    m_pendingReleased = false;
+    m_splitWaitTimer.stop();
     if (m_backend) {
         m_backend->discardPrearm();
     }
@@ -1042,6 +1049,9 @@ void SessionCore::discardProvisionalSession()
     if (m_backend) {
         m_backend->discardProvisional();
     }
+    if (m_ordered && m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
     m_sessionActive = false;
     m_shortDiscard = true;
     probeEvent(QJsonObject{
@@ -1054,6 +1064,9 @@ void SessionCore::discardProvisionalSession()
     // 热备 provisional 没有能量时要恢复旧 target；旧 final 仍可能晚到。
     if (m_provisionalPreviousTarget.isValid()) {
         m_sessionTarget = m_provisionalPreviousTarget;
+        if (m_ordered && m_probeSessionId > 0) {
+            m_ordered->setTarget(m_probeSessionId, m_sessionTarget);
+        }
         m_provisionalPreviousTarget = TargetTicket{};
         setState(SessionState::Finalizing);
         // 旧任务的 final 还在路上；恢复 UI 轮询才能收口，不能停在 Arming。
@@ -1074,71 +1087,60 @@ void SessionCore::onLeaseTick()
     m_backend->lease();
 }
 
-void SessionCore::onResumeTimeout()
-{
-    if (!m_tailGraceActive || m_state != SessionState::Finalizing || !m_sessionActive) {
-        return;
-    }
-    m_tailGraceActive = false;
-    m_endStarted = true;
-    const int tail = m_backend ? m_backend->tailMs() : 256;
-    // G 窗口的定时器本身有毫秒级抖动，不能把抖动算成 tail 已过时间；
-    // 正常路径固定扣除整个 G。只有 release 消息迟到、G 已被跳过时，
-    // onHotkeyReleasedAt 才按实际 elapsed 扣减。
-    const int remaining = qMax(0, tail - m_resumeWindowMs);
-    const int rc = m_backend->endAndStopWithTail(remaining);
-    qInfo().noquote() << "voice-ui: evt tail_grace_expire" << remaining;
-    if (rc != 0) {
-        m_sessionActive = false;
-        setError(rc, errorUserText(rc), QStringLiteral("endAndStopWithTail rc=%1").arg(rc),
-                 actionForErrorCode(rc));
-        return;
-    }
-    m_finalizeTimer.start();
-}
-
 void SessionCore::beginSplit(qint64 eventMonoMs)
 {
-    if (m_splitPending || !m_sessionActive || m_state != SessionState::Finalizing) {
+    if (m_pendingStart == PendingStart::SplitWaitSlot
+        || !m_sessionActive || m_state != SessionState::Finalizing) {
         return;
     }
-    m_splitPending = true;
-    m_splitReleased = false;
-    m_splitPressedMonoMs = eventMonoMs;
-    // 单句柄回退时，旧 final 之后要靠这个 pending 开第二段。
-    m_restartPending = true;
-    m_restartPressedMonoMs = eventMonoMs;
-    m_restartReleased = false;
+    m_pendingStart = PendingStart::SplitWaitSlot;
+    m_pendingReleased = false;
     m_finalizeTimer.stop();
+    m_splitPrerollMs = 0;
     qInfo().noquote() << "voice-ui: evt split_start" << eventMonoMs;
     // 自适应 tail 可能在 tail_ms 之前就结束。此时旧段已经没有可叫醒的收尾线程，
     // 不再补一次 end_now，直接按“已结束”走新段；否则会多一条无意义的收尾路径。
     // `isEnding()==false` 既可能是“收尾已完成”，也可能是“旧段还没开始收尾”；
     // 只有后者才必须补 end_now。
-    if (m_backend->isEnding() || !m_endStarted) {
+    const bool wasEnding = m_backend->isEnding();
+    if (wasEnding || !m_endStarted) {
         const int rc = m_backend->endAndStopNow();
         if (rc != 0) {
-            m_splitPending = false;
+            m_pendingStart = PendingStart::None;
             m_sessionActive = false;
             setError(rc, errorUserText(rc), QStringLiteral("endAndStopNow rc=%1").arg(rc),
                      actionForErrorCode(rc));
             return;
         }
+        if (wasEnding && m_releaseEventMonoMs > 0
+            && eventMonoMs > m_releaseEventMonoMs) {
+            const qint64 gap = eventMonoMs - m_releaseEventMonoMs;
+            m_splitPrerollMs = static_cast<int>(
+                std::min<qint64>(gap, m_backend->tailMs()));
+            qInfo().noquote() << "voice-ui: evt split_cut_release" << gap
+                              << "pre_ms" << m_splitPrerollMs;
+        }
     } else {
-        qInfo().noquote() << "voice-ui: evt split_old_already_ended" << eventMonoMs;
+        // 旧段已经在 tail 窗口内提前结束：新段必须从旧段实际 flush 的终点
+        // 接着走，不能从 release 重捞已经进了旧 ASR 的音频。
+        if (m_endStarted) {
+            m_splitPrerollMs = std::min(m_backend->lastEndPrerollMs(),
+                                        m_backend->tailMs());
+            qInfo().noquote() << "voice-ui: evt split_old_already_ended" << eventMonoMs
+                              << "pre_ms" << m_splitPrerollMs;
+        } else {
+            qInfo().noquote() << "voice-ui: evt split_old_already_ended" << eventMonoMs;
+        }
     }
-    // 旧段已在 press_w 收尾；旧 final 走 deferredFinal。新段 rapid 立刻接管。
+    // 旧段已在 release 锚点收尾；旧 final 走 deferredFinal。新段 rapid 立刻接管。
     if (m_backend->canStartOverlap()) {
-        m_splitPending = false;
         startSession(true);
     } else {
-        m_restartPending = true;
-        m_restartPressedMonoMs = eventMonoMs;
-        m_restartReleased = false;
-        m_rapidPendingStart = true;
-        if (m_prearmEnabled && m_backend) {
-            m_backend->prearmSession();
-        }
+        m_pendingStart = PendingStart::SplitWaitSlot;
+        m_pendingReleased = false;
+        // 采集流常开、ring 继续写；这里不再 prearm 一次把读指针推到 press，
+        // 否则会绕开 release 锚点。等 ready slot 后用精确 pre 直接 begin。
+        m_splitWaitTimer.start();
         qWarning("voice-ui: split waiting for ready slot");
     }
 }
@@ -1163,9 +1165,10 @@ void SessionCore::discardRapidSession()
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
-    m_resumeTimer.stop();
     m_armingTimer.stop();
-    m_tailGraceActive = false;
+    if (m_ordered && m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
     m_endStarted = false;
     setState(SessionState::Cancelling);
     m_cancelTimer.start();
@@ -1261,7 +1264,8 @@ void SessionCore::setError(int code,
         ev.insert(QStringLiteral("state"), stateName(m_state));
         ev.insert(QStringLiteral("active"), m_sessionActive);
         ev.insert(QStringLiteral("end_started"), m_endStarted);
-        ev.insert(QStringLiteral("split_pending"), m_splitPending);
+        ev.insert(QStringLiteral("split_pending"),
+                  m_pendingStart == PendingStart::SplitWaitSlot);
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
         probeEvent(ev);
     }
@@ -1284,11 +1288,12 @@ void SessionCore::failSession(int code,
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
-    m_resumeTimer.stop();
     m_armingTimer.stop();
+    if (m_ordered && m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
     resetTimingState();
     m_rapidSession = false;
-    m_rapidPendingStart = false;
     m_shortDiscard = false;
     m_sessionActive = false;
     clearRestartPending();
@@ -1343,10 +1348,7 @@ void SessionCore::finishSession()
     }
     m_sessionActive = false;
     m_rapidSession = false;
-    // 单句柄切分的第二段要等旧 final 完成才 start；这里必须把 rapid 意图
-    // 带到 pending start，否则本以为 pre=0/tail=0 的新段会退回普通模式。
-    const bool keepRapidPending = m_restartPending && m_rapidPendingStart;
-    m_rapidPendingStart = keepRapidPending;
+    // SplitWaitSlot 本身已经携带 rapid 意图，不需要再复制一份。
     m_shortDiscard = false;
     resetTimingState();
     m_uiTimer.stop();
@@ -1355,12 +1357,15 @@ void SessionCore::finishSession()
     m_armingTimer.stop();
 
     if (m_finalText.trimmed().isEmpty()) {
+        if (m_ordered && m_probeSessionId > 0) {
+            m_ordered->resolve(m_probeSessionId);
+        }
         m_deliveryOutcome = QStringLiteral("None");
         m_deliveryDetail = QStringLiteral("没有识别到文本");
         publishUiState();
         setState(SessionState::Idle);
         emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
-        if (!m_restartPending) {
+        if (m_pendingStart == PendingStart::None) {
             invalidateTarget();
         }
         settleAndMaybeRestart();

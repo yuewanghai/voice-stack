@@ -295,6 +295,12 @@ void SettingsController::readSettings()
     // 默认实时采集：只把音频留在本地 ring，按键后才上传/识别。
     m_realtimeCapture = object.value(QStringLiteral("realtime_capture")).toBool(true);
     emit realtimeCaptureChanged();
+
+    const QString separator = object.value(QStringLiteral("sentence_separator")).toString();
+    m_sentenceSeparator = (separator == QLatin1String("space")
+                           || separator == QLatin1String("period"))
+        ? separator : QStringLiteral("newline");
+    emit sentenceSeparatorChanged();
 }
 
 void SettingsController::readEnv()
@@ -654,6 +660,43 @@ void SettingsController::setRealtimeCapture(bool enabled)
     } else {
         setMessage(QStringLiteral("已关闭实时采集：空闲会真正停止麦克风；重启服务后生效"));
     }
+}
+
+void SettingsController::setSentenceSeparator(const QString &separator)
+{
+    QString normalized = separator.trimmed();
+    if (normalized != QLatin1String("space") && normalized != QLatin1String("period")) {
+        normalized = QStringLiteral("newline");
+    }
+    if (m_sentenceSeparator == normalized)
+        return;
+
+    QJsonObject object;
+    QFile existing(settingsPath());
+    if (existing.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+        if (doc.isObject())
+            object = doc.object();
+    }
+    object.insert(QStringLiteral("sentence_separator"), normalized);
+    if (object.value(QStringLiteral("theme")).toString().isEmpty())
+        object.insert(QStringLiteral("theme"), m_theme);
+    if (object.value(QStringLiteral("recording_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("recording_hotkey"), m_recordingHotkey);
+    if (object.value(QStringLiteral("settings_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("settings_hotkey"), m_settingsHotkey);
+    if (object.value(QStringLiteral("cancel_hotkey")).toString().isEmpty())
+        object.insert(QStringLiteral("cancel_hotkey"), m_cancelHotkey);
+    QDir().mkpath(QFileInfo(settingsPath()).absolutePath());
+    if (!writePrivateFile(settingsPath(),
+                          QJsonDocument(object).toJson(QJsonDocument::Indented))) {
+        setMessage(QStringLiteral("保存失败：无法写入 ") + settingsPath());
+        return;
+    }
+
+    m_sentenceSeparator = normalized;
+    emit sentenceSeparatorChanged();
+    setMessage(QStringLiteral("已更新句间拼接方式；重启服务后生效"));
 }
 
 void SettingsController::setAutostartEnabled(bool enabled)

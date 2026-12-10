@@ -41,6 +41,8 @@ struct SnapshotFrame {
 };
 
 SnapshotFrame decodeSnapshot(const QJsonObject &root);
+// 把已用换行拼接的句子文本转换成设置项对应的分隔方式。
+QString applySentenceSeparator(const QString &text, const QString &separator);
 SnapshotFrame decodeSnapshotJson(const QString &json, QString *error = nullptr);
 
 /**
@@ -68,11 +70,15 @@ public:
     int endedSeq() const { return m_endedSeq; }
     int lastSeq() const { return m_lastSeq; }
 
+    // 句间拼接：newline / space / period，默认 newline。
+    void setSentenceSeparator(const QString &separator) { m_sentenceSeparator = separator; }
+
 private:
     int m_lastSeq = -1;
     int m_endedSeq = 0;
     QString m_partialText;
     QString m_finalText;
+    QString m_sentenceSeparator = QStringLiteral("newline");
     QHash<int, QString> m_committedById;
 };
 

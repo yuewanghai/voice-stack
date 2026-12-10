@@ -57,7 +57,7 @@ QT_QPA_PLATFORM=offscreen ./build/ui/voice-ui --broker
 
 ## 快速松开再按的回归
 
-`Finalizing` 中再按 F8 不再丢第二段：Controller 记 `m_restartPending`，按下即 `prearmSession()` 打开采集，旧 final 交付完成后才 `begin` ASR；`m_sessionTarget` 保证旧 final 只投旧窗口。用 broker 探针量化：
+`Finalizing` 中再按 F8 不再丢第二段：Controller 记 `PendingStart::AfterFinal`，按下即 `prearmSession()` 打开采集，旧 final 交付完成后才 `begin` ASR；`m_sessionTarget` 保证旧 final 只投旧窗口。用 broker 探针量化：
 
 ```bash
 python3 tools/repress_probe.py --gap-ms 250 --runs 3
@@ -76,7 +76,7 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 
 - `beginSession` 先 `capture_begin` 再 `dispatch(start)`；`endAndStop` 先 `capture_end` 再 `dispatch(stop)`。
 - 采集流首次 `begin` 后保持常开：`end` 只停喂、收 tail，不关 PipeWire、不清 ring；下一次 `begin` 直接复用并 `seek_preroll`。默认 `preroll_ms=256`；512 仍可显式配置，但实测会把“按键前已开口 200 ms”场景的首字拖到约 500 ms。begin 时若 pre-roll 窗口全静音，采集层会直接退化为 0。
-- 快速重按走 `beginSessionRapid()` → `qwen_capture_begin_ex(..., 0, 0)`：新会话 pre-roll/tail 都为 0，按 release/press 截断；普通会话仍用全局 tail。release 后先等 `G=60ms` 续接窗，G 内再按继续同一 ASR；`G~tail` 再按走 `end_now` 切分；`hold<64ms` 的 rapid 新会话丢弃。
+- 松键立即 `endAndStopWithTail(tail_ms)`；`Finalizing` 期间再按且距 release 小于 `tail_ms` 时，`beginSplit()` 在 press 点切分旧段：旧段仍在 ending 就 `endAndStopNow`，随后 `startSession(true)` 切到下一个 ABC 句柄。旧 final 按旧 `session_seq` 走后台交付，不阻塞新段。`G` 续接窗已删除；`hold<64ms` 的 rapid 新会话仍丢弃。press 切点在“第二段首字已出现在 press 之前”的场景会重复首字，见 `dist/boundary/press_cut_matrix.json`，切点结论待定。
 - 锁屏隐私边界已提供 `qwen_capture_mark_preroll_floor`，UI 尚未接系统锁屏信号。
 - `--real` 只替换 ASR/capture；文本交付由 `--broker` 决定。两者都开才是“真实 ASR + 真实 commit”。
 - 若只要 mock 构建：`cmake -S src/ui -B build/ui-mock -DVOICE_UI_WITH_REAL_BACKEND=OFF`。
@@ -173,7 +173,7 @@ Fcitx5 5.1.12 已验证能加载 `libvoicebroker.so`，日志出现 `voicebroker
 - 胶囊 `Qt::WindowDoesNotAcceptFocus`，避免抢焦点导致 ticket 作废；窗口按胶囊/toast 动态 `setMask`，Idle 为 1×1，透明区域输入穿透。
 - UI 用 `QLockFile` 单实例；第二个进程直接退出，不抢 broker socket。
 - 会话中途失败统一走 `failSession()`：停表、`sessionActive=false`、进 Error、再 `cancel()`。
-- 取消/焦点切换/错误复位先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`；期间按 F8 记为 `m_restartPending`，松手则不重开。
+- 取消/焦点切换/错误复位先进 `Cancelling`，等 ASR `idle` 或 2 s 兜底再回 `Idle`；期间按 F8 记为 `PendingStart::AfterCancel`，松手则不重开。
 - `m_deliveryInFlight` 时不接受取消：commit 已发出，不能撤回目标框里已写入的文字。
 - `Arming/Recording` 时按 Esc 取消（addon 拦截并发送 `cancel`；空闲 Esc 原样放行）；胶囊不再显示鼠标“取消”入口。`OpenSettings` 现在会启动 `voice-stack-settings`，启动成功后关闭错误提示。
 - addon 用 `SO_PEERCRED` 只接受同 uid；socket 权限 0600。

@@ -68,7 +68,15 @@ else
     status_line "connection" "FAIL" "socket 没有已建立连接"
 fi
 
-# 5. 配置：只检查是否存在，不输出 Key。优先看系统密钥环。
+# 5. Silero VAD 运行时：系统 Deepin 的 ORT 1.21 不够，包内必须带 1.22.1。
+ORT_LIB="$SELF_DIR/../lib/voice-stack/libonnxruntime.so.1.22.1"
+if [[ -f "$ORT_LIB" ]]; then
+    status_line "ort" "OK" "1.22.1"
+else
+    status_line "ort" "FAIL" "缺少 $ORT_LIB（VAD 会回退能量门）"
+fi
+
+# 6. 配置：只检查是否存在，不输出 Key。优先看系统密钥环。
 key_value=""
 if [[ -r "$CONFIG" ]]; then
     key_value="$(sed -n 's/^DASHSCOPE_API_KEY=//p' "$CONFIG" | tail -1)"

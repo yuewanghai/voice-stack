@@ -95,7 +95,7 @@ stateDiagram-v2
 
 实现要点：
 
-- `onHotkeyPressed` 只在 `Idle`，或在 `Error + Retry + 无待交付文本` 时直接开新会话；`Cancelling` 期间按下记 `m_restartPending`，等 idle 后再开；`Finalizing` 期间按下同样记 `m_restartPending`，并立刻 `prearmSession()` 打开采集，但不 `begin` ASR 任务。旧 final 交付完成、且按键仍按住时才 `startSession()`。若按键在 `Finalizing` 里已经松开，则清 pending 并 `discardPrearm()`，不会开一个没人按住的会话。
+- `onHotkeyPressed` 只在 `Idle`，或在 `Error + Retry + 无待交付文本` 时直接开新会话；`Cancelling` 期间按下记 `PendingStart::AfterCancel`，等 idle 后再开；`Finalizing` 期间按下记 `PendingStart::AfterFinal`，并立刻 `prearmSession()` 打开采集，但不 `begin` ASR 任务。旧 final 交付完成、且按键仍按住时才 `startSession()`。若按键在 `Finalizing` 里已经松开，则清 pending 并 `discardPrearm()`，不会开一个没人按住的会话。
 - 会话目标在 `startSession()` 时快照到 `m_sessionTarget`。`Finalizing` 期间第二次按下会把 `m_target` 更新成新窗口的 ticket，但旧 final 仍只投递到 `m_sessionTarget`；旧交付完成也不再无条件 `invalidateTarget()`，避免把新 ticket 作废导致第二段 3001。
 - `onHotkeyReleased` 以 `m_sessionActive` 为准，`Arming/Recording` 以及“首帧 idle 把状态压回 Idle”的短按竞态都接受；先 `capture_end`，再 `dispatch(stop)`；成功后启动 6 s finalize timer。
 - `onCancel` 与 `onFocusOut` 先进入 `Cancelling`，清空文本、作废 ticket，等 `backend->cancel()` 的 idle 快照或 2 s 兜底后回 `Idle`；`onFocusOut` 额外把 `deliveryOutcome` 标成 `TargetUnavailable`。`m_deliveryInFlight` 为 true 时两者都不生效——commit 已经发出，取消不能撤回目标框里已经写入的文字，结果由交付回调定性。
@@ -200,7 +200,7 @@ sequenceDiagram
 - F8 按下时生成 `ticket_id = UUID`，`created_at` 为 UTC，`expires_at = created_at + 330 s`；`sensitive` 取 `CapabilityFlag::PasswordOrSensitive`。330 s 比 Controller 的 300 s 会话硬上限多 30 s，避免长口述在最终 commit 前刚好过期。
 - F8 在 `EventWatcherPhase::PreInputMethod` 截获；只有 `connected`、`keyEvent.inputContext()` 有效且 `hasFocus()` 时才 `filterAndAccept()`。UI 不在线时 F8 原样放行，避免变成死键。
 - `onKeyEvent` 以 `keyEvent.inputContext()` 为权威，不依赖 FocusIn 事件先到。context 变化时更新 `m_context`、`focus_epoch++`、清 ticket；如果 `m_keyHeld` 仍为 true，说明只是焦点切换后的自动重复，过滤该 press，不新开 session；旧 session 先发 `focus_out` 取消。
-- X11 自动重复会成对发送 release + press。addon 把 release 延迟 60 ms 再发给 UI；60 ms 内收到 press 就判定为自动重复，撤销待发 release，不新开 session。
+- X11 自动重复会成对发送 release + press。addon 在 release 时先查 `XQueryKeymap`：物理键已抬起就立即发 `release`；只有物理键仍按下才进入 45 ms 的自动重复确认窗。若窗内收到下一次 press，且两次事件的 X server 时间戳差 ≤ 15 ms，判为自动重复，撤销 release、不新开 session；否则判为真实“松开再按”，先结束旧段，再按新 press 开新 session。真实松键的 `recv_delay_ms` 已实测为 0–1 ms。
 - `m_keyHeld` 与 `m_pressed` 分离：`m_keyHeld` 从首次 press 持续到真正 release；`m_pressed` 只表示当前 session 已开始。`onFocusOut` / `onCapabilityChanged` 只清 `m_pressed`，保留 `m_keyHeld`，所以失焦后按住不放，后续自动重复 press 全部被过滤，松键也不会提交到新窗口。
 - 焦点宽限只在 addon 侧：`onFocusOut` 先启动 400 ms `m_focusOutTimer`，不立刻发 `focus_out`；同一 `InputContext` 在宽限内 `FocusIn` 则撤销 timer、保留 ticket 和 session。新 context、密码字段、`focus_out` 到期、或松键时仍在宽限内，都立即 `focus_out` 并取消本次会话。`focus_out` 一旦到达 Controller，仍是原来的立即取消路径。
 - 提交前校验：context 仍有效、`hasFocus()`、`ticket_id` 匹配、`focus_epoch` 匹配、不是敏感字段、文本非空。任一失败返回显式 `TargetUnavailable` / `SensitiveBlocked` / `Unsupported`。
@@ -216,6 +216,7 @@ sequenceDiagram
 - 写 `commit` 后启动 800 ms 超时；addon 未回 `commit_result` 则返回 `OutcomeUnknown`，不自动重试。
 - `copy` 只在用户显式调用时走系统剪贴板，返回 `CopiedFallback`。
 - `TextDelivery` 已改为异步回调；Controller 用 `QPointer` 保护回调，避免 delivery 晚到访问已销毁对象。
+- final 不再并发直写 `commitString`。`OrderedDeliveryQueue` 在每次 `startSession` 时用 `session_seq` 登记目标；`deliverFinal` 入队；`resolve` 标记空文本、取消或丢弃；`pump` 只允许 `m_nextSeq` 队头交付。后开始的会话即使先拿到 final，也不能越过先开始的会话；旧会话的晚到 final 只更新后台文本，不改写新会话 UI。
 
 ### 5.5 已验证的真实链路
 
@@ -319,7 +320,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 **取消入口**：`Arming/Recording` 时按 Esc 取消。addon 在 `onKeyEvent()` 拦截 Esc，发送 `cancel`（带当前 `ticket_id`），并吃掉 press/release 整段序列；空闲 Esc 不拦截，原样交给应用。Core 的 `onCancelForTicket()` 只接受当前会话或当前 target 的 ticket，避免旧取消误杀新会话。经典胶囊不再显示鼠标“取消”文字，`timer` 右边距从 60 px 收回 18 px。
 
-**取消竞态收口**：真实后端 `cancel()` 之后 ASR 不一定立刻推 `idle`；如果用户马上再按 F8，旧实现会直接 `begin`，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 `Cancelling` 瞬态：`onCancel/onFocusOut/dismissError/failSession` 先把状态置 `Cancelling`、停四个会话定时器，再发 `cancel()`；只有收到 ASR `idle` 才 `finishCancel()`。`onHotkeyPressed` 在 `Cancelling` 期间不 `begin`，而是记 `m_restartPending`；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 `Idle`，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 `begin` 仍可能撞上未收尾的真实任务。
+**取消竞态收口**：真实后端 `cancel()` 之后 ASR 不一定立刻推 `idle`；如果用户马上再按 F8，旧实现会直接 `begin`，AsrCaptureBackend 可能返回 1003（已有任务）。本轮新增 `Cancelling` 瞬态：`onCancel/onFocusOut/dismissError/failSession` 先把状态置 `Cancelling`、停四个会话定时器，再发 `cancel()`；只有收到 ASR `idle` 才 `finishCancel()`。`onHotkeyPressed` 在 `Cancelling` 期间不 `begin`，而是记 `PendingStart::AfterCancel`；等 idle 后若热键仍按住才真正开新会话，若已经松手就回 `Idle`，避免留下没人按住的会话。2 s 是防卡死兜底（ASR cancel 的 finishing 宽限为 1.5 s），不是后端 ack 的替代；超时后强行 `begin` 仍可能撞上未收尾的真实任务。
 
 **commit 已发出后的取消**：`m_deliveryInFlight=true` 时 `onCancel/onFocusOut` 直接返回。目标框里已经写入的文字无法撤回，取消只能阻止尚未发出的 commit；结果仍由交付回调定性为 `Inserted/OutcomeUnknown`。
 
@@ -333,7 +334,7 @@ addon 增加 400 ms 焦点宽限：录音中短暂失焦不立即取消；同一
 
 旧实现里，松键后进入 `Finalizing` 的几十到几百毫秒内再按 F8，按键会被当成“旧会话还没收尾”而丢弃；用户已经开始说话，但第二段音频没有进入新的 ASR 任务。现在分三层处理：
 
-1. **按键排队**：`Finalizing` 中按下置 `m_restartPending`、`m_keyDown=true`。旧 final 交付完成（`Inserted/CopiedFallback/None`）后调用 `settleAndMaybeRestart()`，只有 `Idle && !m_sessionActive && m_restartPending && m_keyDown` 才 `startSession()`。旧 final 成功不再清掉新按下的 pending；若在 `Finalizing` 中又松开，则清 pending 并丢弃预开采集。
+1. **按键排队**：`Finalizing` 中按下置 `PendingStart::AfterFinal`、`m_keyDown=true`。旧 final 交付完成（`Inserted/CopiedFallback/None`）后调用 `settleAndMaybeRestart()`，只有 `Idle && !m_sessionActive && PendingStart != None && m_keyDown` 才 `startSession()`。旧 final 成功不再清掉新按下的 pending；若在 `Finalizing` 中又松开，则清 pending 并丢弃预开采集。
 2. **预开采集**：按下时立刻 `prearmSession()`，真实后端只调 `qwen_capture_begin()`，不 `dispatch(start)`；`beginSession()` 看到已预开只补 `dispatch(start)`。这样旧 final 还在 commit 时，PipeWire 流已经建立、ring 已经在收音频，第二段开头不会被“等旧任务收尾”吞掉。`discardPrearm()` 负责在松手时关闭没人消费的采集。
 3. **目标隔离**：`startSession()` 把当前 `TargetTicket` 快照到 `m_sessionTarget`；`deliverFinal()` 和 `retryDelivery()` 只用会话目标。第二次按下更新 `m_target` 不会把旧 final 串到新窗口；旧交付完成时只有在没有 pending 重启时才 `invalidateTarget()`，不会顺手作废第二次按下的 ticket。
 
@@ -401,7 +402,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 - **双 WebSocket 方案 A（两条连接，第二条只预连接，不预 `run-task`）值得做。** 它能把 113 ms 的旧 final 等待从热路径移走，按下后只剩 52 ms 左右的 `run-task → task-started`；叠加 23 ms 预开采集（可并行）后，press2 → Recording 预计 50–70 ms，比现在少约 100 ms。收益来自“旧 final 与新会话解耦”，不是省握手。
 - **方案 B（第二条已 `run-task`、持续喂静音）不建议做默认。** 它能再省 52 ms，但空闲任务一直计费、占配额，还会引入 partial 重复、commit 串行、取消隔离和空闲超时；为了几十毫秒不值得。
 - **“按下时新建 WS”不应做。** 210 ms > 166 ms，是负收益。
-- 双 WS A 不修复按键丢失（已由 `m_restartPending` 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。
+- 双 WS A 不修复按键丢失（已由 `PendingStart` 修复），不提升识别准确率，也不把多个广播订阅者变成多个并行任务；它只解决“第二段必须等旧 final 回 Idle”的头部阻塞。
 
 方案 A 已按 5.13 落地；本节保留的是决策依据和“为什么不做 B / 不在按下时新建 WS”的边界。
 
@@ -450,6 +451,19 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 `voice-ui-tests` 24 项、`voice-ui-broker-tests` 7 项、`ctest` 2/2 全部通过。`dualHandleOverlapsBeforeOldFinal` 用假三槽后端验证旧 final 前按下直接 `Recording`、旧 final 用 `old-editor` 单独交付、新会话结束才用 `new-editor`；`releaseDuringFinalizingAfterHoldStartsPendingSegment` 验证按住超过阈值的 pending 段不会丢；`releaseDuringFinalizingUsesEventTimeNotProcessingTime` 验证按住时长按物理事件时间计算。
 
+#### 5.13.2 release 对齐切点（alpha9/alpha10）
+
+press 切点实验暴露了根因：旧 ASR 在 release 后仍然按实时流吃音频，`press` 时调用 `end_now` 只能停止后续喂数据，无法撤回已经进入旧任务的 `release→press` 片段。只要第二段首字早于 press 出现，press 切就会在旧段多出首字、新段再重复一次。切点因此改为 release 对齐：
+
+- release 时 `end_async` 记 `end_anchor_w`，并立刻 `feed_enabled=false`；tail 音频只留在 ring，不再实时进旧 ASR。
+- tail 到期没有重按：收尾线程按实际 tail（含自适应提前收尾）把 ring flush 给旧 ASR，正常结束。
+- tail 未到期就重按：`end_now` 置 `cut_at_release`，收尾线程把旧段 flush 到 `end_anchor_w`（release），旧任务立刻收尾；新段从 release 精确回捞。
+- 新增 `qwen_capture_begin_exact` / `qwen_capture_seek_preroll` / `qwen_capture_reset_voice_marker_at`：第二段的 pre-roll 不做 64 ms 网格取整，也不做语音门控裁切，`pre_ms = press-release`（上限 `tail_ms`）。provisional 路径同样用这个精确起点，语音 onset 可以回退到 release 之前，避免 press 前已经说出的首字被 floor 挡掉。
+- 切分 fallback 不再在 press 点 `prearmSession()`：采集流常开、ring 继续写，等 ready slot 后直接用 release 精确 pre 起会话；否则读指针会被推到 press，绕开 release 锚点。
+- 正常结束仍保留自适应收尾：`tail_min_ms=128` 后 `select_preroll` 没有有效语音就提前 flush，典型 128–160 ms，不固定等满 256 ms。
+
+边界矩阵（TTS A/B 语料，release 3440 ms / press 3560 ms）显示：`overlap_50` 中 B 在 press 前 70 ms 已开始，press 切旧段多出“举。”且新段重复“举”；release 切旧段干净、新段完整。alpha9 的真实按键验收待补。
+
 ## 6. HUD 实现
 
 窗口是 760×150 透明 `QQuickView`，`Qt::Tool | FramelessWindowHint | WindowStaysOnTopHint | WindowDoesNotAcceptFocus`，胶囊底部居中。这样不会进入任务栏，也不会抢输入焦点。窗口按胶囊/toast 的实际可见区域动态 `setMask()`，透明区域同时输入穿透；Idle 且 toast 消失后 mask 为 1×1。
@@ -475,7 +489,7 @@ python3 tools/repress_probe.py --real --gap-ms 250 --runs 2 --no-prearm
 
 `partial` 三套主题共用 `TailText.qml`：单行 15 px、Medium 字重；内容溢出时右端固定在视口右边界，左侧裁切并在溢出时显示 12 px 渐隐，视觉上像内容向左滚动。它不换行、不改变卡片高度，也不做持续滚动动画。
 
-**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、录音/打开设置快捷键、唯一内置模型卡片、API Key 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。语音服务不再暴露 Endpoint 编辑：模型固定为 `Qwen-Audio-3.1-ASR-Flash-Message`，旁边提供百炼控制台链接；UI 与产品 env 不再暴露 Endpoint；ASR 适配层固定官方端点，避免出现第二套配置面。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
+**图形化设置**：`voice-stack-settings` 是独立 Qt Quick 窗口，不常驻、不抢焦点。它提供三套主题选择、句间拼接方式（换行/空格/句号）、录音/打开设置快捷键、唯一内置模型卡片、API Key 编辑、`voice-stack-status` 状态自检与 `systemctl --user restart voice-stack-ui.service`。语音服务不再暴露 Endpoint 编辑：模型固定为 `Qwen-Audio-3.1-ASR-Flash-Message`，旁边提供百炼控制台链接；UI 与产品 env 不再暴露 Endpoint；ASR 适配层固定官方端点，避免出现第二套配置面。快捷键输入框点击后直接捕获组合键，按 Esc 退出捕获、Backspace/Delete 清空；保存时统一规范化为 `Control+Alt+Shift+Super` 顺序。Key 只在 C++ 后端内存中保留，QML 只拿掩码；留空表示保留旧 Key。写配置使用 `QSaveFile` 原子替换，最后 `chmod 0600`。设置程序用运行时目录下的 `QLockFile + QLocalServer` 做单实例，重复启动只激活已有窗口后退出。
 
 **API Key 存储**：优先写入系统 Secret Service（libsecret），由 `voice-stack-keyring` CLI 与 Qt 设置后端共用同一 schema；密钥环不可用、未解锁或构建时未启用 libsecret 时，回退到权限 0600 的 `voice-ui.env`。设置页显示当前实际存储位置。迁移是惰性的：首次保存时把旧 env Key 写入密钥环并清空 env 中的 Key；`voice-stack-ui` 启动脚本在 env 为空时从密钥环读取，`voice-stack-status` 也会识别密钥环中的 Key。
 
@@ -592,7 +606,7 @@ Controller 的 `applySnapshot(const SnapshotFrame &)` 只消费结构：先 `acc
 
 1. `seq/state/level/composing/committed_tail/ended_seq/last_error` 字段解码。
 2. 旧 `seq` 整帧丢弃。
-3. `committed_tail` 按 `sid` 去重，新增句追加换行。
+3. `committed_tail` 按 `sid` 去重，新增句按 `sentence_separator` 追加（换行 / 空格 / 句号，默认换行）。
 4. 空 `composing.text` 保留上一帧 partial。
 5. `endedSeq` 记录。
 

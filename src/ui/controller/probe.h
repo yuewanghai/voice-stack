@@ -36,9 +36,13 @@ inline void probeEvent(const QJsonObject &event)
     if (!probeEnabled()) {
         return;
     }
+    QJsonObject stamped = event;
+    if (!stamped.contains(QStringLiteral("mono_ms"))) {
+        stamped.insert(QStringLiteral("mono_ms"), static_cast<double>(monotonicMs()));
+    }
     qInfo().noquote() << (QStringLiteral("voice-probe: ")
                           + QString::fromUtf8(
-                                QJsonDocument(event).toJson(QJsonDocument::Compact)));
+                                QJsonDocument(stamped).toJson(QJsonDocument::Compact)));
 }
 
 } // namespace voice::ui::detail

@@ -18,6 +18,7 @@ private slots:
     void keepsPartialWhenComposingEmpty();
     void clearsPartialOnExplicitComposingNull();
     void recordsEndedSeq();
+    void joinsSentencesWithConfiguredSeparator();
 };
 
 void SessionSnapshotTest::decodeFields()
@@ -111,6 +112,34 @@ void SessionSnapshotTest::dedupesCommittedSid()
     const auto second = acc.applyText(duplicate);
     QVERIFY(second.finalChanged);
     QCOMPARE(second.finalText, QStringLiteral("甲\n乙\n丙"));
+}
+
+void SessionSnapshotTest::joinsSentencesWithConfiguredSeparator()
+{
+    SnapshotFrame frame;
+    frame.state = QStringLiteral("streaming");
+    frame.seq = 1;
+    frame.committedTail = {
+        CommittedSentence{1, QStringLiteral("第一句")},
+        CommittedSentence{2, QStringLiteral("第二句")},
+    };
+
+    SnapshotTextAccumulator space;
+    space.setSentenceSeparator(QStringLiteral("space"));
+    QVERIFY(space.acceptSequence(frame.seq));
+    QCOMPARE(space.applyText(frame).finalText, QStringLiteral("第一句 第二句"));
+
+    SnapshotTextAccumulator period;
+    period.setSentenceSeparator(QStringLiteral("period"));
+    QVERIFY(period.acceptSequence(frame.seq));
+    QCOMPARE(period.applyText(frame).finalText, QStringLiteral("第一句。第二句"));
+
+    QCOMPARE(applySentenceSeparator(QStringLiteral("甲\n乙"), QStringLiteral("newline")),
+             QStringLiteral("甲\n乙"));
+    QCOMPARE(applySentenceSeparator(QStringLiteral("甲\n乙"), QStringLiteral("space")),
+             QStringLiteral("甲 乙"));
+    QCOMPARE(applySentenceSeparator(QStringLiteral("甲\n乙。"), QStringLiteral("period")),
+             QStringLiteral("甲。乙。"));
 }
 
 void SessionSnapshotTest::keepsPartialWhenComposingEmpty()

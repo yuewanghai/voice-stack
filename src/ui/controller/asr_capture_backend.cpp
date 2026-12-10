@@ -264,10 +264,20 @@ int AsrCaptureBackend::beginSession()
 
 int AsrCaptureBackend::beginSessionRapid()
 {
-    return beginSessionImpl(true);
+    return beginSessionImpl(true, 0);
 }
 
-int AsrCaptureBackend::beginSessionImpl(bool rapid)
+int AsrCaptureBackend::beginSessionRapidAt(int prerollMs)
+{
+    return beginSessionImpl(true, prerollMs);
+}
+
+int AsrCaptureBackend::lastEndPrerollMs() const
+{
+    return m_capture ? qwen_capture_last_end_preroll_ms(m_capture) : 0;
+}
+
+int AsrCaptureBackend::beginSessionImpl(bool rapid, int prerollMs)
 {
     if (!m_asr[0] || !m_asr[1] || !m_asr[2] || !m_capture) {
         return QWEN_ASR_ERR_INVALID_STATE;
@@ -292,7 +302,7 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid)
         if (m_captureRecording) {
             rc = routeTo(nextSlot);
         } else {
-            rc = beginCaptureOn(nextSlot, rapid);
+            rc = beginCaptureOn(nextSlot, rapid, prerollMs);
         }
         if (rc != 0) {
             qWarning("voice-ui: capture switch to slot %d failed rc=%d", nextSlot, rc);
@@ -348,7 +358,7 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid)
             return rc;
         }
     } else {
-        rc = beginCaptureOn(slot, rapid);
+        rc = beginCaptureOn(slot, rapid, prerollMs);
         if (rc != 0) {
             qWarning("voice-ui: capture_begin failed rc=%d", rc);
             return rc;
@@ -429,6 +439,16 @@ int AsrCaptureBackend::prearmSession()
 
 int AsrCaptureBackend::beginProvisional()
 {
+    return beginProvisionalImpl(0);
+}
+
+int AsrCaptureBackend::beginProvisionalAt(int prerollMs)
+{
+    return beginProvisionalImpl(prerollMs);
+}
+
+int AsrCaptureBackend::beginProvisionalImpl(int prerollMs)
+{
     auto reject = [&](const char *reason, int rc) {
         probeEvent(QJsonObject{
             {QStringLiteral("evt"), QStringLiteral("provisional_begin_reject")},
@@ -464,8 +484,11 @@ int AsrCaptureBackend::beginProvisional()
         slot = nextSlot;
         m_draining[previous] = true;
         m_activeSlot = slot;
-        resetSlotText(slot);
     }
+    // 每次新会话都必须清掉该槽位上一轮的文本。只清 overlap 的新槽不够：
+    // 普通 provisional 会复用同一个槽，旧 committed_tail 会一直累积到
+    // m_text[slot]，下一次 deferredFinal 就会把上一句甚至前几句重新交付。
+    resetSlotText(slot);
     // provisional 在按下时就分配会话号；真正 run-task 可能晚到数百毫秒。
     // 期间到达的旧槽快照会因 session_id 不匹配被丢弃。
     m_slotSessionId[slot] = m_nextSessionId++;
@@ -478,8 +501,11 @@ int AsrCaptureBackend::beginProvisional()
         rc = routeTo(slot);
     } else if (m_captureRecording) {
         rc = routeTo(slot);
+        if (rc == 0 && prerollMs > 0) {
+            rc = qwen_capture_seek_preroll(m_capture, prerollMs);
+        }
     } else {
-        rc = beginCaptureOn(slot, true);
+        rc = beginCaptureOn(slot, true, prerollMs);
     }
     if (rc != 0) {
         if (previous >= 0) {
@@ -506,7 +532,10 @@ int AsrCaptureBackend::beginProvisional()
     // 只把新写入的样本当候选，避免上一段尾音误触发。
     // 但 prearmSession 已在按下点 reset 过；接管时不能再 reset，否则会丢掉
     // 用户在等待旧 final 期间已经说出的第二段开头。
-    if (!adoptPrearm || !m_prearmMarkerArmed) {
+    if (prerollMs > 0) {
+        // 快速重按第二段：press 之前已经出现的首字仍属于本轮，不能推进 floor。
+        qwen_capture_reset_voice_marker_at(m_capture, prerollMs);
+    } else if (!adoptPrearm || !m_prearmMarkerArmed) {
         qwen_capture_mark_preroll_floor(m_capture);
         qwen_capture_reset_voice_marker(m_capture);
     }
@@ -1095,7 +1124,7 @@ int AsrCaptureBackend::routeTo(int slot)
     return qwen_capture_route(m_capture, m_asr[slot]);
 }
 
-int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
+int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid, int prerollMs)
 {
     if (slot < 0 || slot >= kSlotCount || !m_capture || !m_asr[slot]) {
         return QWEN_ASR_ERR_INVALID_STATE;
@@ -1120,7 +1149,10 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid)
         return rc;
     }
     qInfo().noquote() << "voice-ui: evt capture_begin_call" << QDateTime::currentMSecsSinceEpoch();
-    rc = qwen_capture_begin_ex(m_capture, "ui-session", rapid ? 0 : -1, rapid ? 0 : -1);
+    rc = rapid
+        ? qwen_capture_begin_exact(m_capture, "ui-session",
+                                   std::max(0, prerollMs), 0)
+        : qwen_capture_begin_ex(m_capture, "ui-session", -1, -1);
     qInfo().noquote() << "voice-ui: evt capture_begin_return" << QDateTime::currentMSecsSinceEpoch();
     if (rc == 0) {
         if (m_captureEnding) {

@@ -365,6 +365,16 @@ impl Ring {
         self.voice_epoch_start.0.store(w, Ordering::Release);
     }
 
+    /// 从“当前写位置往前 preroll”开始重新找首个有效语音。
+    /// 快速重按的第二段需要把 epoch 起点放回 release，否则 press 之前
+    /// 已经出现的首字会被 floor 挡掉。
+    pub fn reset_voice_marker_at(&self, preroll: u64) {
+        let w = self.w.0.load(Ordering::Acquire);
+        let start = w.saturating_sub(preroll);
+        self.voice_onset.0.store(u64::MAX, Ordering::Release);
+        self.voice_epoch_start.0.store(start, Ordering::Release);
+    }
+
     /// 本次 provisional 的绝对起点（按下时的写位置）。
     pub fn voice_epoch_samples(&self) -> u64 {
         self.voice_epoch_start.0.load(Ordering::Acquire)

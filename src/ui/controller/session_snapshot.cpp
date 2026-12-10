@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QStringList>
 
 namespace voice::ui {
 
@@ -41,6 +42,40 @@ SnapshotFrame decodeSnapshot(const QJsonObject &root)
     frame.errorCode = lastError.value(QStringLiteral("code")).toInt(0);
     frame.errorMessage = lastError.value(QStringLiteral("msg")).toString();
     return frame;
+}
+
+QString applySentenceSeparator(const QString &text, const QString &separator)
+{
+    if (separator == QLatin1String("newline") || separator.isEmpty()) {
+        return text;
+    }
+    QStringList parts = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+        return text;
+    }
+    if (separator == QLatin1String("space")) {
+        for (QString &part : parts) {
+            part = part.trimmed();
+        }
+        return parts.join(QLatin1Char(' '));
+    }
+    if (separator == QLatin1String("period")) {
+        QString out;
+        for (QString part : parts) {
+            part = part.trimmed();
+            if (part.isEmpty()) {
+                continue;
+            }
+            out += part;
+            if (!part.endsWith(QChar(0x3002)) && !part.endsWith(QChar(0xFF01))
+                && !part.endsWith(QChar(0xFF1F)) && !part.endsWith(QLatin1Char('.'))
+                && !part.endsWith(QLatin1Char('!')) && !part.endsWith(QLatin1Char('?'))) {
+                out += QChar(0x3002); // 。
+            }
+        }
+        return out;
+    }
+    return text;
 }
 
 SnapshotFrame decodeSnapshotJson(const QString &json, QString *error)
@@ -88,8 +123,18 @@ SnapshotTextAccumulator::TextChange SnapshotTextAccumulator::applyText(const Sna
             continue;
         }
         m_committedById.insert(sentence.sid, sentence.text);
-        if (!m_finalText.isEmpty() && !m_finalText.endsWith(QLatin1Char('\n'))) {
-            m_finalText += QLatin1Char('\n');
+        if (!m_finalText.isEmpty()) {
+            if (m_sentenceSeparator == QLatin1String("period")) {
+                if (!m_finalText.endsWith(QChar(0x3002)) && !m_finalText.endsWith(QChar(0xFF01))
+                    && !m_finalText.endsWith(QChar(0xFF1F)) && !m_finalText.endsWith(QLatin1Char('.'))
+                    && !m_finalText.endsWith(QLatin1Char('!')) && !m_finalText.endsWith(QLatin1Char('?'))) {
+                    m_finalText += QChar(0x3002);
+                }
+            } else if (m_sentenceSeparator == QLatin1String("space")) {
+                m_finalText += QLatin1Char(' ');
+            } else {
+                m_finalText += QLatin1Char('\n');
+            }
         }
         m_finalText += sentence.text;
         change.finalChanged = true;

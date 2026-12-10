@@ -211,6 +211,20 @@ int qwen_capture_end_async_ex(qwen_capture *cap, int tail_ms);
  */
 int qwen_capture_end_now(qwen_capture *cap);
 
+/* 快速重按第二段：把 provisional 语音起点回退到当前写位置前 preroll_ms。 */
+int qwen_capture_reset_voice_marker_at(qwen_capture *cap, int preroll_ms);
+
+/* 精确移动读指针到当前写位置前 preroll_ms，不做取整与门控。 */
+int qwen_capture_seek_preroll(qwen_capture *cap, int preroll_ms);
+
+/* 上次收尾终点到当前写位置的毫秒数；0 表示还没有收尾终点。 */
+int qwen_capture_last_end_preroll_ms(qwen_capture *cap);
+
+/* 精确 pre-roll begin：preroll/tail 不做 64 ms 网格对齐，也不做语音门控裁切。
+ * 只用于快速重按第二段，切点由 release/press 事件决定。 */
+int qwen_capture_begin_exact(qwen_capture *cap, const char *task,
+                             int preroll_ms, int tail_ms);
+
 /** 1 = tail/关麦仍在进行；0 = 已结束或没有收尾。 */
 int qwen_capture_is_ending(qwen_capture *cap);
 

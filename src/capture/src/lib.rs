@@ -215,6 +215,14 @@ pub struct Capture {
     session_tail_ms: AtomicU64,
     /// 切分/立即收尾：让正在睡的 tail 线程提前进入 flush。
     tail_cut: AtomicBool,
+    /// release 时钉住的写位置。正常收尾 flush 到 anchor+实际 tail；
+    /// 快速重按则 flush 到 anchor，保证旧段不含 release 之后的第二段音频。
+    end_anchor_w: AtomicU64,
+    // 上一次收尾真正 flush 到的绝对写位置；用于“旧段已结束”时给新段选边界，
+    // 避免从 release 重新回捞已经进了旧 ASR 的音频。
+    last_end_w: AtomicU64,
+    /// 本次 end 是否按 release 对齐截断（end_now 路径置 true）。
+    cut_at_release: AtomicBool,
     recording: Arc<AtomicBool>,
     /// VAD 线程停止标志与句柄；模型加载失败时线程退出并回退原始能量门。
     vad_stop: Arc<AtomicBool>,
@@ -236,6 +244,8 @@ pub struct Capture {
     neg_channels: AtomicU64,
     task: Mutex<String>,
     last_error: Mutex<String>,
+    /// 当前流钉住的默认源节点 id。默认源切换后，下一次 begin 必须重开流。
+    pinned_source: Mutex<Option<String>>,
     backend: Mutex<Option<pw::Resampler>>,
     drain: Mutex<Option<JoinHandle<()>>>,
     stop_drain: Arc<AtomicBool>,
@@ -291,6 +301,9 @@ impl Capture {
             session_preroll_ms: AtomicU64::new(cfg.preroll_ms as u64),
             session_tail_ms: AtomicU64::new(cfg.tail_ms as u64),
             tail_cut: AtomicBool::new(false),
+            end_anchor_w: AtomicU64::new(0),
+            last_end_w: AtomicU64::new(0),
+            cut_at_release: AtomicBool::new(false),
             recording: Arc::new(AtomicBool::new(false)),
             vad_stop: Arc::new(AtomicBool::new(false)),
             vad_thread: Mutex::new(None),
@@ -305,6 +318,7 @@ impl Capture {
             neg_channels: AtomicU64::new(0),
             task: Mutex::new(String::from("default")),
             last_error: Mutex::new(String::new()),
+            pinned_source: Mutex::new(None),
             backend: Mutex::new(None),
             drain: Mutex::new(None),
             stop_drain: Arc::new(AtomicBool::new(false)),
@@ -402,7 +416,7 @@ impl Capture {
 
     /// 启动异步收尾：松键后 tail 由收尾线程完成，UI 线程不再 sleep。
     /// 返回 0 只表示收尾已排队；真正关麦要等 `qwen_capture_is_ending` 变 0。
-    fn end_async_impl(arc: &Arc<Capture>) -> c_int {
+    fn end_async_impl(arc: &Arc<Capture>, cut_at_release: bool) -> c_int {
         let s: &Capture = arc;
         if !s.recording.swap(false, Ordering::AcqRel) {
             return OK;
@@ -412,6 +426,12 @@ impl Capture {
         }
         s.ending.store(true, Ordering::Release);
         s.tail_cut.store(false, Ordering::Release);
+        s.cut_at_release.store(cut_at_release, Ordering::Release);
+        // release 之后不再实时喂旧 ASR：tail 先留在 ring，等自然到期或下一次
+        // press 决定切点。否则 release→press 的音频已经进了旧任务，无法撤回，
+        // 快速重按必然重复第二段首字。
+        s.end_anchor_w.store(s.ring.write_pos(), Ordering::Release);
+        s.feed_enabled.store(false, Ordering::Release);
         let generation = s.end_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let me = arc.clone();
         let handle = std::thread::Builder::new()
@@ -460,7 +480,15 @@ impl Capture {
                 // 先钉住本次 tail 的终点，再停 drain。流常开后 `flush_ring`
                 // 不可能再“追到空”，必须按样本位置有界收尾，否则会吞掉后续
                 // 已经进入 pre-roll 的新音频。
-                let end_w = me.ring.write_pos();
+                let anchor_w = me.end_anchor_w.load(Ordering::Acquire);
+                let actual_tail = me.counters.tail_actual_ms.load(Ordering::Relaxed);
+                let end_w = if me.cut_at_release.load(Ordering::Acquire) {
+                    anchor_w
+                } else {
+                    anchor_w.saturating_add(actual_tail.saturating_mul(16))
+                };
+                let end_w = end_w.min(me.ring.write_pos());
+                me.last_end_w.store(end_w, Ordering::Release);
                 me.stop_drain.store(true, Ordering::Release);
                 if let Some(h) = me.drain.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = h.join();
@@ -497,7 +525,7 @@ impl Capture {
     }
 
     fn end_impl(arc: &Arc<Capture>) -> c_int {
-        let rc = Capture::end_async_impl(arc);
+        let rc = Capture::end_async_impl(arc, false);
         arc.finish_ending();
         rc
     }
@@ -645,6 +673,7 @@ impl Capture {
     /// 真正关闭 PipeWire 流。只用于 destroy/设备错误；正常 end 必须保持流常开。
     fn stop_stream(&self) {
         self.feed_generation.fetch_add(1, Ordering::AcqRel);
+        *self.pinned_source.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if let Some(mut b) = self
             .backend
             .lock()
@@ -761,7 +790,23 @@ impl Capture {
 /// 旧实现只做 `has_voice` 二值门控：全静音发 0，否则整段 256 ms 全发。
 /// 现在改成自适应裁切——前导静音会被裁掉，孤立的上一句尾巴也会被拒绝。
 /// 这不是为了减少字节数，而是为了避免把无语音上下文和上一句尾音带进当前句。
+fn clamp_preroll_to_last_end(s: &Capture, preroll: u64) -> u64 {
+    // 上一段已经 flush 到的样本位置是硬边界。若本次 pre-roll 会跨过它，
+    // 把回捞长度压到“上次终点到现在”，避免把上一句尾巴重新送进新任务，
+    // 表现为新句开头又出现上一句。
+    let last = s.last_end_w.load(Ordering::Acquire);
+    let write = s.ring.write_pos();
+    if last > 0 && last < write {
+        let since = write - last;
+        if since < preroll {
+            return since;
+        }
+    }
+    preroll
+}
+
 fn seek_preroll_gated(s: &Capture, preroll: u64) {
+    let preroll = clamp_preroll_to_last_end(s, preroll);
     let selection = s.ring.select_preroll(preroll);
     s.ring.seek_preroll(selection.samples);
     s.counters
@@ -787,7 +832,7 @@ fn seek_preroll_gated(s: &Capture, preroll: u64) {
 }
 
 /// `begin` 需要 `Arc<Capture>` 以便交给 drain 线程，所以它是自由函数而不是方法。
-fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int {
+fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>, exact_preroll: bool) -> c_int {
     let s: &Capture = arc;
     let (preroll_ms, tail_ms) = trim.unwrap_or((s.cfg.preroll_ms, s.cfg.tail_ms));
     if s.recording.load(Ordering::Acquire) {
@@ -853,12 +898,20 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
                     drop(h);
                 }
                 s.feed_generation.fetch_add(1, Ordering::AcqRel);
+                s.feed_enabled.store(true, Ordering::Release);
                 s.recording.store(true, Ordering::Release);
                 s.stop_drain.store(false, Ordering::Release);
                 // 不清 ring：pre-roll 本来就要把按下前（或上一段尾巴附近）的
                 // 音频带上。清掉会让“pending 段 start→stop”变成空会话。
-                let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
-                seek_preroll_gated(s, preroll);
+                let preroll = clamp_preroll_to_last_end(
+                    s,
+                    s.session_preroll_ms.load(Ordering::Acquire) * 16,
+                );
+                if exact_preroll {
+                    s.ring.seek_preroll(preroll);
+                } else {
+                    seek_preroll_gated(s, preroll);
+                }
                 s.state.store(1, Ordering::Release);
                 return OK;
             }
@@ -880,18 +933,41 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
 
     // 流已经常开：end 不再 stop backend。下一次 begin 直接复用同一条流，
     // 只重置 feed 代际、seek pre-roll、重起 drain。
-    let reusable = {
+    let mut reusable = {
         let b = s.backend.lock().unwrap_or_else(|e| e.into_inner());
         match b.as_ref() {
             Some(x) => x.state() != 4 && !x.target_lost(),
             None => false,
         }
     };
+    // 默认源在两次按键之间被切换时，旧流仍钉在旧节点。这里主动重开，
+    // 而不是等设备报错；只在默认源确实变化时付出一次冷启动成本。
+    if reusable {
+        let pinned = s
+            .pinned_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if source_changed(pinned.as_deref(), default_source_name().as_deref()) {
+            s.stop_stream();
+            s.ring.clear();
+            s.ring.mark_floor();
+            reusable = false;
+        }
+    }
     if reusable {
         s.feed_generation.fetch_add(1, Ordering::AcqRel);
+        s.feed_enabled.store(true, Ordering::Release);
         s.recording.store(true, Ordering::Release);
-        let preroll = s.session_preroll_ms.load(Ordering::Acquire) * 16;
-        seek_preroll_gated(s, preroll);
+        let preroll = clamp_preroll_to_last_end(
+            s,
+            s.session_preroll_ms.load(Ordering::Acquire) * 16,
+        );
+        if exact_preroll {
+            s.ring.seek_preroll(preroll);
+        } else {
+            seek_preroll_gated(s, preroll);
+        }
         s.state.store(1, Ordering::Release);
         return start_drain_thread(arc);
     }
@@ -950,7 +1026,9 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>) -> c_int
     seek_preroll_gated(s, preroll);
 
     s.state.store(1, Ordering::Release);
+    *s.pinned_source.lock().unwrap_or_else(|e| e.into_inner()) = target.clone();
     *s.backend.lock().unwrap_or_else(|e| e.into_inner()) = Some(backend);
+    s.feed_enabled.store(true, Ordering::Release);
     s.recording.store(true, Ordering::Release);
 
     // 5. 起 drain 线程。
@@ -1424,6 +1502,12 @@ pub unsafe extern "C" fn qwen_capture_bind(cap: *mut qwen_capture, asr: *mut c_v
     })
 }
 
+/// 只在两次都拿得到默认源、且节点 id 确实不同的时候重开流。
+/// 探测失败（None）不重开，避免把一次 wpctl 抖动变成用户可感知的冷启动。
+fn source_changed(pinned: Option<&str>, current: Option<&str>) -> bool {
+    matches!((pinned, current), (Some(old), Some(cur)) if old != cur)
+}
+
 /// 取当前默认源的节点编号（`target.object` 用 id 在 PipeWire 里最稳）。
 fn default_source_name() -> Option<String> {
     let out = std::process::Command::new("wpctl")
@@ -1475,7 +1559,7 @@ pub unsafe extern "C" fn qwen_capture_begin(cap: *mut qwen_capture, task: *const
                 Err(_) => return ERR_INVALID_CONFIG,
             }
         };
-        begin_impl(&h.inner, &t, None)
+        begin_impl(&h.inner, &t, None, false)
     })
 }
 
@@ -1510,7 +1594,35 @@ pub unsafe extern "C" fn qwen_capture_begin_ex(
         } else {
             (((tail_ms as u32) / 32) * 32).min(640)
         };
-        begin_impl(&h.inner, &t, Some((p, tl)))
+        begin_impl(&h.inner, &t, Some((p, tl)), false)
+    })
+}
+
+/// 精确 pre-roll 的 begin：不做 64 ms 网格对齐，也不做语音门控裁切。
+/// 只用于快速重按的第二段——切点已经由 release/press 事件钉死，
+/// 再按 64 ms 取整会把切点提前或推后，重新引入重复/吞字。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_begin_exact(
+    cap: *mut qwen_capture,
+    task: *const c_char,
+    preroll_ms: c_int,
+    tail_ms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        let t = if task.is_null() {
+            String::new()
+        } else {
+            match CStr::from_ptr(task).to_str() {
+                Ok(s) => s.to_string(),
+                Err(_) => return ERR_INVALID_CONFIG,
+            }
+        };
+        let p = preroll_ms.max(0) as u32;
+        let tl = tail_ms.max(0) as u32;
+        begin_impl(&h.inner, &t, Some((p, tl)), true)
     })
 }
 
@@ -1528,7 +1640,7 @@ pub unsafe extern "C" fn qwen_capture_end(cap: *mut qwen_capture) -> c_int {
 pub unsafe extern "C" fn qwen_capture_end_async(cap: *mut qwen_capture) -> c_int {
     guard(|| match handle(cap) {
         None => ERR_INVALID_HANDLE,
-        Some(h) => Capture::end_async_impl(&h.inner),
+        Some(h) => Capture::end_async_impl(&h.inner, false),
     })
 }
 
@@ -1546,13 +1658,66 @@ pub unsafe extern "C" fn qwen_capture_end_async_ex(
                 let t = (((tail_ms as u32) / 32) * 32).min(640);
                 h.inner.session_tail_ms.store(t as u64, Ordering::Release);
             }
-            Capture::end_async_impl(&h.inner)
+            Capture::end_async_impl(&h.inner, false)
         }
     })
 }
 
 /// 立即结束当前 tail：把正在睡的收尾线程叫醒，按当前写位置 flush。
 /// 仅用于“切分窗口内下一次按下”——旧段必须在 press 点收尾，不能继续等满 tail。
+/// 把 provisional 的语音起点回退到当前写位置前 `preroll_ms`。
+/// 只用于快速重按第二段：press 之前已经出现的首字必须仍算在本轮。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_reset_voice_marker_at(
+    cap: *mut qwen_capture,
+    preroll_ms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        let p = preroll_ms.max(0) as u64 * 16;
+        h.inner.ring.reset_voice_marker_at(p);
+        OK
+    })
+}
+
+/// 精确移动读指针到当前写位置前 `preroll_ms`，不做 64 ms 取整与语音门控。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_seek_preroll(
+    cap: *mut qwen_capture,
+    preroll_ms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        let p = preroll_ms.max(0) as u64 * 16;
+        let p = clamp_preroll_to_last_end(&h.inner, p);
+        h.inner.ring.seek_preroll(p);
+        OK
+    })
+}
+
+/// 上次收尾终点到当前写位置之间的毫秒数。
+/// 旧段已经结束、press 落在 tail 窗口内时，新段应从旧段终点接着走，
+/// 而不是从 release 重捞已经进了旧 ASR 的音频。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_last_end_preroll_ms(cap: *mut qwen_capture) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return 0;
+        };
+        let w = h.inner.ring.write_pos();
+        let last = h.inner.last_end_w.load(Ordering::Acquire);
+        if last == 0 {
+            return 0;
+        }
+        let ms = w.saturating_sub(last) / 16;
+        ms.min(i32::MAX as u64) as c_int
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn qwen_capture_end_now(cap: *mut qwen_capture) -> c_int {
     guard(|| {
@@ -1561,7 +1726,13 @@ pub unsafe extern "C" fn qwen_capture_end_now(cap: *mut qwen_capture) -> c_int {
         };
         h.inner.session_tail_ms.store(0, Ordering::Release);
         h.inner.tail_cut.store(true, Ordering::Release);
-        OK
+        h.inner.cut_at_release.store(true, Ordering::Release);
+        // release 已经发过 end_async：叫醒收尾线程，flush 到 release 锚点。
+        if h.inner.ending.load(Ordering::Acquire) {
+            return OK;
+        }
+        // 还没进收尾（例如 release 丢失）：现在起一个 release 对齐的零 tail 收尾。
+        Capture::end_async_impl(&h.inner, true)
     })
 }
 
@@ -1840,5 +2011,20 @@ mod vad_integration_tests {
         assert_eq!(cap.voice_onset_ms(), -1, "纯静音不应发布 onset");
         cap.recording.store(false, Ordering::Release);
         cap.stop_vad();
+    }
+}
+
+
+#[cfg(test)]
+mod source_switch_tests {
+    use super::source_changed;
+
+    #[test]
+    fn detects_only_real_source_change() {
+        assert!(source_changed(Some("41"), Some("52")));
+        assert!(!source_changed(Some("41"), Some("41")));
+        assert!(!source_changed(None, Some("52")));
+        assert!(!source_changed(Some("41"), None));
+        assert!(!source_changed(None, None));
     }
 }

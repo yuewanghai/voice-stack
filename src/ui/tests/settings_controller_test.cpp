@@ -22,6 +22,7 @@ private slots:
     void normalizesHotkeysAndWritesThem();
     void acceptsInsertAndBackspaceCancel();
     void realtimeCaptureDefaultsOnAndPersists();
+    void sentenceSeparatorDefaultsToNewlineAndPersists();
 };
 
 static void writeInitialFiles(const QString &root)
@@ -259,6 +260,32 @@ void SettingsControllerTest::realtimeCaptureDefaultsOnAndPersists()
     QVERIFY(after.open(QIODevice::ReadOnly));
     const QJsonObject saved = QJsonDocument::fromJson(after.readAll()).object();
     QCOMPARE(saved.value(QStringLiteral("realtime_capture")).toBool(true), false);
+}
+
+void SettingsControllerTest::sentenceSeparatorDefaultsToNewlineAndPersists()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    writeInitialFiles(tmp.path());
+
+    SettingsController controller;
+    QCOMPARE(controller.sentenceSeparator(), QStringLiteral("newline"));
+    controller.setSentenceSeparator(QStringLiteral("space"));
+    QCOMPARE(controller.sentenceSeparator(), QStringLiteral("space"));
+
+    QFile settings(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(settings.open(QIODevice::ReadOnly));
+    QJsonObject object = QJsonDocument::fromJson(settings.readAll()).object();
+    QCOMPARE(object.value(QStringLiteral("sentence_separator")).toString(), QStringLiteral("space"));
+
+    QVERIFY(controller.save(QStringLiteral("classic"), QString(),
+                            QStringLiteral("F8"), QStringLiteral("Control+Alt+V"),
+                            QStringLiteral("Escape")));
+    QFile after(tmp.path() + QStringLiteral("/voice-stack/settings.json"));
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    object = QJsonDocument::fromJson(after.readAll()).object();
+    QCOMPARE(object.value(QStringLiteral("sentence_separator")).toString(), QStringLiteral("space"));
 }
 
 QTEST_GUILESS_MAIN(SettingsControllerTest)

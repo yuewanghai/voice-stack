@@ -109,6 +109,7 @@ fi
 BINDIR="$PREFIX/bin"
 LIBDIR="$PREFIX/lib/voice-stack"
 APPDIR="$PREFIX/share/applications"
+ICONDIR="$PREFIX/share/icons/hicolor"
 ASR_LIB="$ROOT/src/asr/target/abi4/release/libqwen_asr.so.4"
 CAPTURE_LIB="$ROOT/src/capture/target/release/libqwen_capture.so.4"
 
@@ -126,6 +127,11 @@ fi
 
 for script in voice-stack-ui voice-stack-config voice-stack-status voice-stack-autostart; do
     "${SUDO[@]}" install -m 0755 "$ROOT/tools/$script" "$BINDIR/$script"
+done
+
+for size in 16 24 32 48 64 128 256 512; do
+    "${SUDO[@]}" install -Dm644 "$ROOT/packaging/icons/voice-stack-${size}.png" \
+        "$ICONDIR/${size}x${size}/apps/voice-stack.png"
 done
 
 tmp_config_desktop="$(mktemp)"

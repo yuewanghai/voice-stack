@@ -24,6 +24,19 @@ install -Dm755 "$ROOT/src/asr/target/abi4/release/libqwen_asr.so.4" \
 install -Dm755 "$ROOT/src/capture/target/release/libqwen_capture.so.4" \
     "$DEST/usr/lib/voice-stack/libqwen_capture.so.4"
 
+# Silero VAD 需要 ORT API 22；系统 Deepin 只有 1.21，因此随包携带。
+install -Dm755 "$ROOT/vendor/ort/lib/libonnxruntime.so.1.22.1" \
+    "$DEST/usr/lib/voice-stack/libonnxruntime.so.1.22.1"
+ln -sfn libonnxruntime.so.1.22.1 "$DEST/usr/lib/voice-stack/libonnxruntime.so"
+install -Dm644 "$ROOT/vendor/ort/LICENSE" \
+    "$DEST/usr/share/doc/voice-stack/ONNXRuntime-LICENSE"
+
+echo "== 安装应用图标 =="
+for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "$ROOT/packaging/icons/voice-stack-${size}.png" \
+        "$DEST/usr/share/icons/hicolor/${size}x${size}/apps/voice-stack.png"
+done
+
 echo "== 生成 desktop / systemd / addon 配置 =="
 install -d "$DEST/usr/share/applications" \
            "$DEST/usr/lib/systemd/user" \
