@@ -43,9 +43,14 @@ const DRAIN_BACKOFF_MS: u64 = 5;
 const CAPTURE_STALL_MS: u64 = 1200;
 /// Silero V6 单窗判决阈值。第一版取 0.5；不要用双窗，避免额外 32 ms。
 const VAD_THRESHOLD: f32 = 0.5;
-/// 高能量 fallback：连续两个 512 帧都超过该 RMS 才绕过 VAD 否决。
-/// 5 ms 按键声只占一帧，不会触发；持续说话即使模型漏判也不会丢首字。
-const VAD_FALLBACK_RMS: f64 = 2_000.0;
+/// 快速起点门：连续两个 512 帧（64 ms）都有语音级能量才拉起任务。
+/// Silero 单窗判决通常要 300–600 ms 才稳定，直接把它放在 run-task 前面会
+/// 把首字延迟整体推后；这里用 64 ms 持续能量先开门，VAD 仍继续跑，
+/// 负责软起音和“按键声 vs 真语音”的兜底判断。
+const VAD_FAST_GATE_RMS: f64 = 90.0;
+const VAD_FAST_GATE_PEAK: f64 = 500.0;
+/// 5–10 ms 按键声只占一帧，不会连续命中两帧。
+const VAD_FAST_GATE_FRAMES: u32 = 2;
 
 /* ------------------------------------------------------------- 配置与状态 */
 
@@ -698,6 +703,14 @@ impl Capture {
         self.ring.reset_voice_marker();
     }
 
+    /// 仅诊断：原始 5 ms 能量起点，不受 VAD 门控影响；未检测到返回 -1。
+    pub fn raw_onset_ms(&self) -> i32 {
+        match self.ring.raw_onset_ms() {
+            Some(ms) => ms.min(i32::MAX as u64) as i32,
+            None => -1,
+        }
+    }
+
     /// 本轮 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 -1。
     pub fn voice_onset_ms(&self) -> i32 {
         match self.ring.voice_onset_ms() {
@@ -708,8 +721,15 @@ impl Capture {
 
     /// 把读指针裁到首个能量帧起点。尚未检测到能量时返回 -1，读指针不变。
     pub fn trim_to_voice_onset(&self, lead_ms: i32) -> i32 {
+        self.trim_to_voice_onset_gated(lead_ms, 0)
+    }
+
+    /// `lead_ms` 的前导段只有在能量达到 `threshold_rms` 时才保留；
+    /// 否则从 onset 本身开始消费，避免把按键静音/底噪当作 pre-roll 上传。
+    pub fn trim_to_voice_onset_gated(&self, lead_ms: i32, threshold_rms: i32) -> i32 {
         let lead = lead_ms.max(0) as u64;
-        match self.ring.seek_voice_onset(lead) {
+        let threshold = threshold_rms.max(0) as f64;
+        match self.ring.seek_voice_onset_gated(lead, threshold) {
             Some(_) => self.voice_onset_ms(),
             None => -1,
         }
@@ -1171,6 +1191,35 @@ fn vad_loop(
                 if frame.len() != vad::FRAME_SAMPLES {
                     break;
                 }
+
+                // 先做 64 ms 持续能量门：它只决定“何时拉起 run-task”，
+                // 不替代 Silero。这样首字不用等模型 300–600 ms 的确认，
+                // 同时 5 ms 按键声也不会因为单帧峰值而误开任务。
+                let sum: f64 = frame.iter().map(|&x| (x as f64) * (x as f64)).sum();
+                let rms = (sum / frame.len() as f64).sqrt();
+                let peak = frame
+                    .iter()
+                    .map(|&x| x.unsigned_abs() as f64)
+                    .fold(0.0, f64::max);
+                if rms >= VAD_FAST_GATE_RMS || peak >= VAD_FAST_GATE_PEAK {
+                    if loud_run == 0 {
+                        loud_start = cursor;
+                    }
+                    loud_run += 1;
+                    if loud_run >= VAD_FAST_GATE_FRAMES {
+                        if ring.publish_vad_onset(loud_start) {
+                            counters.vad_fallback.fetch_add(1, Ordering::Relaxed);
+                            let ms =
+                                loud_start.saturating_sub(epoch) * 1000 / ring::SAMPLE_RATE;
+                            counters.vad_last_onset_ms.store(ms, Ordering::Relaxed);
+                        }
+                        onset_sent = true;
+                        break;
+                    }
+                } else {
+                    loud_run = 0;
+                }
+
                 let t0 = Instant::now();
                 let prob = match model.infer(&frame) {
                     Ok(p) => p,
@@ -1203,27 +1252,6 @@ fn vad_loop(
                 break;
             }
 
-            // 高能量 fallback：只看持续两窗（>=64 ms）的能量，不把 5 ms 按键声
-            // 当成语音。它不覆盖 VAD 的肯定判决，只在模型漏判时兜底。
-            let sum: f64 = frame.iter().map(|&x| (x as f64) * (x as f64)).sum();
-            let rms = (sum / frame.len() as f64).sqrt();
-            if rms >= VAD_FALLBACK_RMS {
-                if loud_run == 0 {
-                    loud_start = cursor;
-                }
-                loud_run += 1;
-                if loud_run >= 2 {
-                    if ring.publish_vad_onset(loud_start) {
-                        counters.vad_fallback.fetch_add(1, Ordering::Relaxed);
-                        let ms = loud_start.saturating_sub(epoch) * 1000 / ring::SAMPLE_RATE;
-                        counters.vad_last_onset_ms.store(ms, Ordering::Relaxed);
-                    }
-                    onset_sent = true;
-                    break;
-                }
-            } else {
-                loud_run = 0;
-            }
             cursor += vad::FRAME_SAMPLES as u64;
             processed += 1;
         }
@@ -1793,6 +1821,17 @@ pub unsafe extern "C" fn qwen_capture_voice_onset_ms(cap: *mut qwen_capture) -> 
     })
 }
 
+/// 仅诊断：原始 5 ms 能量起点；未检测到返回 -1。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_raw_onset_ms(cap: *mut qwen_capture) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner.raw_onset_ms() as c_int
+    })
+}
+
 /// 把读指针裁到首个能量帧起点；`lead_ms` 为帧边界保护，传 0 表示严格从起点开始。
 /// 尚未检测到能量时返回 -1，读指针不变；成功返回 onset 距起点的毫秒数。
 #[no_mangle]
@@ -1805,6 +1844,24 @@ pub unsafe extern "C" fn qwen_capture_trim_to_voice(
             return ERR_INVALID_HANDLE;
         };
         h.inner.trim_to_voice_onset(lead_ms) as c_int
+    })
+}
+
+/// 带 pre-roll 有声检查的版本：只有 `lead_ms` 前导段里存在 RMS >= `threshold_rms`
+/// 的 20 ms 帧时才保留 pre-roll，否则从 onset 本身开始送。传 `threshold_rms<=0`
+/// 等价于不检查。
+#[no_mangle]
+pub unsafe extern "C" fn qwen_capture_trim_to_voice_gated(
+    cap: *mut qwen_capture,
+    lead_ms: c_int,
+    threshold_rms: c_int,
+) -> c_int {
+    guard(|| {
+        let Some(h) = handle(cap) else {
+            return ERR_INVALID_HANDLE;
+        };
+        h.inner
+            .trim_to_voice_onset_gated(lead_ms, threshold_rms) as c_int
     })
 }
 

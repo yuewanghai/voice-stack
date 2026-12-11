@@ -100,6 +100,8 @@ pub struct Ring {
     voice_epoch_start: Padded,
     /// 本次 provisional 第一个有效能量帧的绝对起点；`u64::MAX` 表示尚未检测到。
     voice_onset: Padded,
+    /// 仅用于诊断的原始能量起点：即使 VAD 已接管，也记录第一个超过阈值的 5 ms 帧。
+    raw_onset: Padded,
     /// 是否允许生产者用原始 RMS/peak 直接发布 onset。
     /// VAD 就绪后由独立线程关闭，改由模型判决发布；VAD 失败时重新打开。
     raw_onset_enabled: AtomicBool,
@@ -130,6 +132,7 @@ impl Ring {
             floor: Padded::new(0),
             voice_epoch_start: Padded::new(0),
             voice_onset: Padded::new(u64::MAX),
+            raw_onset: Padded::new(u64::MAX),
             raw_onset_enabled: AtomicBool::new(true),
             buf: (0..cap).map(|_| AtomicI16::new(0)).collect::<Vec<_>>().into_boxed_slice(),
             cap,
@@ -221,9 +224,9 @@ impl Ring {
         // 只在本轮 provisional 尚未命中时扫描；一旦命中就不再扫，避免 RT 线程
         // 对后续每条音频都做平方和。命中位置取帧起点，不回溯到静音区。
         let mut onset_candidate = None;
-        if self.raw_onset_enabled.load(Ordering::Relaxed)
-            && self.voice_onset.0.load(Ordering::Relaxed) == u64::MAX
-        {
+        // raw_onset 只做诊断，不参与任务启动；它帮助区分“用户按下后没马上说话”
+        // 与“VAD 模型自身确认慢”。只有还没命中时才扫，命中后不再做平方和。
+        if self.raw_onset.0.load(Ordering::Relaxed) == u64::MAX {
             let kept_start = new_w.saturating_sub(kept.len() as u64);
             for (i, chunk) in kept.chunks_exact(VOICE_ONSET_FRAME_SAMPLES).enumerate() {
                 let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
@@ -244,12 +247,22 @@ impl Ring {
         // Release：保证上面的缓冲写入对看到 new_w 的消费者可见。
         self.w.0.store(new_w, Ordering::Release);
         if let Some(pos) = onset_candidate {
-            let _ = self.voice_onset.0.compare_exchange(
+            let _ = self.raw_onset.0.compare_exchange(
                 u64::MAX,
                 pos,
                 Ordering::Release,
                 Ordering::Relaxed,
             );
+            if self.raw_onset_enabled.load(Ordering::Relaxed)
+                && self.voice_onset.0.load(Ordering::Relaxed) == u64::MAX
+            {
+                let _ = self.voice_onset.0.compare_exchange(
+                    u64::MAX,
+                    pos,
+                    Ordering::Release,
+                    Ordering::Relaxed,
+                );
+            }
         }
 
         // 维持不变量 w - r <= cap：溢出时由**生产者**单向推进 r（只前不退）。
@@ -362,6 +375,7 @@ impl Ring {
     pub fn reset_voice_marker(&self) {
         let w = self.w.0.load(Ordering::Acquire);
         self.voice_onset.0.store(u64::MAX, Ordering::Release);
+        self.raw_onset.0.store(u64::MAX, Ordering::Release);
         self.voice_epoch_start.0.store(w, Ordering::Release);
     }
 
@@ -372,6 +386,7 @@ impl Ring {
         let w = self.w.0.load(Ordering::Acquire);
         let start = w.saturating_sub(preroll);
         self.voice_onset.0.store(u64::MAX, Ordering::Release);
+        self.raw_onset.0.store(u64::MAX, Ordering::Release);
         self.voice_epoch_start.0.store(start, Ordering::Release);
     }
 
@@ -439,6 +454,19 @@ impl Ring {
     }
 
     /// 本次 provisional 首个有效能量帧距起点的毫秒数；未检测到返回 None。
+    /// 仅诊断：原始 5 ms 能量起点距 epoch 的毫秒数；未命中返回 None。
+    pub fn raw_onset_ms(&self) -> Option<u64> {
+        let onset = self.raw_onset.0.load(Ordering::Acquire);
+        if onset == u64::MAX {
+            return None;
+        }
+        let epoch = self.voice_epoch_start.0.load(Ordering::Acquire);
+        if onset < epoch {
+            return None;
+        }
+        Some((onset - epoch) * 1000 / SAMPLE_RATE)
+    }
+
     pub fn voice_onset_ms(&self) -> Option<u64> {
         let onset = self.voice_onset.0.load(Ordering::Acquire);
         if onset == u64::MAX {
@@ -465,6 +493,13 @@ impl Ring {
     /// 不回溯到 `voice_epoch_start`、隐私 floor 或 ring 可用窗口之前。返回定位后
     /// 的绝对样本位置；尚未检测到能量时返回 None，读指针不变。
     pub fn seek_voice_onset(&self, lead_ms: u64) -> Option<u64> {
+        self.seek_voice_onset_gated(lead_ms, 0.0)
+    }
+
+    /// 同 `seek_voice_onset`，但对 `lead_ms` 的前导段做一次能量有声检查。
+    /// 前导段没有超过 `threshold` 的 20 ms 帧时，回退到 onset 本身，不把
+    /// 按键静音或环境底噪当作 pre-roll 上传。`threshold <= 0` 表示不检查。
+    pub fn seek_voice_onset_gated(&self, lead_ms: u64, threshold: f64) -> Option<u64> {
         let onset = self.voice_onset.0.load(Ordering::Acquire);
         if onset == u64::MAX {
             return None;
@@ -483,17 +518,48 @@ impl Ring {
         let floor = self.floor.0.load(Ordering::Acquire);
         let ring_floor = w.saturating_sub(self.cap as u64);
         let lead = ms_to_samples(lead_ms);
-        let target = onset
+        let mut target = onset
             .saturating_sub(lead)
             .max(epoch)
             .max(floor)
             .max(ring_floor)
             .min(w);
+        if threshold > 0.0 && target < onset
+            && !self.range_has_voice(target, onset, threshold)
+        {
+            target = onset;
+        }
         self.r_seq.0.fetch_add(1, Ordering::Release);
         self.r.0.store(target, Ordering::Release);
         self.r_seq.0.fetch_add(1, Ordering::Release);
         Some(target)
     }
+
+    /// 只读检查绝对区间 `[start, end)` 是否有超过阈值的 20 ms 帧。
+    fn range_has_voice(&self, start: u64, end: u64, threshold: f64) -> bool {
+        let w = self.w.0.load(Ordering::Acquire);
+        let floor = w.saturating_sub(self.cap as u64);
+        let s = start.max(floor);
+        let e = end.min(w);
+        if e <= s {
+            return false;
+        }
+        let len = (e - s) as usize;
+        let buf = self.copy_abs_maybe(s, len);
+        let frame = (SAMPLE_RATE / 50) as usize; // 20 ms
+        for chunk in buf.chunks(frame) {
+            if chunk.len() < frame / 2 {
+                break;
+            }
+            let sum: f64 = chunk.iter().map(|&x| (x as f64) * (x as f64)).sum();
+            let rms = (sum / chunk.len() as f64).sqrt();
+            if rms >= threshold {
+                return true;
+            }
+        }
+        false
+    }
+
 
     /// 当前可读窗口里是否有超过 `threshold` 的 20 ms 帧（RMS，S16 绝对值）。
     ///

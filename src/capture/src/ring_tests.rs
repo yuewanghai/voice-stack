@@ -293,6 +293,29 @@
 
 
     #[test]
+    fn gated_pre_roll_drops_silent_lead_and_keeps_voiced_lead() {
+        let ring = Ring::new(16_384);
+        // 100 ms 静音 + 50 ms 语音：onset 在 50 ms，前导 64 ms 全是静音。
+        ring.write(&vec![0i16; 800]);
+        let speech = tone(800, 800);
+        ring.write(&speech);
+        assert_eq!(ring.voice_onset_ms(), Some(50));
+        let pos = ring
+            .seek_voice_onset_gated(64, 300.0)
+            .expect("静音前导也应定位到 onset");
+        assert_eq!(pos, 800, "前导静音不应被当作 pre-roll 上传");
+
+        // 手动把 onset 放到 100 ms：前导 36–100 ms 是语音，应保留 64 ms pre-roll。
+        let ring = Ring::new(16_384);
+        ring.write(&tone(1_600, 800));
+        ring.voice_onset.0.store(1_600, Ordering::Release);
+        let pos = ring
+            .seek_voice_onset_gated(64, 300.0)
+            .expect("有声前导应保留");
+        assert_eq!(pos, 1_600 - ms_to_samples(64), "有声 pre-roll 应回捞 64 ms");
+    }
+
+    #[test]
     fn voice_marker_finds_first_energy_frame() {
         let ring = Ring::new(16_384);
         ring.write(&vec![0i16; 1_600]); // 100 ms 旧音频，不能算进本轮

@@ -292,6 +292,14 @@ int qwen_capture_reset_voice_marker(qwen_capture *cap);
 int qwen_capture_voice_onset_ms(qwen_capture *cap);
 
 /**
+ * 仅诊断：原始 5 ms 能量起点距起点的毫秒数，不受 VAD 门控影响。
+ * 用来区分“用户按下后延迟开口”和“VAD 模型确认慢”。
+ *
+ * @return >=0 毫秒 / -1 尚未命中 / 1001 cap 为空
+ */
+int qwen_capture_raw_onset_ms(qwen_capture *cap);
+
+/**
  * 把读指针裁到本轮首个能量帧起点，用于 `run-task` 提交时只送有声区间。
  *
  * `lead_ms` 是帧边界保护，通常传 0；即使传正数，也不会早于 provisional 起点、
@@ -301,6 +309,17 @@ int qwen_capture_voice_onset_ms(qwen_capture *cap);
  * @return >=0 onset 毫秒 / -1 尚未命中 / 1001 cap 为空
  */
 int qwen_capture_trim_to_voice(qwen_capture *cap, int lead_ms);
+
+/**
+ * 带 pre-roll 有声检查的裁剪版本。
+ *
+ * 先按 `lead_ms` 计算候选回捞点；只有 `[候选点, onset)` 这段 20 ms 帧里
+ * 存在 RMS >= `threshold_rms` 的块时才保留 pre-roll，否则直接裁到 onset，
+ * 不把按键静音或环境底噪上传。`threshold_rms <= 0` 等价于不检查。
+ *
+ * @return >=0 onset 毫秒 / -1 尚未命中 / 1001 cap 为空
+ */
+int qwen_capture_trim_to_voice_gated(qwen_capture *cap, int lead_ms, int threshold_rms);
 
 /**
  * 空闲裁剪：只保留最近 `keep_ms` 毫秒音频，更早的样本在逻辑上丢弃。

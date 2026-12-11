@@ -1,3 +1,24 @@
+voice-stack (5.0.0~alpha13-2) unstable; urgency=medium
+
+  * 增加 raw_onset 诊断：独立记录第一个 5 ms 原始能量起点，不参与任务启动；
+    provisional_commit 同时输出 onset_ms 与 raw_onset_ms，用来区分“用户延迟
+    开口”和“VAD 确认慢”。
+  * 快速门保持 64 ms 双帧，行为与 alpha13-1 一致。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Fri, 11 Dec 2026 12:20:00 +0800
+
+voice-stack (5.0.0~alpha13-1) unstable; urgency=medium
+
+  * 首字起点改为 64 ms 持续能量门：Silero 继续跑，但不再让 300–600 ms
+    的模型确认阻塞 run-task；正常起音首字延迟回到 alpha11 量级。
+  * provisional 提交只回捞 64 ms 帧边界 pre-roll，且前导段必须自身有
+    语音级能量；全静音/底噪时直接从 onset 开始，不上传无效 pre-roll。
+  * 新增 qwen_capture_trim_to_voice_gated 与 ring 侧区间有声检查；
+    补 pre-roll 门控单测。
+  * 回归：capture 32 + 4 ignored 通过；UI ctest 14/14 通过。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Fri, 11 Dec 2026 12:00:00 +0800
+
 voice-stack (5.0.0~alpha12-1) unstable; urgency=medium
 
   * 随包携带 ONNX Runtime 1.22.1，并在启动脚本设置 ORT_DYLIB_PATH；修复
