@@ -103,6 +103,28 @@ QString SettingsController::modelUrl() const
     return QStringLiteral("https://bailian.console.aliyun.com/");
 }
 
+#ifndef VOICE_STACK_PACKAGE_VERSION
+#define VOICE_STACK_PACKAGE_VERSION "dev"
+#endif
+#ifndef VOICE_STACK_PRODUCT_VERSION
+#define VOICE_STACK_PRODUCT_VERSION "dev"
+#endif
+
+QString SettingsController::appVersion() const
+{
+    return QStringLiteral(VOICE_STACK_PACKAGE_VERSION);
+}
+
+QString SettingsController::productVersion() const
+{
+    return QStringLiteral(VOICE_STACK_PRODUCT_VERSION);
+}
+
+QString SettingsController::githubUrl() const
+{
+    return QStringLiteral("https://github.com/yuewanghai/voice-stack");
+}
+
 QString SettingsController::configPath() const
 {
     return QDir(configRoot()).filePath(QStringLiteral("voice-stack/voice-ui.env"));

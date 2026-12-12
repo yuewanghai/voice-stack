@@ -1,6 +1,23 @@
 cmake_minimum_required(VERSION 3.21)
 project(voice_ui LANGUAGES CXX)
 
+# 设置页显示用户实际安装的包版本；产品版本从仓库根 VERSION 读取。
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION" VOICE_STACK_VERSION_FILE)
+string(REGEX MATCH "product_version=([^\n\r]+)" _voice_stack_version_match
+       "${VOICE_STACK_VERSION_FILE}")
+set(VOICE_STACK_PRODUCT_VERSION "${CMAKE_MATCH_1}")
+if(NOT VOICE_STACK_PRODUCT_VERSION)
+    set(VOICE_STACK_PRODUCT_VERSION "dev")
+endif()
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../debian/changelog"
+     VOICE_STACK_CHANGELOG_LINE LIMIT_COUNT 1)
+string(REGEX MATCH "^voice-stack \\(([^)]+)\\)" _voice_stack_changelog_match
+       "${VOICE_STACK_CHANGELOG_LINE}")
+set(VOICE_STACK_PACKAGE_VERSION "${CMAKE_MATCH_1}")
+if(NOT VOICE_STACK_PACKAGE_VERSION)
+    set(VOICE_STACK_PACKAGE_VERSION "${VOICE_STACK_PRODUCT_VERSION}")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -155,6 +172,10 @@ target_link_libraries(voice-stack-settings PRIVATE
     Qt6::Qml
     Qt6::Quick
 )
+target_compile_definitions(voice-stack-settings PRIVATE
+    VOICE_STACK_PACKAGE_VERSION="${VOICE_STACK_PACKAGE_VERSION}"
+    VOICE_STACK_PRODUCT_VERSION="${VOICE_STACK_PRODUCT_VERSION}"
+)
 set_target_properties(voice-stack-settings PROPERTIES
     INSTALL_RPATH "$ORIGIN/../lib"
 )
@@ -178,6 +199,10 @@ qt_add_resources(voice-stack-settings "settings_qml"
 add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp settings/settings_hotkey_rules.cpp)
 target_include_directories(voice-stack-settings-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/settings)
 target_link_libraries(voice-stack-settings-tests PRIVATE voice_secret Qt6::Core Qt6::Test)
+target_compile_definitions(voice-stack-settings-tests PRIVATE
+    VOICE_STACK_PACKAGE_VERSION="${VOICE_STACK_PACKAGE_VERSION}"
+    VOICE_STACK_PRODUCT_VERSION="${VOICE_STACK_PRODUCT_VERSION}"
+)
 add_test(NAME voice-stack-settings-tests COMMAND voice-stack-settings-tests)
 
 add_executable(voice-stack-hotkey-rules-tests tests/settings_hotkey_rules_test.cpp settings/settings_hotkey_rules.cpp)

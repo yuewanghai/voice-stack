@@ -387,6 +387,62 @@ Rectangle {
                 }
             }
 
+            SettingsCard {
+                heading: "版本与 GitHub"
+                hint: "这里显示当前安装的包版本。源码、问题反馈与更新说明都在 GitHub 仓库；点击链接会用系统浏览器打开。"
+
+                Column {
+                    width: parent.width
+                    spacing: 8
+
+                    Row {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            text: "安装版本"
+                            color: root.muted
+                            font.pixelSize: 11
+                        }
+
+                        Text {
+                            text: settingsController.appVersion
+                            color: root.ink
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+
+                        Text {
+                            text: "· 产品线 " + settingsController.productVersion
+                            color: root.muted
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    Text {
+                        id: githubLink
+                        text: "GitHub 仓库 ↗  github.com/yuewanghai/voice-stack"
+                        color: "#4D6BFE"
+                        font.pixelSize: 12
+
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -4
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Qt.openUrlExternally(settingsController.githubUrl)
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: "公开仓库提供英文 README、构建说明、变更记录和已知限制。"
+                        color: root.muted
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
             Item {
                 width: parent.width
                 height: 40

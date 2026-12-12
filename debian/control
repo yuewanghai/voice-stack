@@ -17,6 +17,7 @@ Build-Depends: debhelper-compat (= 13),
                cargo,
                rustc
 Standards-Version: 4.6.2
+Homepage: https://github.com/yuewanghai/voice-stack
 Rules-Requires-Root: no
 
 Package: voice-stack

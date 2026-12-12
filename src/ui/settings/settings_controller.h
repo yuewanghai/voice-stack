@@ -26,6 +26,9 @@ class SettingsController : public QObject
     Q_PROPERTY(QString keyStorageLabel READ keyStorageLabel NOTIFY keyChanged)
     Q_PROPERTY(QString modelName READ modelName CONSTANT)
     Q_PROPERTY(QString modelUrl READ modelUrl CONSTANT)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(QString productVersion READ productVersion CONSTANT)
+    Q_PROPERTY(QString githubUrl READ githubUrl CONSTANT)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
     Q_PROPERTY(QString settingsPath READ settingsPath CONSTANT)
 
@@ -40,6 +43,9 @@ public:
     QString keyStorageLabel() const;
     QString modelName() const;
     QString modelUrl() const;
+    QString appVersion() const;
+    QString productVersion() const;
+    QString githubUrl() const;
 
     QString recordingHotkey() const { return m_recordingHotkey; }
     QString settingsHotkey() const { return m_settingsHotkey; }

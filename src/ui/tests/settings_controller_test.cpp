@@ -23,6 +23,7 @@ private slots:
     void acceptsInsertAndBackspaceCancel();
     void realtimeCaptureDefaultsOnAndPersists();
     void sentenceSeparatorDefaultsToNewlineAndPersists();
+    void exposesVersionAndGithub();
 };
 
 static void writeInitialFiles(const QString &root)
@@ -286,6 +287,15 @@ void SettingsControllerTest::sentenceSeparatorDefaultsToNewlineAndPersists()
     QVERIFY(after.open(QIODevice::ReadOnly));
     object = QJsonDocument::fromJson(after.readAll()).object();
     QCOMPARE(object.value(QStringLiteral("sentence_separator")).toString(), QStringLiteral("space"));
+}
+
+void SettingsControllerTest::exposesVersionAndGithub()
+{
+    SettingsController controller;
+    QVERIFY(!controller.appVersion().isEmpty());
+    QVERIFY(controller.appVersion() != QStringLiteral("dev"));
+    QVERIFY(!controller.productVersion().isEmpty());
+    QCOMPARE(controller.githubUrl(), QStringLiteral("https://github.com/yuewanghai/voice-stack"));
 }
 
 QTEST_GUILESS_MAIN(SettingsControllerTest)

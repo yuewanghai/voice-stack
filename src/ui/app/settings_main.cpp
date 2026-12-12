@@ -94,7 +94,7 @@ int main(int argc, char *argv[])
 
     QQuickView view;
     view.setColor(Qt::white);
-    view.setTitle(QStringLiteral("Voice Stack 设置"));
+    view.setTitle(QStringLiteral("Voice Stack 设置 — ") + controller.appVersion());
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.rootContext()->setContextProperty(QStringLiteral("settingsController"), &controller);
     view.setSource(QUrl(QStringLiteral("qrc:/qml/Settings.qml")));
