@@ -13,17 +13,46 @@ Item {
     property bool showSwitch: false
     property bool switchOn: false
     property bool last: false
+    property string accessibleName: label
     signal activated()
     signal toggled()
 
     width: parent ? parent.width : 560
     height: 54
+    activeFocusOnTab: !root.showSwitch
+
+    Accessible.role: root.showSwitch ? Accessible.StaticText : Accessible.Button
+    Accessible.name: root.accessibleName
+    Accessible.description: root.value
+    Accessible.focusable: !root.showSwitch
+    Accessible.focused: root.activeFocus
+
+    Keys.onSpacePressed: {
+        if (root.showSwitch)
+            root.toggled()
+        else
+            root.activated()
+        event.accepted = true
+    }
+    Keys.onReturnPressed: {
+        if (root.showSwitch)
+            root.toggled()
+        else
+            root.activated()
+        event.accepted = true
+    }
 
     MouseArea {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.activated()
+        onClicked: {
+            root.forceActiveFocus()
+            if (root.showSwitch)
+                root.toggled()
+            else
+                root.activated()
+        }
     }
 
     SettingsIcon {
@@ -79,9 +108,20 @@ Item {
         SettingsSwitch {
             visible: root.showSwitch
             checked: root.switchOn
+            accessibleName: root.accessibleName
             anchors.verticalCenter: parent.verticalCenter
             onToggled: root.toggled()
         }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -2
+        radius: 8
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.focus
+        visible: root.activeFocus
     }
 
     Rectangle {

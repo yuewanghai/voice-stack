@@ -5,6 +5,9 @@ Rectangle {
     id: root
 
     default property alias contentData: body.data
+    property string accessibleName: ""
+    Accessible.role: Accessible.Grouping
+    Accessible.name: root.accessibleName
 
     width: parent ? parent.width : 600
     height: body.height + 16

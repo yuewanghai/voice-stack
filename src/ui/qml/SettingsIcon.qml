@@ -5,6 +5,7 @@ Item {
     id: root
     width: 18
     height: 18
+    Accessible.ignored: true
 
     property string kind: "mic"
     property color color: Theme.muted

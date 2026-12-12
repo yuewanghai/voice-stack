@@ -6,6 +6,7 @@ Rectangle {
 
     property string theme: "aurora"
     property string label: "就绪"
+    Accessible.ignored: true
 
     width: 360
     height: 56

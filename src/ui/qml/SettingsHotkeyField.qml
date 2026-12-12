@@ -8,14 +8,23 @@ Rectangle {
 
     property string text: ""
     property string placeholderText: "点击后按下快捷键"
+    property string accessibleName: ""
     property var heldModifiers: []
     // 取消键字段需要把 Esc / Backspace 本身录成值，而不是当作“清空/退出”。
     property bool captureCancelKeys: false
+    signal cancelRequested()
 
     width: parent ? parent.width : 400
     height: 46
     focus: false
     activeFocusOnTab: true
+    Accessible.role: Accessible.HotkeyField
+    Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.placeholderText
+    Accessible.description: root.text.length > 0 ? "当前快捷键 " + root.text : "尚未设置快捷键"
+    Accessible.editable: true
+    Accessible.focusable: true
+    Accessible.focused: root.activeFocus
+    Accessible.onPressAction: root.forceActiveFocus()
     radius: 10
     color: Theme.surface
     border.width: 1
@@ -77,6 +86,11 @@ Rectangle {
     }
 
     Keys.onPressed: (event) => {
+        // 裸 Tab 保留给焦点遍历；带修饰键的 Tab 才作为快捷键录入。
+        if (event.key === Qt.Key_Tab && event.modifiers === 0) {
+            event.accepted = false
+            return
+        }
         if (root.captureCancelKeys) {
             if (event.key === Qt.Key_Escape) {
                 root.text = "Escape"
@@ -94,7 +108,7 @@ Rectangle {
             }
         }
         if (event.key === Qt.Key_Escape) {
-            root.focus = false
+            root.cancelRequested()
             event.accepted = true
             return
         }

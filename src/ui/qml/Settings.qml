@@ -116,6 +116,7 @@ Rectangle {
     // 左侧导航：四个一级入口，所有页面常驻。
     Rectangle {
         id: sidebar
+        enabled: root.editingKind === ""
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -215,6 +216,8 @@ Rectangle {
     }
 
     Item {
+        id: contentPane
+        enabled: root.editingKind === ""
         anchors.left: sidebar.right
         anchors.right: parent.right
         anchors.top: parent.top
@@ -281,6 +284,7 @@ Rectangle {
 
                 SettingsGroup {
                     id: inputGroup
+                    accessibleName: "语音输入设置"
                     width: parent.width
 
                     SettingsRow {
@@ -422,6 +426,7 @@ Rectangle {
 
                 SettingsGroup {
                     id: serviceGroup
+                    accessibleName: "语音服务设置"
                     width: parent.width
 
                     SettingsRow {
@@ -574,6 +579,7 @@ Rectangle {
 
                 SettingsGroup {
                     id: systemGroup
+                    accessibleName: "系统设置"
                     width: parent.width
 
                     SettingsRow {
@@ -760,6 +766,7 @@ Rectangle {
 
                 SettingsGroup {
                     id: aboutGroup
+                    accessibleName: "关于信息"
                     width: parent.width
 
                     SettingsRow {
@@ -949,11 +956,22 @@ Rectangle {
     }
 
     // 轻量编辑浮层：快捷键和 API Key 共用，不改变页面布局。
-    Item {
+    FocusScope {
         id: editorOverlay
         anchors.fill: parent
         visible: root.editingKind !== ""
+        focus: visible
         z: 100
+        Accessible.role: Accessible.Dialog
+        Accessible.name: root.editorTitle()
+        Accessible.description: root.editorHint()
+        Accessible.focusable: visible
+        Accessible.focused: activeFocus
+
+        Keys.onEscapePressed: {
+            root.closeEditor()
+            event.accepted = true
+        }
 
         Rectangle {
             anchors.fill: parent
@@ -1007,8 +1025,10 @@ Rectangle {
                 height: 46
                 visible: root.editingKind !== "key"
                 placeholderText: "点击后按下快捷键"
+                accessibleName: root.editorTitle()
                 focus: false
                 captureCancelKeys: root.editingKind === "cancel"
+                onCancelRequested: root.closeEditor()
             }
 
             SettingsField {
@@ -1021,6 +1041,8 @@ Rectangle {
                 password: true
                 showToggle: true
                 placeholderText: "sk-...；留空表示不修改"
+                accessibleName: "API Key"
+                onAccepted: root.confirmEditor()
             }
 
             Row {
@@ -1031,12 +1053,14 @@ Rectangle {
 
                 SettingsButton {
                     label: "取消"
+                    accessibleDescription: "放弃修改并关闭"
                     onActivated: root.closeEditor()
                 }
 
                 SettingsButton {
                     label: "确定"
                     primary: true
+                    accessibleDescription: "应用当前输入并关闭"
                     onActivated: root.confirmEditor()
                 }
             }

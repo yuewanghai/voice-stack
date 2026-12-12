@@ -9,6 +9,9 @@ Rectangle {
     property bool password: false
     property bool showToggle: false
     property bool revealed: false
+    property string accessibleName: ""
+    property string accessibleDescription: ""
+    signal accepted()
 
     function forceInputFocus() {
         input.forceActiveFocus()
@@ -35,6 +38,12 @@ Rectangle {
         font.pixelSize: Theme.fontBody
         echoMode: root.password && !root.revealed ? TextInput.Password : TextInput.Normal
         passwordCharacter: "•"
+        Accessible.name: root.accessibleName.length > 0 ? root.accessibleName : root.placeholderText
+        Accessible.description: root.accessibleDescription
+        Accessible.editable: true
+        Accessible.focusable: true
+        Accessible.focused: activeFocus
+        onAccepted: root.accepted()
     }
 
     Text {
@@ -59,6 +68,10 @@ Rectangle {
         text: root.revealed ? "隐藏" : "显示"
         color: Theme.accent
         font.pixelSize: Theme.fontSmall
+        Accessible.role: Accessible.Button
+        Accessible.name: root.revealed ? "隐藏 API Key" : "显示 API Key"
+        Accessible.description: "切换密钥明文显示"
+        Accessible.focusable: false
 
         MouseArea {
             anchors.fill: parent

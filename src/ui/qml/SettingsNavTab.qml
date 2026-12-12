@@ -9,6 +9,17 @@ Rectangle {
     property bool selected: false
     signal activated()
 
+    activeFocusOnTab: true
+    Accessible.role: Accessible.PageTab
+    Accessible.name: root.label
+    Accessible.selected: root.selected
+    Accessible.description: root.selected ? "当前页" : "切换到" + root.label
+    Accessible.focusable: true
+    Accessible.focused: root.activeFocus
+
+    Keys.onSpacePressed: { root.activated(); event.accepted = true }
+    Keys.onReturnPressed: { root.activated(); event.accepted = true }
+
     width: parent ? parent.width : 150
     height: 44
     radius: 10
@@ -34,11 +45,23 @@ Rectangle {
         elide: Text.ElideRight
     }
 
+    Rectangle {
+        anchors.fill: parent
+        radius: root.radius
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.focus
+        visible: root.activeFocus
+    }
+
     MouseArea {
         id: hoverArea
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onClicked: root.activated()
+        onClicked: {
+            root.forceActiveFocus()
+            root.activated()
+        }
     }
 }
