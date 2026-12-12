@@ -227,6 +227,8 @@ if(VOICE_UI_WITH_FCITX5_ADDON)
 
     add_library(voicebroker MODULE
         fcitx5/voice_broker_addon.cpp
+        fcitx5/voice_hotkey.h
+        fcitx5/voice_hotkey.cpp
         broker/broker_protocol.h
         broker/broker_protocol.cpp
         include/ui_contract.h
@@ -247,6 +249,16 @@ if(VOICE_UI_WITH_FCITX5_ADDON)
     target_compile_features(voicebroker PRIVATE cxx_std_20)
     install(TARGETS voicebroker LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fcitx5 COMPONENT addon)
     install(FILES fcitx5/voicebroker.conf DESTINATION share/fcitx5/addon COMPONENT addon)
+
+    add_executable(voice-ui-hotkey-tests
+        tests/voice_hotkey_test.cpp
+        fcitx5/voice_hotkey.cpp
+    )
+    target_include_directories(voice-ui-hotkey-tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/fcitx5
+    )
+    target_link_libraries(voice-ui-hotkey-tests PRIVATE Fcitx5::Core Qt6::Test)
+    add_test(NAME voice-ui-hotkey-tests COMMAND voice-ui-hotkey-tests)
 endif()
 
 option(VOICE_UI_WITH_REAL_BACKEND "Link the real ASR/capture C ABI into voice-ui" ON)

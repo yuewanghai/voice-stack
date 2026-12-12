@@ -12,6 +12,7 @@
 #include <fcitx-utils/trackableobject.h>
 
 #include "broker/broker_protocol.h"
+#include "voice_hotkey.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -60,6 +61,11 @@ using fcitx::KeyEvent;
 using fcitx::Key;
 using fcitx::TrackableObjectReference;
 
+using voice::broker::keyMatches;
+using voice::broker::modifierOnlyConflict;
+using voice::broker::parseCancelHotkey;
+using voice::broker::parseRecordingHotkey;
+
 constexpr int kReconnectDelayUs = 1000 * 1000;
 // Controller 的硬上限是 300 s；ticket 多留 30 s，避免长口述在 commit 前刚好过期。
 constexpr int kTicketTtlSeconds = 330;
@@ -82,66 +88,6 @@ quint64 monotonicMs()
 // 桌面弹窗/浏览器切窗可能造成短暂 FocusOut。给 400 ms 宽限：
 // 同一 InputContext 在宽限内回来则继续本次录音，超过才向 UI 取消。
 constexpr int kFocusGraceMs = 400;
-
-Key parseHotkey(const QString &value)
-{
-    if (value == QLatin1String("Control"))
-        return Key(FcitxKey_Control_L);
-    if (value == QLatin1String("Alt"))
-        return Key(FcitxKey_Alt_L);
-    if (value == QLatin1String("Shift"))
-        return Key(FcitxKey_Shift_L);
-    if (value == QLatin1String("Super"))
-        return Key(FcitxKey_Super_L);
-    return Key(value.toStdString());
-}
-
-Key parseCancelHotkey(const QString &value)
-{
-    const QString trimmed = value.trimmed();
-    const QString lower = trimmed.toLower();
-    if (lower == QLatin1String("backspace") || lower == QLatin1String("back"))
-        return Key(FcitxKey_BackSpace);
-    if (lower == QLatin1String("control+backspace")
-        || lower == QLatin1String("ctrl+backspace")) {
-        return Key(FcitxKey_BackSpace, fcitx::KeyState::Ctrl);
-    }
-    if (lower == QLatin1String("escape") || lower == QLatin1String("esc"))
-        return Key(FcitxKey_Escape);
-    return Key(trimmed.toStdString());
-}
-
-bool keyMatches(const Key &event, const Key &configured)
-{
-    if (!configured.isValid())
-        return false;
-    if (configured.isModifier()) {
-        const auto sym = configured.sym();
-        if (sym == FcitxKey_Control_L || sym == FcitxKey_Control_R)
-            return event.sym() == FcitxKey_Control_L || event.sym() == FcitxKey_Control_R;
-        if (sym == FcitxKey_Alt_L || sym == FcitxKey_Alt_R)
-            return event.sym() == FcitxKey_Alt_L || event.sym() == FcitxKey_Alt_R;
-        if (sym == FcitxKey_Shift_L || sym == FcitxKey_Shift_R)
-            return event.sym() == FcitxKey_Shift_L || event.sym() == FcitxKey_Shift_R;
-        if (sym == FcitxKey_Super_L || sym == FcitxKey_Super_R
-            || sym == FcitxKey_Meta_L || sym == FcitxKey_Meta_R)
-            return event.sym() == FcitxKey_Super_L || event.sym() == FcitxKey_Super_R
-                   || event.sym() == FcitxKey_Meta_L || event.sym() == FcitxKey_Meta_R;
-    }
-    return event.check(configured);
-}
-
-bool modifierOnlyConflict(const QString &a, const QString &b)
-{
-    auto modifierOnly = [](const QString &value) {
-        return value == QLatin1String("Control") || value == QLatin1String("Alt")
-               || value == QLatin1String("Shift") || value == QLatin1String("Super");
-    };
-    auto uses = [](const QString &value, const QString &modifier) {
-        return value == modifier || value.startsWith(modifier + QLatin1Char('+'));
-    };
-    return (modifierOnly(a) && uses(b, a)) || (modifierOnly(b) && uses(a, b));
-}
 
 class VoiceBrokerAddon : public AddonInstance {
 public:
@@ -211,17 +157,17 @@ private:
             }
         }
 
-        fcitx::Key recordingKey = parseHotkey(recording);
+        fcitx::Key recordingKey = parseRecordingHotkey(recording);
         if (!recordingKey.isValid())
             recordingKey = fcitx::Key(FcitxKey_F8);
-        fcitx::Key settingsKey = parseHotkey(settings);
+        fcitx::Key settingsKey = parseRecordingHotkey(settings);
         // 设置键只用单个修饰键会在每次按 Ctrl/Alt 时弹窗，视为无效配置。
         if (!settingsKey.isValid() || settingsKey.isModifier())
-            settingsKey = parseHotkey(QStringLiteral("Control+Alt+V"));
+            settingsKey = parseRecordingHotkey(QStringLiteral("Control+Alt+V"));
         if (modifierOnlyConflict(recording, settings))
             settingsKey = fcitx::Key();
         else if (settingsKey.normalize() == recordingKey.normalize())
-            settingsKey = parseHotkey(QStringLiteral("Control+Alt+V"));
+            settingsKey = parseRecordingHotkey(QStringLiteral("Control+Alt+V"));
         if (settingsKey.normalize() == recordingKey.normalize()) {
             // 配置文件被手工改成同一个键时，宁可关闭设置键，也不要让录音键被抢走。
             settingsKey = fcitx::Key();
