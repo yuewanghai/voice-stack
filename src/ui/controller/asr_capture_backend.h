@@ -3,8 +3,8 @@
 
 #include "voice_backend.h"
 
+#include "asr_slot_pool.h"
 #include "asr_snapshot_router.h"
-#include "qwen_asr.h"
 #include "qwen_capture.h"
 
 #include <QJsonObject>
@@ -57,7 +57,7 @@ public:
     int level() const override;
 
     bool canStartOverlap() const override;
-    int activeSlot() const override { return m_activeSlot; }
+    int activeSlot() const override { return m_pool.activeSlot; }
 
 private slots:
     // systemd-logind 的 LockedHint 变化；锁屏强制停采，解锁只解除挂起不立即开麦。
@@ -67,13 +67,8 @@ private slots:
     void onScreenSaverActiveChanged(bool active);
 
 private:
-    struct HandleCtx {
-        AsrCaptureBackend *self;
-        int slot;
-    };
-
-    static void snapshotCallback(void *ud, const char *snapshot, size_t len);
-    static void logCallback(void *ud, int level, const char *msg, size_t len);
+    void onSnapshot(int slot, const char *snapshot, size_t len);
+    void onLog(int level, const char *msg, size_t len);
 
     void enqueueSnapshot(int slot, const QJsonObject &root, bool important);
     void drainSnapshot(int slot);
@@ -88,19 +83,13 @@ private:
     int beginSessionImpl(bool rapid, int prerollMs = 0);
     int beginProvisionalImpl(int prerollMs);
     void prewarmSlot(int slot);
-    bool slotPrewarmReady(int slot) const;
 
-    static constexpr int kSlotCount = 3;
+    static constexpr int kSlotCount = AsrSlotPool::kSlotCount;
 
-    qwen_asr *m_asr[kSlotCount] = {nullptr, nullptr, nullptr};
-    HandleCtx m_ctx[kSlotCount];
+    AsrSlotPool m_pool;
     qwen_capture *m_capture = nullptr;
 
-    // m_activeSlot 是当前会话句柄；其余任务态槽位要么 ready，要么正在 draining。
-    int m_activeSlot = 0;
     int m_tailMs = 256;
-    bool m_taskActive[kSlotCount] = {false, false, false};
-    bool m_draining[kSlotCount] = {false, false, false};
     bool m_active = false;
     bool m_captureRecording = false;
     // qwen_capture_end_async 已排队，tail 还没结束；此时 capture 仍在录音态。
@@ -125,21 +114,12 @@ private:
     bool m_realtimeCapture = true;
     bool m_captureSuspended = false;
     bool m_privacyLocked = false;
-    // 槽位是否可切由 ASR stats 的 prewarm_ready 提供，不再用固定时间猜状态。
-    bool m_awaitingStart[kSlotCount] = {false, false, false};
 
     // 快照文本、最新值合并、代际过滤判定都在这个独立对象里；本类只应用
     // route() 返回的迁移结果，不再自己维护 m_text/m_pendingSnapshot。
     std::unique_ptr<AsrSnapshotRouter> m_snapshots;
 
-    int findReadySlot() const;
     void prewarmIdleSlots();
-
-    // 宿主会话号：每次 dispatch(start) 前分配，start 成功后绑定到槽位。
-    // 快照里的 session_id 与槽位当前值不一致时整帧丢弃，避免旧任务收尾帧
-    // 在槽位复用后污染新会话。
-    quint64 m_nextSessionId = 1;
-    quint64 m_slotSessionId[kSlotCount] = {0, 0, 0};
 };
 
 } // namespace voice::ui

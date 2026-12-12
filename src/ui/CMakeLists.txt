@@ -42,6 +42,8 @@ add_library(voice_ui_core STATIC
     controller/session_snapshot.cpp
     controller/asr_snapshot_router.h
     controller/asr_snapshot_router.cpp
+    controller/asr_slot_pool.h
+    controller/asr_slot_pool.cpp
     controller/ordered_delivery_queue.h
     controller/ordered_delivery_queue.cpp
     controller/session_core.h
