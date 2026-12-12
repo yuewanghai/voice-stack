@@ -140,6 +140,7 @@ qt_add_resources(voice-ui "voice_ui_qml"
 add_executable(voice-stack-settings
     app/settings_main.cpp
     settings/settings_controller.cpp
+    settings/settings_hotkey_rules.cpp
 )
 target_include_directories(voice-stack-settings PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/settings
@@ -172,10 +173,15 @@ qt_add_resources(voice-stack-settings "settings_qml"
         qml/SettingsButton.qml
 )
 
-add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp)
+add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp settings/settings_hotkey_rules.cpp)
 target_include_directories(voice-stack-settings-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/settings)
 target_link_libraries(voice-stack-settings-tests PRIVATE voice_secret Qt6::Core Qt6::Test)
 add_test(NAME voice-stack-settings-tests COMMAND voice-stack-settings-tests)
+
+add_executable(voice-stack-hotkey-rules-tests tests/settings_hotkey_rules_test.cpp settings/settings_hotkey_rules.cpp)
+target_include_directories(voice-stack-hotkey-rules-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/settings)
+target_link_libraries(voice-stack-hotkey-rules-tests PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME voice-stack-hotkey-rules-tests COMMAND voice-stack-hotkey-rules-tests)
 
 add_executable(voice-ui-tests tests/ui_contract_test.cpp)
 target_link_libraries(voice-ui-tests PRIVATE voice_ui_core Qt6::Test)
