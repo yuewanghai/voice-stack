@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
@@ -11,13 +12,13 @@ Rectangle {
     width: parent ? parent.width : 150
     height: 44
     radius: 10
-    color: selected ? "#EEF2FF" : hoverArea.containsMouse ? "#F5F7FB" : "transparent"
+    color: selected ? Theme.accentSoft : hoverArea.containsMouse ? Theme.hover : "transparent"
 
     SettingsIcon {
         x: 12
         anchors.verticalCenter: parent.verticalCenter
         kind: root.iconKind
-        color: root.selected ? "#3D5AFE" : "#8A94A6"
+        color: root.selected ? Theme.accent : Theme.muted
     }
 
     Text {
@@ -27,8 +28,8 @@ Rectangle {
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
-        color: root.selected ? "#3D5AFE" : "#4E5969"
-        font.pixelSize: 13
+        color: root.selected ? Theme.accent : Theme.bodySecondary
+        font.pixelSize: Theme.fontBody
         font.weight: root.selected ? Font.DemiBold : Font.Normal
         elide: Text.ElideRight
     }

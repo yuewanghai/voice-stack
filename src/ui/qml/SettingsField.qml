@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
@@ -16,9 +17,9 @@ Rectangle {
     width: parent ? parent.width : 400
     height: 46
     radius: 10
-    color: "#FFFFFF"
+    color: Theme.surface
     border.width: 1
-    border.color: input.activeFocus ? "#4D6BFE" : "#DFE4EC"
+    border.color: input.activeFocus ? Theme.accent : Theme.border
 
     TextInput {
         id: input
@@ -28,10 +29,10 @@ Rectangle {
         verticalAlignment: TextInput.AlignVCenter
         selectByMouse: true
         clip: true
-        color: "#1F2329"
-        selectionColor: "#4D6BFE"
-        selectedTextColor: "#FFFFFF"
-        font.pixelSize: 13
+        color: Theme.ink
+        selectionColor: Theme.accent
+        selectedTextColor: Theme.surface
+        font.pixelSize: Theme.fontBody
         echoMode: root.password && !root.revealed ? TextInput.Password : TextInput.Normal
         passwordCharacter: "•"
     }
@@ -44,8 +45,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         visible: input.text.length === 0 && !input.activeFocus
         text: root.placeholderText
-        color: "#A8AFBA"
-        font.pixelSize: 13
+        color: Theme.placeholder
+        font.pixelSize: Theme.fontBody
         elide: Text.ElideRight
     }
 
@@ -56,8 +57,8 @@ Rectangle {
         anchors.rightMargin: 14
         anchors.verticalCenter: parent.verticalCenter
         text: root.revealed ? "隐藏" : "显示"
-        color: "#4D6BFE"
-        font.pixelSize: 12
+        color: Theme.accent
+        font.pixelSize: Theme.fontSmall
 
         MouseArea {
             anchors.fill: parent

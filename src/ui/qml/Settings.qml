@@ -1,11 +1,12 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
 
     width: 840
     height: 720
-    color: "#F3F5F8"
+    color: Theme.page
 
     property int currentPage: initialSettingsPage
     property string selectedTheme: settingsController.theme
@@ -14,8 +15,8 @@ Rectangle {
     property string cancelDraft: settingsController.cancelHotkey
     property string pendingApiKey: ""
     property string editingKind: ""
-    property color ink: "#1F2329"
-    property color muted: "#7A8494"
+    property color ink: Theme.ink
+    property color muted: Theme.muted
     property bool statusChecked: settingsController.statusText.length > 0
                                   && settingsController.statusText.indexOf("点击") < 0
     property string statusSummary: settingsController.busy ? "检查中…"
@@ -119,14 +120,14 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: 184
-        color: "#FFFFFF"
+        color: Theme.surface
 
         Rectangle {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: 1
-            color: "#E3E7EE"
+            color: Theme.divider
         }
 
         Column {
@@ -138,14 +139,14 @@ Rectangle {
             Text {
                 text: "声流"
                 color: root.ink
-                font.pixelSize: 22
+                font.pixelSize: Theme.fontApp
                 font.weight: Font.DemiBold
             }
 
             Text {
                 text: "语音输入设置"
                 color: root.muted
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontCaption
             }
 
             Item { width: 1; height: 24 }
@@ -192,15 +193,15 @@ Rectangle {
                 width: parent.width
                 text: "版本 " + settingsController.appVersion
                 color: root.muted
-                font.pixelSize: 9
+                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideMiddle
             }
 
             Text {
                 width: parent.width
                 text: "GitHub ↗"
-                color: "#4D6BFE"
-                font.pixelSize: 10
+                color: Theme.accent
+                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
 
                 MouseArea {
@@ -232,7 +233,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#E3E7EE"
+                color: Theme.divider
             }
 
             Column {
@@ -244,7 +245,7 @@ Rectangle {
                 Text {
                     text: root.pageTitles[root.currentPage]
                     color: root.ink
-                    font.pixelSize: 26
+                    font.pixelSize: Theme.fontDisplay
                     font.weight: Font.DemiBold
                 }
 
@@ -252,7 +253,7 @@ Rectangle {
                     width: parent.width
                     text: root.pageHints[root.currentPage]
                     color: root.muted
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fontSmall
                     elide: Text.ElideRight
                 }
             }
@@ -329,16 +330,16 @@ Rectangle {
                     anchors.topMargin: 16
                     anchors.bottom: parent.bottom
                     radius: 14
-                    color: "#FFFFFF"
+                    color: Theme.surface
                     border.width: 1
-                    border.color: "#E6E9EF"
+                    border.color: Theme.border
 
                     Text {
                         x: 18
                         y: 16
                         text: "胶囊预览"
                         color: root.ink
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.fontTitle
                         font.weight: Font.DemiBold
                     }
 
@@ -347,7 +348,7 @@ Rectangle {
                         y: 38
                         text: "按住说话时显示在屏幕底部，切换样式后保存生效。"
                         color: root.muted
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.fontCaption
                     }
 
                     SettingsCapsulePreview {
@@ -372,15 +373,15 @@ Rectangle {
                                 width: 96
                                 height: 28
                                 radius: 14
-                                color: root.selectedTheme === modelData.key ? "#EEF2FF" : "#F6F8FB"
+                                color: root.selectedTheme === modelData.key ? Theme.accentSoft : Theme.accentWash
                                 border.width: 1
-                                border.color: root.selectedTheme === modelData.key ? "#4D6BFE" : "#E3E7EE"
+                                border.color: root.selectedTheme === modelData.key ? Theme.accent : Theme.divider
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData.label
-                                    color: root.selectedTheme === modelData.key ? "#3D5AFE" : "#5A6577"
-                                    font.pixelSize: 10
+                                    color: root.selectedTheme === modelData.key ? Theme.accent : Theme.bodySecondary
+                                    font.pixelSize: Theme.fontCaption
                                     font.weight: root.selectedTheme === modelData.key
                                                  ? Font.DemiBold : Font.Normal
                                 }
@@ -400,8 +401,8 @@ Rectangle {
                         anchors.bottomMargin: 16
                         width: parent.width - 36
                         text: "胶囊高度固定，录音中和收尾时都不会跳动。"
-                        color: "#9AA3B2"
-                        font.pixelSize: 9
+                        color: Theme.disabled
+                        font.pixelSize: Theme.fontCaption
                         elide: Text.ElideRight
                     }
                 }
@@ -455,16 +456,16 @@ Rectangle {
                     anchors.topMargin: 16
                     anchors.bottom: parent.bottom
                     radius: 14
-                    color: "#FFFFFF"
+                    color: Theme.surface
                     border.width: 1
-                    border.color: "#E6E9EF"
+                    border.color: Theme.border
 
                     Text {
                         x: 18
                         y: 16
                         text: "密钥只保存在本机"
                         color: root.ink
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.fontTitle
                         font.weight: Font.DemiBold
                     }
 
@@ -474,7 +475,7 @@ Rectangle {
                         width: parent.width - 36
                         text: "优先写入系统密钥环 Secret Service；不可用时回退到权限 0600 的本地文件。"
                         color: root.muted
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.fontCaption
                         wrapMode: Text.WordWrap
                     }
 
@@ -483,7 +484,7 @@ Rectangle {
                         y: 82
                         width: parent.width - 36
                         height: 1
-                        color: "#EEF1F5"
+                        color: Theme.dividerSoft
                     }
 
                     Column {
@@ -494,18 +495,18 @@ Rectangle {
 
                         Row {
                             spacing: 10
-                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
-                            Text { text: "优先写入系统密钥环 Secret Service"; color: "#4E5969"; font.pixelSize: 10 }
+                            SettingsIcon { kind: "check"; color: Theme.success; width: 14; height: 14 }
+                            Text { text: "优先写入系统密钥环 Secret Service"; color: Theme.bodySecondary; font.pixelSize: Theme.fontCaption }
                         }
                         Row {
                             spacing: 10
-                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
-                            Text { text: "不可用时回退到权限 0600 的本地文件"; color: "#4E5969"; font.pixelSize: 10 }
+                            SettingsIcon { kind: "check"; color: Theme.success; width: 14; height: 14 }
+                            Text { text: "不可用时回退到权限 0600 的本地文件"; color: Theme.bodySecondary; font.pixelSize: Theme.fontCaption }
                         }
                         Row {
                             spacing: 10
-                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
-                            Text { text: "Key 只在本机读取，不写入仓库"; color: "#4E5969"; font.pixelSize: 10 }
+                            SettingsIcon { kind: "check"; color: Theme.success; width: 14; height: 14 }
+                            Text { text: "Key 只在本机读取，不写入仓库"; color: Theme.bodySecondary; font.pixelSize: Theme.fontCaption }
                         }
                     }
 
@@ -515,16 +516,16 @@ Rectangle {
                         width: parent.width - 36
                         height: 98
                         radius: 10
-                        color: "#F7F9FC"
+                        color: Theme.panel
                         border.width: 1
-                        border.color: "#E6E9EF"
+                        border.color: Theme.border
 
                         Text {
                             x: 14
                             y: 10
                             text: "当前存储"
                             color: root.muted
-                            font.pixelSize: 9
+                            font.pixelSize: Theme.fontCaption
                         }
 
                         Rectangle {
@@ -533,7 +534,7 @@ Rectangle {
                             width: 6
                             height: 6
                             radius: 3
-                            color: settingsController.hasKey ? "#22B573" : "#A0A8B5"
+                            color: settingsController.hasKey ? Theme.success : Theme.chevron
                         }
 
                         Text {
@@ -541,8 +542,8 @@ Rectangle {
                             y: 29
                             text: settingsController.hasKey
                                   ? settingsController.keyStorageLabel : "尚未配置 API Key"
-                            color: "#1F2329"
-                            font.pixelSize: 11
+                            color: Theme.ink
+                            font.pixelSize: Theme.fontSmall
                         }
 
                         Text {
@@ -550,8 +551,8 @@ Rectangle {
                             y: 54
                             width: parent.width - 28
                             text: settingsController.configPath
-                            color: "#8A94A6"
-                            font.pixelSize: 9
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontCaption
                             font.family: "monospace"
                             elide: Text.ElideMiddle
                         }
@@ -601,9 +602,9 @@ Rectangle {
                         iconKind: "wave"
                         label: "服务状态"
                         value: root.statusSummary
-                        valueColor: "#1F2329"
-                        statusColor: settingsController.busy ? "#F59E0B"
-                                     : root.statusChecked ? "#22B573" : "#A0A8B5"
+                        valueColor: Theme.ink
+                        statusColor: settingsController.busy ? Theme.warning
+                                     : root.statusChecked ? Theme.success : Theme.chevron
                         showChevron: false
                         last: true
                     }
@@ -615,16 +616,16 @@ Rectangle {
                     anchors.topMargin: 16
                     anchors.bottom: parent.bottom
                     radius: 14
-                    color: "#FFFFFF"
+                    color: Theme.surface
                     border.width: 1
-                    border.color: "#E6E9EF"
+                    border.color: Theme.border
 
                     Text {
                         x: 18
                         y: 16
                         text: "服务自检"
                         color: root.ink
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.fontTitle
                         font.weight: Font.DemiBold
                     }
 
@@ -651,9 +652,9 @@ Rectangle {
                         width: 330
                         height: 204
                         radius: 10
-                        color: "#F7F9FC"
+                        color: Theme.panel
                         border.width: 1
-                        border.color: "#E6E9EF"
+                        border.color: Theme.border
                         clip: true
 
                         Flickable {
@@ -668,8 +669,8 @@ Rectangle {
                                 id: statusText
                                 width: parent.width
                                 text: settingsController.statusText
-                                color: "#4E5969"
-                                font.pixelSize: 10
+                                color: Theme.bodySecondary
+                                font.pixelSize: Theme.fontCaption
                                 font.family: "monospace"
                                 wrapMode: Text.WordWrap
                                 lineHeight: 1.35
@@ -683,16 +684,16 @@ Rectangle {
                         width: 214
                         height: 232
                         radius: 12
-                        color: "#F7F9FC"
+                        color: Theme.panel
                         border.width: 1
-                        border.color: "#E6E9EF"
+                        border.color: Theme.border
 
                         Text {
                             x: 16
                             y: 16
                             text: "检查项"
                             color: root.ink
-                            font.pixelSize: 12
+                            font.pixelSize: Theme.fontSmall
                             font.weight: Font.DemiBold
                         }
 
@@ -710,13 +711,13 @@ Rectangle {
                                         width: 5
                                         height: 5
                                         radius: 2.5
-                                        color: "#4D6BFE"
+                                        color: Theme.accent
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     Text {
                                         text: modelData
-                                        color: "#5A6577"
-                                        font.pixelSize: 10
+                                        color: Theme.bodySecondary
+                                        font.pixelSize: Theme.fontCaption
                                     }
                                 }
                             }
@@ -727,8 +728,8 @@ Rectangle {
                             y: 160
                             width: parent.width - 32
                             text: "只读检查，不会重启服务。完整输出显示在左侧。"
-                            color: "#8A94A6"
-                            font.pixelSize: 9
+                            color: Theme.muted
+                            font.pixelSize: Theme.fontCaption
                             wrapMode: Text.WordWrap
                         }
                     }
@@ -738,8 +739,8 @@ Rectangle {
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 14
                         text: "检查状态会重新读取 Fcitx5、addon、UI 与 socket。"
-                        color: "#9AA3B2"
-                        font.pixelSize: 9
+                        color: Theme.disabled
+                        font.pixelSize: Theme.fontCaption
                         elide: Text.ElideRight
                     }
                 }
@@ -790,16 +791,16 @@ Rectangle {
                     anchors.topMargin: 16
                     anchors.bottom: parent.bottom
                     radius: 14
-                    color: "#FFFFFF"
+                    color: Theme.surface
                     border.width: 1
-                    border.color: "#E6E9EF"
+                    border.color: Theme.border
 
                     Text {
                         x: 18
                         y: 16
                         text: "使用说明"
                         color: root.ink
-                        font.pixelSize: 14
+                        font.pixelSize: Theme.fontTitle
                         font.weight: Font.DemiBold
                     }
 
@@ -809,7 +810,7 @@ Rectangle {
                         width: parent.width - 36
                         text: "按住录音键说话，松开后自动上屏。录音中按取消键只丢弃当前这一句，不会写入目标窗口。"
                         color: root.muted
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.fontCaption
                         wrapMode: Text.WordWrap
                         lineHeight: 1.35
                     }
@@ -819,7 +820,7 @@ Rectangle {
                         y: 96
                         width: parent.width - 36
                         height: 1
-                        color: "#EEF1F5"
+                        color: Theme.dividerSoft
                     }
 
                     Text {
@@ -827,7 +828,7 @@ Rectangle {
                         y: 112
                         text: "快捷键速查"
                         color: root.ink
-                        font.pixelSize: 12
+                        font.pixelSize: Theme.fontSmall
                         font.weight: Font.DemiBold
                     }
 
@@ -851,16 +852,16 @@ Rectangle {
                                     width: 128
                                     height: 26
                                     radius: 6
-                                    color: "#F4F6FA"
+                                    color: Theme.hover
                                     border.width: 1
-                                    border.color: "#E1E6EF"
+                                    border.color: Theme.border
 
                                     Text {
                                         anchors.centerIn: parent
                                         width: parent.width - 12
                                         text: modelData.key
-                                        color: "#3A4555"
-                                        font.pixelSize: 9
+                                        color: Theme.body
+                                        font.pixelSize: Theme.fontCaption
                                         font.family: "monospace"
                                         elide: Text.ElideRight
                                         horizontalAlignment: Text.AlignHCenter
@@ -870,8 +871,8 @@ Rectangle {
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.label
-                                    color: "#5A6577"
-                                    font.pixelSize: 10
+                                    color: Theme.bodySecondary
+                                    font.pixelSize: Theme.fontCaption
                                 }
                             }
                         }
@@ -882,8 +883,8 @@ Rectangle {
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 14
                         text: "快捷键可在“语音输入”页修改。"
-                        color: "#9AA3B2"
-                        font.pixelSize: 9
+                        color: Theme.disabled
+                        font.pixelSize: Theme.fontCaption
                     }
                 }
             }
@@ -895,14 +896,14 @@ Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 72
-            color: "#FFFFFF"
+            color: Theme.surface
 
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: 1
-                color: "#E3E7EE"
+                color: Theme.divider
             }
 
             Item {
@@ -918,8 +919,8 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: settingsController.message
-                    color: settingsController.message.indexOf("失败") >= 0 ? "#D92D20" : "#5A6577"
-                    font.pixelSize: 11
+                    color: settingsController.message.indexOf("失败") >= 0 ? Theme.danger : Theme.bodySecondary
+                    font.pixelSize: Theme.fontSmall
                     elide: Text.ElideRight
                 }
 
@@ -956,7 +957,7 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            color: "#1F2329"
+            color: Theme.ink
             opacity: 0.18
 
             MouseArea {
@@ -970,9 +971,9 @@ Rectangle {
             height: 220
             anchors.centerIn: parent
             radius: 16
-            color: "#FFFFFF"
+            color: Theme.surface
             border.width: 1
-            border.color: "#E3E7EE"
+            border.color: Theme.divider
 
             MouseArea {
                 anchors.fill: parent
@@ -984,7 +985,7 @@ Rectangle {
                 y: 20
                 text: root.editorTitle()
                 color: root.ink
-                font.pixelSize: 16
+                font.pixelSize: Theme.fontHeading
                 font.weight: Font.DemiBold
             }
 
@@ -994,7 +995,7 @@ Rectangle {
                 width: parent.width - 48
                 text: root.editorHint()
                 color: root.muted
-                font.pixelSize: 10
+                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
 

@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
@@ -8,9 +9,9 @@ Rectangle {
     width: parent ? parent.width : 600
     height: body.height + 16
     radius: 14
-    color: "#FFFFFF"
+    color: Theme.surface
     border.width: 1
-    border.color: "#E6E9EF"
+    border.color: Theme.border
 
     Column {
         id: body

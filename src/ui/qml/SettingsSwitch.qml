@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
@@ -9,7 +10,7 @@ Rectangle {
     width: 40
     height: 22
     radius: 11
-    color: checked ? "#4D6BFE" : "#DDE2EA"
+    color: checked ? Theme.accent : Theme.switchOff
 
     Rectangle {
         width: 18
@@ -17,7 +18,7 @@ Rectangle {
         radius: 9
         y: 2
         x: root.checked ? root.width - 20 : 2
-        color: "#FFFFFF"
+        color: Theme.surface
 
         Behavior on x {
             NumberAnimation { duration: 120; easing.type: Easing.OutCubic }

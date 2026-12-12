@@ -149,6 +149,7 @@ qt_add_resources(voice-ui "voice_ui_qml"
     PREFIX "/"
     FILES
         qml/Main.qml
+        qml/Theme.js
         qml/Capsule.qml
         qml/TailText.qml
         qml/CapsuleClassic.qml
@@ -189,6 +190,7 @@ qt_add_resources(voice-stack-settings "settings_qml"
     PREFIX "/"
     FILES
         qml/Settings.qml
+        qml/Theme.js
         qml/SettingsField.qml
         qml/SettingsHotkeyField.qml
         qml/SettingsButton.qml

@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 // 胶囊主题分发器：三套主题只共享 controller 状态和尺寸契约，
 // 不复制会话状态机。默认 classic，可用 --capsule-theme 或

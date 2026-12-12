@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 // 极简光带：磨砂白底 + 蓝青连续波形，弱化边框和计时。
 Item {
@@ -57,7 +58,7 @@ Item {
             radius: 4
             color: root.state === "Recording" ? "#F54A45"
                  : root.state === "Error" ? "#FF8800"
-                 : "#4D6BFE"
+                 : Theme.accent
             anchors.left: parent.left
             anchors.leftMargin: 18
             anchors.verticalCenter: parent.verticalCenter
@@ -82,7 +83,7 @@ Item {
                 : root.state === "Cancelling" ? "正在取消…"
                 : root.state === "Error" ? root.errorText
                 : "语音输入"
-            color: "#1F2329"
+            color: Theme.ink
             font.pixelSize: 14
             font.weight: Font.DemiBold
             elide: Text.ElideRight
@@ -97,7 +98,7 @@ Item {
             anchors.topMargin: 12
             visible: root.state === "Recording" || root.state === "Finalizing"
             text: mmss(root.elapsedMs)
-            color: "#7A8494"
+            color: Theme.muted
             font.pixelSize: 11
             font.family: "monospace"
         }
@@ -136,7 +137,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
             value: root.partialText.length > 0 ? root.partialText : "说完松开按键"
-            color: root.partialText.length > 0 ? "#596273" : "#98A2B1"
+            color: root.partialText.length > 0 ? Theme.bodySecondary : Theme.placeholder
             fadeColor: "#F5FAFF"
             pixelSize: 15
             fontWeight: Font.Medium
@@ -152,7 +153,7 @@ Item {
             anchors.top: title.bottom
             anchors.topMargin: 6
             text: root.errorDetail.length > 0 ? root.errorDetail : " "
-            color: "#8F959E"
+            color: Theme.muted
             font.pixelSize: 11
             elide: Text.ElideRight
             visible: root.state === "Error"
@@ -173,7 +174,7 @@ Item {
                 radius: 14
                 color: "#F3F7FD"
                 visible: root.errorAction === "Copy" || root.errorAction === "Retry"
-                Text { anchors.centerIn: parent; text: root.errorAction === "Retry" ? "重试" : "复制"; color: "#4D6BFE"; font.pixelSize: 12 }
+                Text { anchors.centerIn: parent; text: root.errorAction === "Retry" ? "重试" : "复制"; color: Theme.accent; font.pixelSize: 12 }
                 MouseArea {
                     anchors.fill: parent
                     onClicked: root.errorAction === "Retry" ? controller.retryDelivery() : controller.copyCurrentText()
@@ -186,7 +187,7 @@ Item {
                 radius: 14
                 color: "#F3F7FD"
                 visible: root.errorAction === "OpenSettings"
-                Text { anchors.centerIn: parent; text: "设置"; color: "#4D6BFE"; font.pixelSize: 12 }
+                Text { anchors.centerIn: parent; text: "设置"; color: Theme.accent; font.pixelSize: 12 }
                 MouseArea { anchors.fill: parent; onClicked: { if (controller.openSettings()) controller.dismissError() } }
             }
 
@@ -194,8 +195,8 @@ Item {
                 width: 58
                 height: 28
                 radius: 14
-                color: "#4D6BFE"
-                Text { anchors.centerIn: parent; text: root.errorAction === "Check" ? "知道了" : "关闭"; color: "#FFFFFF"; font.pixelSize: 12 }
+                color: Theme.accent
+                Text { anchors.centerIn: parent; text: root.errorAction === "Check" ? "知道了" : "关闭"; color: Theme.surface; font.pixelSize: 12 }
                 MouseArea { anchors.fill: parent; onClicked: controller.dismissError() }
             }
         }

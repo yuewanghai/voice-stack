@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 // 快捷键输入框：点击后直接按组合键，不再弹出二级对话框。
 // 只接受一个主按键，修饰键按 Control/Alt/Shift/Super 顺序规范化。
@@ -16,9 +17,9 @@ Rectangle {
     focus: false
     activeFocusOnTab: true
     radius: 10
-    color: "#FFFFFF"
+    color: Theme.surface
     border.width: 1
-    border.color: root.activeFocus ? "#4D6BFE" : "#DFE4EC"
+    border.color: root.activeFocus ? Theme.accent : Theme.border
 
     onActiveFocusChanged: {
         if (!activeFocus)
@@ -70,8 +71,8 @@ Rectangle {
         focus: false
         selectByMouse: false
         clip: true
-        color: "#1F2329"
-        font.pixelSize: 13
+        color: Theme.ink
+        font.pixelSize: Theme.fontBody
         text: root.text
     }
 
@@ -152,8 +153,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         visible: root.text.length === 0
         text: input.activeFocus ? "请按下快捷键…" : root.placeholderText
-        color: "#A8AFBA"
-        font.pixelSize: 13
+        color: Theme.placeholder
+        font.pixelSize: Theme.fontBody
         elide: Text.ElideRight
     }
 

@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Item {
     id: root
@@ -6,7 +7,7 @@ Item {
     height: 18
 
     property string kind: "mic"
-    property color color: "#7A8494"
+    property color color: Theme.muted
 
     onKindChanged: canvas.requestPaint()
     onColorChanged: canvas.requestPaint()

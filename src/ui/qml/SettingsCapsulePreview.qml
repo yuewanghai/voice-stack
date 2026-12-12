@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Rectangle {
     id: root
@@ -9,16 +10,16 @@ Rectangle {
     width: 360
     height: 56
     radius: 28
-    color: theme === "classic" ? "#FFFFFF" : "transparent"
+    color: theme === "classic" ? Theme.surface : "transparent"
     border.width: 1
-    border.color: theme === "classic" ? "#DDE3EC" : theme === "ribbon" ? "#D4E8F6" : "#C7D2FF"
+    border.color: theme === "classic" ? Theme.border : theme === "ribbon" ? "#D4E8F6" : "#C7D2FF"
 
     gradient: theme === "classic" ? classicGradient : theme === "ribbon" ? ribbonGradient : auroraGradient
 
     Gradient {
         id: classicGradient
-        GradientStop { position: 0.0; color: "#FFFFFF" }
-        GradientStop { position: 1.0; color: "#FFFFFF" }
+        GradientStop { position: 0.0; color: Theme.surface }
+        GradientStop { position: 1.0; color: Theme.surface }
     }
 
     Gradient {
@@ -41,13 +42,13 @@ Rectangle {
         width: 32
         height: 32
         radius: 16
-        color: root.theme === "classic" ? "#F0F4FF" : "#FFFFFF"
+        color: root.theme === "classic" ? "#F0F4FF" : Theme.surface
         opacity: root.theme === "classic" ? 1.0 : 0.78
 
         SettingsIcon {
             anchors.centerIn: parent
             kind: "mic"
-            color: "#4D6BFE"
+            color: Theme.accent
         }
     }
 
@@ -55,8 +56,8 @@ Rectangle {
         x: 56
         anchors.verticalCenter: parent.verticalCenter
         text: root.label
-        color: "#1F2329"
-        font.pixelSize: 14
+        color: Theme.ink
+        font.pixelSize: Theme.fontTitle
         font.weight: Font.DemiBold
     }
 
@@ -72,7 +73,7 @@ Rectangle {
                 width: 2
                 height: 6 + Math.abs(Math.sin(index * 0.8 + 0.4)) * 18
                 radius: 1
-                color: root.theme === "classic" ? "#4D6BFE"
+                color: root.theme === "classic" ? Theme.accent
                      : root.theme === "ribbon" ? Qt.rgba(0.23, 0.48, 0.96, 0.9)
                      : Qt.rgba(0.35, 0.46, 0.98, 0.82)
                 anchors.verticalCenter: parent.verticalCenter

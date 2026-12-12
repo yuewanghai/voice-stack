@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 // 极光玻璃：浅色玻璃面 + 蓝紫渐变细边 + 状态圆环 + 微型频谱。
 Item {
@@ -139,7 +140,7 @@ Item {
                 : root.state === "Cancelling" ? "正在取消…"
                 : root.state === "Error" ? root.errorText
                 : "语音输入"
-            color: "#1F2329"
+            color: Theme.ink
             font.pixelSize: 14
             font.weight: Font.DemiBold
             elide: Text.ElideRight
@@ -154,7 +155,7 @@ Item {
             anchors.topMargin: 12
             visible: root.state === "Recording" || root.state === "Finalizing"
             text: mmss(root.elapsedMs)
-            color: "#77839A"
+            color: Theme.muted
             font.pixelSize: 11
             font.family: "monospace"
         }
@@ -192,7 +193,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 8
             value: root.partialText.length > 0 ? root.partialText : "说完松开按键"
-            color: root.partialText.length > 0 ? "#55617A" : "#98A2B4"
+            color: root.partialText.length > 0 ? Theme.bodySecondary : Theme.placeholder
             fadeColor: "#FDFEFF"
             pixelSize: 15
             fontWeight: Font.Medium
@@ -208,7 +209,7 @@ Item {
             anchors.top: title.bottom
             anchors.topMargin: 6
             text: root.errorDetail.length > 0 ? root.errorDetail : " "
-            color: "#8F959E"
+            color: Theme.muted
             font.pixelSize: 11
             elide: Text.ElideRight
             visible: root.state === "Error"
@@ -255,7 +256,7 @@ Item {
                     GradientStop { position: 0.0; color: "#5D6BFF" }
                     GradientStop { position: 1.0; color: "#9C7BFF" }
                 }
-                Text { anchors.centerIn: parent; text: root.errorAction === "Check" ? "知道了" : "关闭"; color: "#FFFFFF"; font.pixelSize: 12 }
+                Text { anchors.centerIn: parent; text: root.errorAction === "Check" ? "知道了" : "关闭"; color: Theme.surface; font.pixelSize: 12 }
                 MouseArea { anchors.fill: parent; onClicked: controller.dismissError() }
             }
         }

@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Item {
     id: root
@@ -6,7 +7,7 @@ Item {
     property string iconKind
     property string label
     property string value
-    property color valueColor: "#7A8494"
+    property color valueColor: Theme.muted
     property color statusColor: "transparent"
     property bool showChevron: true
     property bool showSwitch: false
@@ -29,7 +30,7 @@ Item {
         x: 18
         anchors.verticalCenter: parent.verticalCenter
         kind: root.iconKind
-        color: "#7A8494"
+        color: Theme.muted
     }
 
     Text {
@@ -38,8 +39,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.min(parent.width * 0.42, 240)
         text: root.label
-        color: "#1F2329"
-        font.pixelSize: 13
+        color: Theme.ink
+        font.pixelSize: Theme.fontBody
         elide: Text.ElideRight
     }
 
@@ -62,15 +63,15 @@ Item {
             width: Math.min(implicitWidth, 270)
             text: root.value
             color: root.valueColor
-            font.pixelSize: 12
+            font.pixelSize: Theme.fontSmall
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
         }
 
         Text {
             text: "›"
-            color: "#A0A8B5"
-            font.pixelSize: 16
+            color: Theme.chevron
+            font.pixelSize: Theme.fontHeading
             visible: root.showChevron && !root.showSwitch
             anchors.verticalCenter: parent.verticalCenter
         }
@@ -88,7 +89,7 @@ Item {
         anchors.bottom: parent.bottom
         width: parent.width - 68
         height: 1
-        color: "#EEF1F5"
+        color: Theme.dividerSoft
         visible: !root.last
     }
 }
