@@ -194,7 +194,7 @@ void SessionCore::shutdown()
 
 void SessionCore::setTargetTicket(const TargetTicket &ticket)
 {
-    m_target = ticket;
+    m_targets.setCurrent(ticket);
     publishUiState();
 }
 
@@ -221,27 +221,28 @@ bool SessionCore::rejectUnusableTarget()
 {
     // 只有带 ticket 的目标才是 broker 租约；全局热键/Mock 无票据场景继续
     // 允许录音，避免把“没有目标”误判成“票据失效”。
-    const bool leaseBound = !m_target.ticketId.isEmpty();
-    if (leaseBound && m_target.sensitive) {
+    const TargetTicket &target = m_targets.current();
+    const bool leaseBound = !target.ticketId.isEmpty();
+    if (leaseBound && target.sensitive) {
         m_keyDown = false;
         m_currentPressMonoMs = 0;
         qInfo().noquote() << "voice-ui: sensitive target blocked before capture";
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("capture_denied"));
         ev.insert(QStringLiteral("reason"), QStringLiteral("sensitive"));
-        ev.insert(QStringLiteral("ticket"), m_target.ticketId);
+        ev.insert(QStringLiteral("ticket"), target.ticketId);
         probeEvent(ev);
         emit notice(QStringLiteral("当前是密码/敏感输入框，语音输入已跳过"));
         return true;
     }
-    if (leaseBound && !m_target.isValid()) {
+    if (leaseBound && !target.isValid()) {
         m_keyDown = false;
         m_currentPressMonoMs = 0;
         qInfo().noquote() << "voice-ui: expired target lease blocked before capture";
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("capture_denied"));
         ev.insert(QStringLiteral("reason"), QStringLiteral("lease_expired"));
-        ev.insert(QStringLiteral("ticket"), m_target.ticketId);
+        ev.insert(QStringLiteral("ticket"), target.ticketId);
         probeEvent(ev);
         emit notice(QStringLiteral("目标窗口授权已过期，请重新聚焦输入框后再试"));
         return true;
@@ -378,7 +379,7 @@ void SessionCore::startSession(bool overlap)
     m_sessionActive = true;
     m_probeSessionId = ++m_probeSessionSeq;
     if (m_ordered) {
-        m_ordered->beginSession(m_probeSessionId, m_target);
+        m_ordered->beginSession(m_probeSessionId, m_targets.current());
     }
     m_rapidSession = rapidStart;
     m_sessionPressMonoMs = m_currentPressMonoMs != 0
@@ -403,8 +404,7 @@ void SessionCore::startSession(bool overlap)
     }
     m_endStarted = false;
     m_shortDiscard = false;
-    m_provisionalPreviousTarget = overlapAllowed ? m_sessionTarget : TargetTicket{};
-    m_sessionTarget = m_target;
+    m_targets.beginSession(overlapAllowed);
     clearSessionText();
     clearError();
     m_finished = false;
@@ -635,7 +635,7 @@ void SessionCore::onCancelForTicket(const QString &ticketId)
     if (ticketId.isEmpty()) {
         return;
     }
-    if (ticketId != m_sessionTarget.ticketId && ticketId != m_target.ticketId) {
+    if (!m_targets.matchesCancel(ticketId)) {
         return;
     }
     onCancel();
@@ -653,9 +653,7 @@ void SessionCore::onFocusOut(const QString &ticketId)
         return;
     }
     // 旧 target 的 focus_out 可能在新会话开始后才到；只取消仍属于该 ticket 的会话。
-    const bool sessionMatch = m_sessionActive && m_sessionTarget.ticketId == ticketId;
-    const bool targetMatch = m_target.ticketId == ticketId;
-    if (!sessionMatch && !targetMatch) {
+    if (!m_targets.matchesFocus(ticketId, m_sessionActive)) {
         // 旧会话的 deferred target 只清对应项，不能误杀当前新会话。
         if (m_ordered) {
             m_ordered->dropTicket(ticketId);
@@ -707,7 +705,7 @@ void SessionCore::retryDelivery()
         }
         return;
     }
-    if (m_sessionTarget.sensitive) {
+    if (m_targets.sessionSensitive()) {
         setError(UI_ERR_TARGET_SENSITIVE, localErrorUserText(DeliveryOutcome::SensitiveBlocked),
                  QStringLiteral("ticket marked sensitive"), ErrorAction::Dismiss);
         return;
@@ -722,7 +720,7 @@ void SessionCore::retryDelivery()
     m_probeSessionId = retrySeq;
     m_deliverySeq = retrySeq;
     m_deliveryInFlight = true;
-    m_ordered->beginSession(retrySeq, m_sessionTarget);
+    m_ordered->beginSession(retrySeq, m_targets.session());
     const auto submitted = m_ordered->submit(retrySeq, text);
     if (submitted != OrderedDeliveryQueue::SubmitResult::Submitted) {
         m_deliveryInFlight = false;
@@ -1046,12 +1044,10 @@ void SessionCore::discardProvisionalSession()
     });
 
     // 热备 provisional 没有能量时要恢复旧 target；旧 final 仍可能晚到。
-    if (m_provisionalPreviousTarget.isValid()) {
-        m_sessionTarget = m_provisionalPreviousTarget;
+    if (m_targets.restorePreviousOnDiscard()) {
         if (m_ordered && m_probeSessionId > 0) {
-            m_ordered->setTarget(m_probeSessionId, m_sessionTarget);
+            m_ordered->setTarget(m_probeSessionId, m_targets.session());
         }
-        m_provisionalPreviousTarget = TargetTicket{};
         setState(SessionState::Finalizing);
         // 旧任务的 final 还在路上；恢复 UI 轮询才能收口，不能停在 Arming。
         m_uiTimer.start();

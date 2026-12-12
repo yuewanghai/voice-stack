@@ -3,6 +3,7 @@
 
 #include "session_snapshot.h"
 #include "provisional_state.h"
+#include "session_target_state.h"
 #include "text_delivery.h"
 #include "ui_contract.h"
 #include "voice_backend.h"
@@ -64,7 +65,7 @@ public:
     SessionUiState uiState() const;
 
     SessionState sessionState() const { return m_state; }
-    TargetTicket targetTicket() const { return m_target; }
+    TargetTicket targetTicket() const { return m_targets.current(); }
     DeliveryResult lastDelivery() const { return m_lastDelivery; }
 
     void setTargetTicket(const TargetTicket &ticket);
@@ -147,8 +148,7 @@ private:
     DeliveryResult m_lastDelivery;
 
     UiError m_error;
-    TargetTicket m_target;
-    TargetTicket m_sessionTarget;
+    SessionTargetState m_targets;
 
     QTimer m_uiTimer;
     QTimer m_levelTimer;
@@ -193,8 +193,6 @@ private:
 
     // provisional 的 active/onset/1003 重试/松手待提交状态集中在独立对象里。
     ProvisionalState m_provisionalState;
-    // 热备 provisional 被丢弃时，恢复旧会话的 target，避免旧 final 写进新目标。
-    TargetTicket m_provisionalPreviousTarget;
 
     // 结构化探针：只记录状态迁移与计数，不记录音频/文本正文。
     quint64 m_probeSessionSeq = 0;

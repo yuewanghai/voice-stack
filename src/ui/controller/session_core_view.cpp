@@ -151,9 +151,10 @@ SessionUiState SessionCore::uiState() const
     state.deliveryOutcome = m_deliveryOutcome;
     state.deliveryDetail = m_deliveryDetail;
     state.lastDelivery = m_lastDelivery;
-    state.target = m_target;
-    state.targetApp = m_target.appId;
-    state.targetValid = m_target.isValid();
+    const TargetTicket &target = m_targets.current();
+    state.target = target;
+    state.targetApp = target.appId;
+    state.targetValid = target.isValid();
     return state;
 }
 

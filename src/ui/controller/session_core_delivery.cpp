@@ -200,7 +200,7 @@ void SessionCore::clearDeferred()
 
 void SessionCore::invalidateTarget()
 {
-    m_target.invalidate();
+    m_targets.invalidateCurrent();
     publishUiState();
 }
 
