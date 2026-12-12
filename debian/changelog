@@ -1,3 +1,18 @@
+voice-stack (5.0.0~alpha13-7) unstable; urgency=medium
+
+  * 压缩自检输出行高，完整显示服务的全部检查行，避免末行被裁切。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 15:35:46 +0800
+
+voice-stack (5.0.0~alpha13-6) unstable; urgency=medium
+
+  * 修正系统页“服务自检”左右面板的顶底对齐、高度和字号不一致。
+  * 统一检查项字号；自检输出按面板宽度切换等宽字体和字号。
+  * 输出区按词边界换行并保留滚动，避免长路径和中文说明溢出。
+  * 窄窗口下收窄检查项面板并隐藏冗余说明，保持两栏对齐。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 15:31:29 +0800
+
 voice-stack (5.0.0~alpha13-5) unstable; urgency=medium
 
   * 设置页与胶囊接入共享主题 token 和 11–24 可读字阶，修复低对比度。

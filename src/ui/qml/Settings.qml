@@ -663,8 +663,8 @@ Rectangle {
                     Rectangle {
                         x: 18
                         y: 96
-                        width: parent.width - 36 - 214 - 16
-                        height: 204
+                        width: parent.width - 36 - checklistPanel.width - 16
+                        height: 196
                         radius: 10
                         color: Theme.panel
                         border.width: 1
@@ -681,10 +681,13 @@ Rectangle {
 
                             Text {
                                 anchors.centerIn: parent
+                                width: parent.width
                                 visible: settingsController.statusText.length === 0
                                 text: "尚未运行自检"
                                 color: Theme.muted
-                                font.pixelSize: Theme.fontCaption
+                                font.pixelSize: Theme.fontSmall
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
                             }
 
                             Text {
@@ -692,20 +695,22 @@ Rectangle {
                                 width: parent.width
                                 text: settingsController.statusText
                                 color: Theme.bodySecondary
-                                font.pixelSize: Theme.fontCaption
-                                font.family: "monospace"
-                                wrapMode: Text.WordWrap
+                                font.pixelSize: root.statusChecked && checklistPanel.width < 200
+                                                 ? Theme.fontCaption : Theme.fontSmall
+                                font.family: root.statusChecked ? "monospace" : ""
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                 lineHeight: 1.35
                             }
                         }
                     }
 
                     Rectangle {
+                        id: checklistPanel
                         anchors.right: parent.right
                         anchors.rightMargin: 18
-                        y: 46
-                        width: 214
-                        height: 232
+                        y: 96
+                        width: parent.width >= 560 ? 200 : 184
+                        height: 196
                         radius: 12
                         color: Theme.panel
                         border.width: 1
@@ -713,17 +718,17 @@ Rectangle {
 
                         Text {
                             x: 16
-                            y: 16
+                            y: 14
                             text: "检查项"
                             color: root.ink
-                            font.pixelSize: Theme.fontSmall
+                            font.pixelSize: Theme.fontBody
                             font.weight: Font.DemiBold
                         }
 
                         Column {
                             x: 16
-                            y: 46
-                            spacing: 10
+                            y: 42
+                            spacing: 9
 
                             Repeater {
                                 model: ["Fcitx5 进程", "addon 加载", "UI 进程", "socket 连接"]
@@ -740,7 +745,7 @@ Rectangle {
                                     Text {
                                         text: modelData
                                         color: Theme.bodySecondary
-                                        font.pixelSize: Theme.fontCaption
+                                        font.pixelSize: Theme.fontSmall
                                     }
                                 }
                             }
@@ -748,11 +753,13 @@ Rectangle {
 
                         Text {
                             x: 16
-                            y: 160
+                            y: 140
                             width: parent.width - 32
+                            visible: parent.width >= 200
                             text: "只读检查，不会重启服务。完整输出显示在左侧。"
                             color: Theme.muted
                             font.pixelSize: Theme.fontCaption
+                            lineHeight: 1.4
                             wrapMode: Text.WordWrap
                         }
                     }
