@@ -16,7 +16,6 @@
 
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
@@ -62,9 +61,6 @@ using fcitx::Key;
 using fcitx::TrackableObjectReference;
 
 using voice::broker::keyMatches;
-using voice::broker::modifierOnlyConflict;
-using voice::broker::parseCancelHotkey;
-using voice::broker::parseRecordingHotkey;
 
 constexpr int kReconnectDelayUs = 1000 * 1000;
 // Controller 的硬上限是 300 s；ticket 多留 30 s，避免长口述在 commit 前刚好过期。
@@ -135,55 +131,17 @@ private:
         if (root.isEmpty()) {
             root = QDir::homePath() + QStringLiteral("/.config");
         }
-        QFile file(root + QStringLiteral("/voice-stack/settings.json"));
-        QString recording = QStringLiteral("F8");
-        QString settings = QStringLiteral("Control+Alt+V");
-        QString cancel = QStringLiteral("Escape");
-        if (file.open(QIODevice::ReadOnly)) {
-            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-            if (doc.isObject()) {
-                const QJsonObject object = doc.object();
-                const QString value = object.value(QStringLiteral("recording_hotkey")).toString();
-                if (!value.isEmpty())
-                    recording = value;
-                const QString settingsValue =
-                    object.value(QStringLiteral("settings_hotkey")).toString();
-                if (!settingsValue.isEmpty())
-                    settings = settingsValue;
-                const QString cancelValue =
-                    object.value(QStringLiteral("cancel_hotkey")).toString();
-                if (!cancelValue.isEmpty())
-                    cancel = cancelValue;
-            }
-        }
-
-        fcitx::Key recordingKey = parseRecordingHotkey(recording);
-        if (!recordingKey.isValid())
-            recordingKey = fcitx::Key(FcitxKey_F8);
-        fcitx::Key settingsKey = parseRecordingHotkey(settings);
-        // 设置键只用单个修饰键会在每次按 Ctrl/Alt 时弹窗，视为无效配置。
-        if (!settingsKey.isValid() || settingsKey.isModifier())
-            settingsKey = parseRecordingHotkey(QStringLiteral("Control+Alt+V"));
-        if (modifierOnlyConflict(recording, settings))
-            settingsKey = fcitx::Key();
-        else if (settingsKey.normalize() == recordingKey.normalize())
-            settingsKey = parseRecordingHotkey(QStringLiteral("Control+Alt+V"));
-        if (settingsKey.normalize() == recordingKey.normalize()) {
-            // 配置文件被手工改成同一个键时，宁可关闭设置键，也不要让录音键被抢走。
-            settingsKey = fcitx::Key();
+        const voice::broker::HotkeyConfig config = voice::broker::loadHotkeyConfig(root);
+        const voice::broker::ResolvedHotkeys keys = voice::broker::resolveHotkeys(config);
+        if (keys.settingsDisabled) {
             FCITX_WARN() << "voicebroker: recording/settings hotkey collide; settings hotkey disabled";
         }
-        fcitx::Key cancelKey = parseCancelHotkey(cancel);
-        if (!cancelKey.isValid())
-            cancelKey = fcitx::Key(FcitxKey_Escape);
-        if (cancelKey.normalize() == recordingKey.normalize()
-            || cancelKey.normalize() == settingsKey.normalize()) {
-            cancelKey = fcitx::Key(FcitxKey_Escape);
+        if (keys.cancelFallback) {
             FCITX_WARN() << "voicebroker: cancel hotkey collides; fallback to Escape";
         }
-        m_recordingKey = recordingKey.normalize();
-        m_settingsKey = settingsKey.normalize();
-        m_cancelKey = cancelKey.normalize();
+        m_recordingKey = keys.recording;
+        m_settingsKey = keys.settings;
+        m_cancelKey = keys.cancel;
         FCITX_INFO() << "voicebroker: hotkeys"
                      << m_recordingKey.toString().c_str()
                      << m_settingsKey.toString().c_str()

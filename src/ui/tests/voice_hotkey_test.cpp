@@ -2,6 +2,9 @@
 
 #include <fcitx-utils/key.h>
 
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace voice::broker;
@@ -73,6 +76,126 @@ private slots:
                                      QStringLiteral("Control+Alt+V")));
         QVERIFY(!modifierOnlyConflict(QStringLiteral("Control"),
                                      QStringLiteral("Alt+F8")));
+    }
+
+    void loadMissingConfigUsesDefaults()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const HotkeyConfig config = loadHotkeyConfig(dir.path());
+        QCOMPARE(config.recording, QStringLiteral("F8"));
+        QCOMPARE(config.settings, QStringLiteral("Control+Alt+V"));
+        QCOMPARE(config.cancel, QStringLiteral("Escape"));
+    }
+
+    void loadPartialConfigOverridesOnlyPresentKeys()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        writeSettings(dir.path(),
+                      QStringLiteral(R"({"recording_hotkey":"F9"})"));
+
+        const HotkeyConfig config = loadHotkeyConfig(dir.path());
+        QCOMPARE(config.recording, QStringLiteral("F9"));
+        QCOMPARE(config.settings, QStringLiteral("Control+Alt+V"));
+        QCOMPARE(config.cancel, QStringLiteral("Escape"));
+    }
+
+    void loadBrokenConfigFallsBackToDefaults()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QDir(dir.path()).mkpath(QStringLiteral("voice-stack"));
+        QFile file(QDir(dir.path()).filePath(QStringLiteral("voice-stack/settings.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{not json");
+        file.close();
+
+        const HotkeyConfig config = loadHotkeyConfig(dir.path());
+        QCOMPARE(config.recording, QStringLiteral("F8"));
+        QCOMPARE(config.settings, QStringLiteral("Control+Alt+V"));
+        QCOMPARE(config.cancel, QStringLiteral("Escape"));
+    }
+
+    void defaultsResolveToStableKeys()
+    {
+        const ResolvedHotkeys keys = resolveHotkeys(HotkeyConfig{});
+        QCOMPARE(keys.recording.sym(), FcitxKey_F8);
+        QCOMPARE(keys.cancel.sym(), FcitxKey_Escape);
+        QVERIFY(keys.settings.isValid());
+        QVERIFY(!keys.settingsDisabled);
+        QVERIFY(!keys.cancelFallback);
+    }
+
+    void invalidRecordingFallsBackToF8()
+    {
+        HotkeyConfig config;
+        config.recording = QStringLiteral("NotAKey");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QCOMPARE(keys.recording.sym(), FcitxKey_F8);
+    }
+
+    void modifierOnlySettingsFallsBackToCombo()
+    {
+        HotkeyConfig config;
+        config.settings = QStringLiteral("Control");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QVERIFY(keys.settings.isValid());
+        QVERIFY(!keys.settings.isModifier());
+        QVERIFY(!keys.settingsDisabled);
+    }
+
+    void modifierConflictDisablesSettings()
+    {
+        HotkeyConfig config;
+        config.recording = QStringLiteral("Control");
+        config.settings = QStringLiteral("Control+Alt+V");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QVERIFY(keys.settingsDisabled);
+        QVERIFY(!keys.settings.isValid());
+    }
+
+    void sameRecordingAndSettingsFallsBackToDefaultCombo()
+    {
+        HotkeyConfig config;
+        config.recording = QStringLiteral("F8");
+        config.settings = QStringLiteral("F8");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QVERIFY(keys.settings.isValid());
+        QVERIFY(!keys.settingsDisabled);
+        QVERIFY(keys.settings.normalize() != keys.recording.normalize());
+    }
+
+    void defaultComboRecordingDisablesSettings()
+    {
+        HotkeyConfig config;
+        config.recording = QStringLiteral("Control+Alt+V");
+        config.settings = QStringLiteral("Control+Alt+V");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QVERIFY(keys.settingsDisabled);
+        QVERIFY(!keys.settings.isValid());
+    }
+
+    void cancelCollisionFallsBackToEscape()
+    {
+        HotkeyConfig config;
+        config.recording = QStringLiteral("F8");
+        config.cancel = QStringLiteral("F8");
+        const ResolvedHotkeys keys = resolveHotkeys(config);
+        QCOMPARE(keys.cancel.sym(), FcitxKey_Escape);
+        QVERIFY(keys.cancelFallback);
+    }
+
+private:
+    static void writeSettings(const QString &root, const QString &json)
+    {
+        QDir(root).mkpath(QStringLiteral("voice-stack"));
+        QFile file(QDir(root).filePath(QStringLiteral("voice-stack/settings.json")));
+        if (!file.open(QIODevice::WriteOnly)) {
+            QFAIL("cannot write settings.json");
+        }
+        file.write(json.toUtf8());
+        file.close();
     }
 };
 
