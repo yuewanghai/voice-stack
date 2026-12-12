@@ -1,3 +1,11 @@
+voice-stack (5.0.0~alpha13-4) unstable; urgency=medium
+
+  * 设置页改为四页侧栏 + 行式表单，并接入真实 SettingsController。
+  * 快捷键与 API Key 支持页内编辑；底部保存栏固定，页面内容自适应填满。
+  * 移除预览专用页面和旧卡片组件，避免生产与预览两套 UI 并存。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 12:27:24 +0800
+
 voice-stack (5.0.0~alpha13-3) unstable; urgency=medium
 
   * 设置页新增“版本与 GitHub”卡片：显示当前安装包版本、产品线和仓库入口。

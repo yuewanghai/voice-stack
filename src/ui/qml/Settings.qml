@@ -3,352 +3,634 @@ import QtQuick
 Rectangle {
     id: root
 
-    width: 680
+    width: 840
     height: 720
     color: "#F3F5F8"
 
+    property int currentPage: initialSettingsPage
     property string selectedTheme: settingsController.theme
+    property string recordingDraft: settingsController.recordingHotkey
+    property string settingsDraft: settingsController.settingsHotkey
+    property string cancelDraft: settingsController.cancelHotkey
+    property string pendingApiKey: ""
+    property string editingKind: ""
     property color ink: "#1F2329"
     property color muted: "#7A8494"
+    property bool statusChecked: settingsController.statusText.length > 0
+                                  && settingsController.statusText.indexOf("点击") < 0
+    property string statusSummary: settingsController.busy ? "检查中…"
+                                   : statusChecked ? "已读取" : "未检查"
+    property var pageTitles: ["语音输入", "语音服务", "系统", "关于"]
+    property var pageHints: [
+        "按住快捷键说话，松开后自动上屏。",
+        "固定模型、API Key 与本地存储位置。",
+        "开机自启、异常拉起与服务状态。",
+        "版本、GitHub 与使用说明。"
+    ]
 
-    Flickable {
-        id: flick
-        anchors.fill: parent
-        contentWidth: width
-        contentHeight: content.height + 48
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+    function separatorLabel() {
+        if (settingsController.sentenceSeparator === "space")
+            return "空格"
+        if (settingsController.sentenceSeparator === "period")
+            return "句号"
+        return "换行"
+    }
+
+    function cycleSeparator() {
+        if (settingsController.sentenceSeparator === "newline")
+            settingsController.setSentenceSeparator("space")
+        else if (settingsController.sentenceSeparator === "space")
+            settingsController.setSentenceSeparator("period")
+        else
+            settingsController.setSentenceSeparator("newline")
+    }
+
+    function openEditor(kind) {
+        editingKind = kind
+        if (kind === "key") {
+            keyEditor.text = ""
+        } else {
+            if (kind === "recording")
+                hotkeyEditor.text = recordingDraft
+            else if (kind === "settings")
+                hotkeyEditor.text = settingsDraft
+            else if (kind === "cancel")
+                hotkeyEditor.text = cancelDraft
+        }
+        Qt.callLater(function() {
+            if (kind === "key")
+                keyEditor.forceInputFocus()
+            else
+                hotkeyEditor.focus = true
+        })
+    }
+
+    function closeEditor() {
+        editingKind = ""
+        hotkeyEditor.focus = false
+    }
+
+    function confirmEditor() {
+        // 输入框编辑会断开初始绑定，确认时必须读回输入框当前值。
+        if (editingKind === "recording")
+            recordingDraft = hotkeyEditor.text
+        else if (editingKind === "settings")
+            settingsDraft = hotkeyEditor.text
+        else if (editingKind === "cancel")
+            cancelDraft = hotkeyEditor.text
+        else if (editingKind === "key")
+            pendingApiKey = keyEditor.text.trim()
+        closeEditor()
+    }
+
+    function editorTitle() {
+        if (editingKind === "recording") return "修改录音快捷键"
+        if (editingKind === "settings") return "修改设置快捷键"
+        if (editingKind === "cancel") return "修改取消键"
+        if (editingKind === "key") return "修改 API Key"
+        return ""
+    }
+
+    function editorHint() {
+        if (editingKind === "key")
+            return "留空保存不会覆盖现有 Key。Key 只在本机使用。"
+        if (editingKind === "cancel")
+            return "点击输入框后按 Esc、Backspace 或组合键。"
+        return "点击输入框后直接按组合键；保存后生效。"
+    }
+
+    function saveAll() {
+        const ok = settingsController.save(selectedTheme, pendingApiKey, recordingDraft,
+                                           settingsDraft, cancelDraft)
+        if (ok) {
+            pendingApiKey = ""
+            selectedTheme = settingsController.theme
+            recordingDraft = settingsController.recordingHotkey
+            settingsDraft = settingsController.settingsHotkey
+            cancelDraft = settingsController.cancelHotkey
+        }
+        return ok
+    }
+
+    // 左侧导航：四个一级入口，所有页面常驻。
+    Rectangle {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 184
+        color: "#FFFFFF"
+
+        Rectangle {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 1
+            color: "#E3E7EE"
+        }
 
         Column {
-            id: content
-            x: 28
+            x: 18
             y: 24
-            width: parent.width - 56
-            spacing: 16
+            width: parent.width - 36
+            spacing: 2
+
+            Text {
+                text: "声流"
+                color: root.ink
+                font.pixelSize: 22
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                text: "语音输入设置"
+                color: root.muted
+                font.pixelSize: 10
+            }
+
+            Item { width: 1; height: 24 }
+
+            SettingsNavTab {
+                label: "语音输入"
+                iconKind: "mic"
+                selected: root.currentPage === 0
+                onActivated: root.currentPage = 0
+            }
+
+            SettingsNavTab {
+                label: "语音服务"
+                iconKind: "wave"
+                selected: root.currentPage === 1
+                onActivated: root.currentPage = 1
+            }
+
+            SettingsNavTab {
+                label: "系统"
+                iconKind: "shield"
+                selected: root.currentPage === 2
+                onActivated: root.currentPage = 2
+            }
+
+            SettingsNavTab {
+                label: "关于"
+                iconKind: "info"
+                selected: root.currentPage === 3
+                onActivated: root.currentPage = 3
+            }
+        }
+
+        Column {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 18
+            anchors.rightMargin: 18
+            anchors.bottomMargin: 18
+            spacing: 4
+
+            Text {
+                width: parent.width
+                text: "版本 " + settingsController.appVersion
+                color: root.muted
+                font.pixelSize: 9
+                elide: Text.ElideMiddle
+            }
+
+            Text {
+                width: parent.width
+                text: "GitHub ↗"
+                color: "#4D6BFE"
+                font.pixelSize: 10
+                elide: Text.ElideRight
+
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Qt.openUrlExternally(settingsController.githubUrl)
+                }
+            }
+        }
+    }
+
+    Item {
+        anchors.left: sidebar.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+
+        Rectangle {
+            id: pageHeader
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 92
+            color: root.color
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: "#E3E7EE"
+            }
 
             Column {
-                width: parent.width
-                spacing: 4
+                x: 28
+                y: 20
+                width: parent.width - 56
+                spacing: 5
 
                 Text {
-                    text: "Voice Stack 设置"
+                    text: root.pageTitles[root.currentPage]
                     color: root.ink
-                    font.pixelSize: 24
+                    font.pixelSize: 26
                     font.weight: Font.DemiBold
                 }
 
                 Text {
                     width: parent.width
-                    text: "外观、快捷键、语音服务与运行状态。修改后点击“保存”，再重启服务生效。"
+                    text: root.pageHints[root.currentPage]
                     color: root.muted
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
                 }
             }
+        }
 
-            SettingsCard {
-                heading: "胶囊外观"
-                hint: "选择按住说话时显示的胶囊样式。高度保持固定，避免录音中窗口跳动。"
+        Item {
+            id: pageHost
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: pageHeader.bottom
+            anchors.bottom: footer.top
+            clip: true
 
-                Column {
+            // 0 语音输入
+            Item {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                anchors.topMargin: 20
+                anchors.bottomMargin: 20
+                visible: root.currentPage === 0
+
+                SettingsGroup {
+                    id: inputGroup
                     width: parent.width
-                    spacing: 10
 
-                    Row {
-                        spacing: 12
+                    SettingsRow {
+                        iconKind: "mic"
+                        label: "按住说话"
+                        value: root.recordingDraft
+                        onActivated: root.openEditor("recording")
+                    }
 
-                        SettingsThemeCard {
-                            themeKey: "classic"
-                            label: "经典白"
-                            selected: root.selectedTheme === "classic"
-                            onActivated: root.selectedTheme = "classic"
-                        }
+                    SettingsRow {
+                        iconKind: "list"
+                        label: "打开设置"
+                        value: root.settingsDraft
+                        onActivated: root.openEditor("settings")
+                    }
 
-                        SettingsThemeCard {
-                            themeKey: "ribbon"
-                            label: "极简光带"
-                            selected: root.selectedTheme === "ribbon"
-                            onActivated: root.selectedTheme = "ribbon"
-                        }
+                    SettingsRow {
+                        iconKind: "cancel"
+                        label: "取消录音"
+                        value: root.cancelDraft
+                        onActivated: root.openEditor("cancel")
+                    }
 
-                        SettingsThemeCard {
-                            themeKey: "aurora"
-                            label: "极光玻璃"
-                            selected: root.selectedTheme === "aurora"
-                            onActivated: root.selectedTheme = "aurora"
-                        }
+                    SettingsRow {
+                        iconKind: "wave"
+                        label: "实时采集"
+                        value: settingsController.realtimeCapture ? "已开启" : "已关闭"
+                        showChevron: false
+                        showSwitch: true
+                        switchOn: settingsController.realtimeCapture
+                        onToggled: settingsController.setRealtimeCapture(
+                                       !settingsController.realtimeCapture)
+                    }
+
+                    SettingsRow {
+                        iconKind: "list"
+                        label: "句间拼接"
+                        value: root.separatorLabel()
+                        last: true
+                        onActivated: root.cycleSeparator()
                     }
                 }
-            }
 
-            SettingsCard {
-                heading: "快捷键"
-                hint: "按住录音键说话，松开结束；设置键用于打开本窗口。录音键支持 F1–F24、Insert 或带 Ctrl/Alt/Super 的组合；取消键只在录音中生效，默认 Esc。"
-
-                Column {
+                Rectangle {
                     width: parent.width
-                    spacing: 8
+                    anchors.top: inputGroup.bottom
+                    anchors.topMargin: 16
+                    anchors.bottom: parent.bottom
+                    radius: 14
+                    color: "#FFFFFF"
+                    border.width: 1
+                    border.color: "#E6E9EF"
 
                     Text {
-                        text: "录音快捷键"
+                        x: 18
+                        y: 16
+                        text: "胶囊预览"
                         color: root.ink
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
 
-                    SettingsHotkeyField {
-                        id: recordingHotkeyField
-                        text: settingsController.recordingHotkey
-                        placeholderText: "点击后按下快捷键，例如 F8"
-                    }
-
-                    Item { width: 1; height: 4 }
-
                     Text {
-                        text: "打开设置快捷键"
-                        color: root.ink
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    SettingsHotkeyField {
-                        id: settingsHotkeyField
-                        text: settingsController.settingsHotkey
-                        placeholderText: "点击后按下快捷键，例如 Ctrl+Alt+V"
-                    }
-
-                    Item { width: 1; height: 4 }
-
-                    Text {
-                        text: "取消录音键"
-                        color: root.ink
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-
-                    SettingsHotkeyField {
-                        id: cancelHotkeyField
-                        text: settingsController.cancelHotkey
-                        placeholderText: "点击后按下 Esc、Backspace 或 Ctrl+Backspace"
-                        captureCancelKeys: true
-                    }
-                }
-            }
-
-            SettingsCard {
-                heading: "采集策略"
-                hint: "默认开启实时采集：麦克风保持热态，音频只留在本地环形缓冲，按键后才上传或识别；空闲只保留最近 1 秒。关闭后会真正停止麦克风，首字延迟回到冷启动水平。"
-
-                Column {
-                    width: parent.width
-                    spacing: 10
-
-                    Row {
-                        spacing: 10
-
-                        SettingsButton {
-                            label: settingsController.realtimeCapture ? "实时采集：开" : "实时采集：关"
-                            primary: settingsController.realtimeCapture
-                            onActivated: settingsController.setRealtimeCapture(
-                                             !settingsController.realtimeCapture)
-                        }
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "开启时：空闲麦克风流仍打开，但只有按住录音键后音频才会进入 ASR 和云端；空闲缓冲 1 秒。关闭时：每次松键后关闭麦克风流并清空缓冲，下次按键重新开麦。"
+                        x: 18
+                        y: 38
+                        text: "按住说话时显示在屏幕底部，切换样式后保存生效。"
                         color: root.muted
-                        font.pixelSize: 11
+                        font.pixelSize: 10
+                    }
+
+                    SettingsCapsulePreview {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: 64
+                        theme: root.selectedTheme
+                    }
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: 136
+                        spacing: 8
+
+                        Repeater {
+                            model: [
+                                {"key": "classic", "label": "经典白"},
+                                {"key": "ribbon", "label": "极简光带"},
+                                {"key": "aurora", "label": "极光玻璃"}
+                            ]
+
+                            Rectangle {
+                                width: 96
+                                height: 28
+                                radius: 14
+                                color: root.selectedTheme === modelData.key ? "#EEF2FF" : "#F6F8FB"
+                                border.width: 1
+                                border.color: root.selectedTheme === modelData.key ? "#4D6BFE" : "#E3E7EE"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: root.selectedTheme === modelData.key ? "#3D5AFE" : "#5A6577"
+                                    font.pixelSize: 10
+                                    font.weight: root.selectedTheme === modelData.key
+                                                 ? Font.DemiBold : Font.Normal
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.selectedTheme = modelData.key
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 18
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 16
+                        width: parent.width - 36
+                        text: "胶囊高度固定，录音中和收尾时都不会跳动。"
+                        color: "#9AA3B2"
+                        font.pixelSize: 9
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
+            // 1 语音服务
+            Item {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                anchors.topMargin: 20
+                anchors.bottomMargin: 20
+                visible: root.currentPage === 1
+
+                SettingsGroup {
+                    id: serviceGroup
+                    width: parent.width
+
+                    SettingsRow {
+                        iconKind: "model"
+                        label: "识别模型"
+                        value: settingsController.modelName
+                        showChevron: false
+                    }
+
+                    SettingsRow {
+                        iconKind: "model"
+                        label: "API Key"
+                        value: root.pendingApiKey.length > 0 ? "待保存"
+                               : settingsController.hasKey
+                                 ? "已配置 " + settingsController.apiKeyMasked
+                                 : "未配置"
+                        onActivated: root.openEditor("key")
+                    }
+
+                    SettingsRow {
+                        iconKind: "shield"
+                        label: "存储位置"
+                        value: settingsController.keyStorageLabel
+                        showChevron: false
+                        last: true
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    anchors.top: serviceGroup.bottom
+                    anchors.topMargin: 16
+                    anchors.bottom: parent.bottom
+                    radius: 14
+                    color: "#FFFFFF"
+                    border.width: 1
+                    border.color: "#E6E9EF"
+
+                    Text {
+                        x: 18
+                        y: 16
+                        text: "密钥只保存在本机"
+                        color: root.ink
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        x: 18
+                        y: 42
+                        width: parent.width - 36
+                        text: "优先写入系统密钥环 Secret Service；不可用时回退到权限 0600 的本地文件。"
+                        color: root.muted
+                        font.pixelSize: 10
                         wrapMode: Text.WordWrap
                     }
-                }
-            }
-
-            SettingsCard {
-                heading: "句间拼接"
-                hint: "同一段口述里出现多个识别句时，用哪种方式连接。换行适合文档，空格适合聊天，句号适合正式文本。"
-
-                Column {
-                    width: parent.width
-                    spacing: 10
-
-                    Row {
-                        spacing: 10
-
-                        SettingsButton {
-                            label: "换行"
-                            primary: settingsController.sentenceSeparator === "newline"
-                            onActivated: settingsController.setSentenceSeparator("newline")
-                        }
-
-                        SettingsButton {
-                            label: "空格"
-                            primary: settingsController.sentenceSeparator === "space"
-                            onActivated: settingsController.setSentenceSeparator("space")
-                        }
-
-                        SettingsButton {
-                            label: "句号"
-                            primary: settingsController.sentenceSeparator === "period"
-                            onActivated: settingsController.setSentenceSeparator("period")
-                        }
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "当前：" + (settingsController.sentenceSeparator === "space" ? "空格"
-                                         : settingsController.sentenceSeparator === "period" ? "句号" : "换行")
-                        color: root.muted
-                        font.pixelSize: 11
-                    }
-                }
-            }
-
-            SettingsCard {
-                heading: "语音服务"
-                hint: "内置唯一识别模型，不提供 Endpoint 编辑。API Key 优先保存在系统密钥环；密钥环不可用时回退到权限 0600 的本地文件。"
-
-                Column {
-                    width: parent.width
-                    spacing: 12
 
                     Rectangle {
-                        width: parent.width
-                        height: 78
+                        x: 18
+                        y: 82
+                        width: parent.width - 36
+                        height: 1
+                        color: "#EEF1F5"
+                    }
+
+                    Column {
+                        x: 18
+                        y: 100
+                        width: parent.width - 36
+                        spacing: 12
+
+                        Row {
+                            spacing: 10
+                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
+                            Text { text: "优先写入系统密钥环 Secret Service"; color: "#4E5969"; font.pixelSize: 10 }
+                        }
+                        Row {
+                            spacing: 10
+                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
+                            Text { text: "不可用时回退到权限 0600 的本地文件"; color: "#4E5969"; font.pixelSize: 10 }
+                        }
+                        Row {
+                            spacing: 10
+                            SettingsIcon { kind: "check"; color: "#22B573"; width: 14; height: 14 }
+                            Text { text: "Key 只在本机读取，不写入仓库"; color: "#4E5969"; font.pixelSize: 10 }
+                        }
+                    }
+
+                    Rectangle {
+                        x: 18
+                        y: 192
+                        width: parent.width - 36
+                        height: 98
                         radius: 10
                         color: "#F7F9FC"
                         border.width: 1
                         border.color: "#E6E9EF"
 
-                        Column {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 3
+                        Text {
+                            x: 14
+                            y: 10
+                            text: "当前存储"
+                            color: root.muted
+                            font.pixelSize: 9
+                        }
 
-                            Text {
-                                text: "内置模型"
-                                color: root.muted
-                                font.pixelSize: 11
-                            }
+                        Rectangle {
+                            x: 14
+                            y: 34
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: settingsController.hasKey ? "#22B573" : "#A0A8B5"
+                        }
 
-                            Text {
-                                width: parent.width
-                                text: settingsController.modelName
-                                color: root.ink
-                                font.pixelSize: 14
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                            }
+                        Text {
+                            x: 28
+                            y: 29
+                            text: settingsController.hasKey
+                                  ? settingsController.keyStorageLabel : "尚未配置 API Key"
+                            color: "#1F2329"
+                            font.pixelSize: 11
+                        }
 
-                            Row {
-                                width: parent.width
-                                spacing: 6
-
-                                Text {
-                                    text: "阿里云百炼 · 唯一内置，不支持切换"
-                                    color: root.muted
-                                    font.pixelSize: 11
-                                }
-
-                                Text {
-                                    id: modelLink
-                                    text: "打开控制台 ↗"
-                                    color: "#4D6BFE"
-                                    font.pixelSize: 11
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        anchors.margins: -4
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Qt.openUrlExternally(settingsController.modelUrl)
-                                    }
-                                }
-                            }
+                        Text {
+                            x: 14
+                            y: 54
+                            width: parent.width - 28
+                            text: settingsController.configPath
+                            color: "#8A94A6"
+                            font.pixelSize: 9
+                            font.family: "monospace"
+                            elide: Text.ElideMiddle
                         }
                     }
+                }
+            }
+
+            // 2 系统
+            Item {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                anchors.topMargin: 20
+                anchors.bottomMargin: 20
+                visible: root.currentPage === 2
+
+                SettingsGroup {
+                    id: systemGroup
+                    width: parent.width
+
+                    SettingsRow {
+                        iconKind: "shield"
+                        label: "开机自启"
+                        value: settingsController.autostartEnabled ? "已开启" : "已关闭"
+                        showChevron: false
+                        showSwitch: true
+                        switchOn: settingsController.autostartEnabled
+                        onToggled: settingsController.setAutostartEnabled(
+                                       !settingsController.autostartEnabled)
+                    }
+
+                    SettingsRow {
+                        iconKind: "shield"
+                        label: "异常拉起"
+                        value: settingsController.watchdogEnabled ? "已开启" : "已关闭"
+                        showChevron: false
+                        showSwitch: true
+                        switchOn: settingsController.watchdogEnabled
+                        onToggled: settingsController.setWatchdogEnabled(
+                                       !settingsController.watchdogEnabled)
+                    }
+
+                    SettingsRow {
+                        iconKind: "wave"
+                        label: "服务状态"
+                        value: root.statusSummary
+                        valueColor: "#1F2329"
+                        statusColor: settingsController.busy ? "#F59E0B"
+                                     : root.statusChecked ? "#22B573" : "#A0A8B5"
+                        showChevron: false
+                        last: true
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    anchors.top: systemGroup.bottom
+                    anchors.topMargin: 16
+                    anchors.bottom: parent.bottom
+                    radius: 14
+                    color: "#FFFFFF"
+                    border.width: 1
+                    border.color: "#E6E9EF"
 
                     Text {
-                        text: "API Key"
+                        x: 18
+                        y: 16
+                        text: "服务自检"
                         color: root.ink
-                        font.pixelSize: 12
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
 
-                    SettingsField {
-                        id: keyField
-                        password: true
-                        showToggle: true
-                        text: ""
-                        placeholderText: settingsController.hasKey
-                                         ? "已配置 " + settingsController.apiKeyMasked + "，留空不修改"
-                                         : "sk-..."
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "存储位置：" + settingsController.keyStorageLabel
-                        color: root.muted
-                        font.pixelSize: 11
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "配置文件：" + settingsController.configPath
-                        color: root.muted
-                        font.pixelSize: 11
-                        elide: Text.ElideMiddle
-                    }
-                }
-            }
-
-            SettingsCard {
-                heading: "启动与守护"
-                hint: "开机自启通过桌面自启动入口实现；守护由 systemd 在异常退出时自动拉起。两项都只影响当前用户。"
-
-                Column {
-                    width: parent.width
-                    spacing: 10
-
                     Row {
-                        spacing: 10
-
-                        SettingsButton {
-                            label: settingsController.autostartEnabled ? "开机自启：开" : "开机自启：关"
-                            primary: settingsController.autostartEnabled
-                            onActivated: settingsController.setAutostartEnabled(
-                                             !settingsController.autostartEnabled)
-                        }
-
-                        SettingsButton {
-                            label: settingsController.watchdogEnabled ? "异常拉起：开" : "异常拉起：关"
-                            primary: settingsController.watchdogEnabled
-                            onActivated: settingsController.setWatchdogEnabled(
-                                             !settingsController.watchdogEnabled)
-                        }
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "关闭开机自启会写入当前用户的 autostart 覆盖文件；关闭异常拉起会写 systemd drop-in，下次服务启动生效。"
-                        color: root.muted
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
-                    }
-                }
-            }
-
-            SettingsCard {
-                heading: "运行状态"
-                hint: "状态自检会检查 Fcitx5 进程、addon 是否加载、UI 进程、socket 与配置文件。"
-
-                Column {
-                    width: parent.width
-                    spacing: 10
-
-                    Row {
+                        x: 18
+                        y: 46
                         spacing: 10
 
                         SettingsButton {
@@ -364,97 +646,280 @@ Rectangle {
                     }
 
                     Rectangle {
-                        width: parent.width
-                        height: statusText.implicitHeight + 20
+                        x: 18
+                        y: 96
+                        width: 330
+                        height: 204
                         radius: 10
+                        color: "#F7F9FC"
+                        border.width: 1
+                        border.color: "#E6E9EF"
+                        clip: true
+
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            contentWidth: width
+                            contentHeight: statusText.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Text {
+                                id: statusText
+                                width: parent.width
+                                text: settingsController.statusText
+                                color: "#4E5969"
+                                font.pixelSize: 10
+                                font.family: "monospace"
+                                wrapMode: Text.WordWrap
+                                lineHeight: 1.35
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        x: 368
+                        y: 46
+                        width: 214
+                        height: 232
+                        radius: 12
                         color: "#F7F9FC"
                         border.width: 1
                         border.color: "#E6E9EF"
 
                         Text {
-                            id: statusText
-                            x: 12
-                            y: 10
-                            width: parent.width - 24
-                            text: settingsController.statusText
-                            color: "#4E5969"
-                            font.pixelSize: 12
-                            font.family: "monospace"
-                            wrapMode: Text.WordWrap
-                            lineHeight: 1.25
-                        }
-                    }
-                }
-            }
-
-            SettingsCard {
-                heading: "版本与 GitHub"
-                hint: "这里显示当前安装的包版本。源码、问题反馈与更新说明都在 GitHub 仓库；点击链接会用系统浏览器打开。"
-
-                Column {
-                    width: parent.width
-                    spacing: 8
-
-                    Row {
-                        width: parent.width
-                        spacing: 8
-
-                        Text {
-                            text: "安装版本"
-                            color: root.muted
-                            font.pixelSize: 11
-                        }
-
-                        Text {
-                            text: settingsController.appVersion
+                            x: 16
+                            y: 16
+                            text: "检查项"
                             color: root.ink
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                         }
 
+                        Column {
+                            x: 16
+                            y: 46
+                            spacing: 10
+
+                            Repeater {
+                                model: ["Fcitx5 进程", "addon 加载", "UI 进程", "socket 连接"]
+
+                                Row {
+                                    spacing: 8
+                                    Rectangle {
+                                        width: 5
+                                        height: 5
+                                        radius: 2.5
+                                        color: "#4D6BFE"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        text: modelData
+                                        color: "#5A6577"
+                                        font.pixelSize: 10
+                                    }
+                                }
+                            }
+                        }
+
                         Text {
-                            text: "· 产品线 " + settingsController.productVersion
-                            color: root.muted
-                            font.pixelSize: 11
+                            x: 16
+                            y: 160
+                            width: parent.width - 32
+                            text: "只读检查，不会重启服务。完整输出显示在左侧。"
+                            color: "#8A94A6"
+                            font.pixelSize: 9
+                            wrapMode: Text.WordWrap
                         }
                     }
 
                     Text {
-                        id: githubLink
-                        text: "GitHub 仓库 ↗  github.com/yuewanghai/voice-stack"
-                        color: "#4D6BFE"
-                        font.pixelSize: 12
-
-                        MouseArea {
-                            anchors.fill: parent
-                            anchors.margins: -4
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Qt.openUrlExternally(settingsController.githubUrl)
-                        }
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: "公开仓库提供英文 README、构建说明、变更记录和已知限制。"
-                        color: root.muted
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
+                        x: 18
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 14
+                        text: "检查状态会重新读取 Fcitx5、addon、UI 与 socket。"
+                        color: "#9AA3B2"
+                        font.pixelSize: 9
+                        elide: Text.ElideRight
                     }
                 }
             }
 
+            // 3 关于
             Item {
-                width: parent.width
-                height: 40
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                anchors.topMargin: 20
+                anchors.bottomMargin: 20
+                visible: root.currentPage === 3
+
+                SettingsGroup {
+                    id: aboutGroup
+                    width: parent.width
+
+                    SettingsRow {
+                        iconKind: "info"
+                        label: "安装包版本"
+                        value: settingsController.appVersion
+                        showChevron: false
+                    }
+
+                    SettingsRow {
+                        iconKind: "info"
+                        label: "产品线"
+                        value: settingsController.productVersion
+                        showChevron: false
+                    }
+
+                    SettingsRow {
+                        iconKind: "info"
+                        label: "GitHub"
+                        value: settingsController.githubUrl.replace("https://github.com/", "")
+                        last: true
+                        onActivated: Qt.openUrlExternally(settingsController.githubUrl)
+                    }
+                }
+
+                Rectangle {
+                    width: parent.width
+                    anchors.top: aboutGroup.bottom
+                    anchors.topMargin: 16
+                    anchors.bottom: parent.bottom
+                    radius: 14
+                    color: "#FFFFFF"
+                    border.width: 1
+                    border.color: "#E6E9EF"
+
+                    Text {
+                        x: 18
+                        y: 16
+                        text: "使用说明"
+                        color: root.ink
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
+                        x: 18
+                        y: 42
+                        width: parent.width - 36
+                        text: "按住录音键说话，松开后自动上屏。录音中按取消键只丢弃当前这一句，不会写入目标窗口。"
+                        color: root.muted
+                        font.pixelSize: 10
+                        wrapMode: Text.WordWrap
+                        lineHeight: 1.35
+                    }
+
+                    Rectangle {
+                        x: 18
+                        y: 96
+                        width: parent.width - 36
+                        height: 1
+                        color: "#EEF1F5"
+                    }
+
+                    Text {
+                        x: 18
+                        y: 112
+                        text: "快捷键速查"
+                        color: root.ink
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+
+                    Column {
+                        x: 18
+                        y: 136
+                        width: parent.width - 36
+                        spacing: 8
+
+                        Repeater {
+                            model: [
+                                {"key": root.recordingDraft, "label": "按住说话，松开上屏"},
+                                {"key": root.cancelDraft, "label": "取消当前这一句"},
+                                {"key": root.settingsDraft, "label": "打开设置"}
+                            ]
+
+                            Row {
+                                spacing: 12
+
+                                Rectangle {
+                                    width: 128
+                                    height: 26
+                                    radius: 6
+                                    color: "#F4F6FA"
+                                    border.width: 1
+                                    border.color: "#E1E6EF"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        width: parent.width - 12
+                                        text: modelData.key
+                                        color: "#3A4555"
+                                        font.pixelSize: 9
+                                        font.family: "monospace"
+                                        elide: Text.ElideRight
+                                        horizontalAlignment: Text.AlignHCenter
+                                    }
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    color: "#5A6577"
+                                    font.pixelSize: 10
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        x: 18
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 14
+                        text: "快捷键可在“语音输入”页修改。"
+                        color: "#9AA3B2"
+                        font.pixelSize: 9
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: footer
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 72
+            color: "#FFFFFF"
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: "#E3E7EE"
+            }
+
+            Item {
+                anchors.fill: parent
+                anchors.leftMargin: 28
+                anchors.rightMargin: 28
+                anchors.topMargin: 12
+                anchors.bottomMargin: 12
 
                 Text {
                     anchors.left: parent.left
                     anchors.right: buttonsRow.left
-                    anchors.rightMargin: 12
+                    anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: settingsController.message
                     color: settingsController.message.indexOf("失败") >= 0 ? "#D92D20" : "#5A6577"
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     elide: Text.ElideRight
                 }
 
@@ -462,51 +927,118 @@ Rectangle {
                     id: buttonsRow
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 12
+                    spacing: 10
 
                     SettingsButton {
                         label: "保存"
-                        primary: false
-                        onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text,
-                                                        recordingHotkeyField.text, settingsHotkeyField.text,
-                                                        cancelHotkeyField.text))
-                                keyField.text = ""
-                        }
+                        onActivated: root.saveAll()
                     }
 
                     SettingsButton {
                         label: "保存并重启"
                         primary: true
                         onActivated: {
-                            if (settingsController.save(root.selectedTheme, keyField.text,
-                                                        recordingHotkeyField.text, settingsHotkeyField.text,
-                                                        cancelHotkeyField.text)) {
-                                keyField.text = ""
+                            if (root.saveAll())
                                 settingsController.restartService()
-                            }
                         }
                     }
                 }
             }
-
-            Text {
-                width: parent.width
-                text: "提示：修改主题或 Key 后需要重启 UI 服务；重启只会短暂断开 addon 连接，语音会话空闲时无影响。"
-                color: root.muted
-                font.pixelSize: 11
-                wrapMode: Text.WordWrap
-            }
         }
     }
 
-    Rectangle {
-        width: 4
-        radius: 2
-        color: "#C4CBD8"
-        visible: flick.contentHeight > flick.height
-        height: Math.max(24, flick.height * flick.visibleArea.heightRatio)
-        x: parent.width - 8
-        y: flick.visibleArea.yPosition * flick.height
+    // 轻量编辑浮层：快捷键和 API Key 共用，不改变页面布局。
+    Item {
+        id: editorOverlay
+        anchors.fill: parent
+        visible: root.editingKind !== ""
+        z: 100
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#1F2329"
+            opacity: 0.18
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.closeEditor()
+            }
+        }
+
+        Rectangle {
+            width: 440
+            height: 220
+            anchors.centerIn: parent
+            radius: 16
+            color: "#FFFFFF"
+            border.width: 1
+            border.color: "#E3E7EE"
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {}
+            }
+
+            Text {
+                x: 24
+                y: 20
+                text: root.editorTitle()
+                color: root.ink
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                x: 24
+                y: 46
+                width: parent.width - 48
+                text: root.editorHint()
+                color: root.muted
+                font.pixelSize: 10
+                elide: Text.ElideRight
+            }
+
+            SettingsHotkeyField {
+                id: hotkeyEditor
+                x: 24
+                y: 76
+                width: parent.width - 48
+                height: 46
+                visible: root.editingKind !== "key"
+                placeholderText: "点击后按下快捷键"
+                focus: false
+                captureCancelKeys: root.editingKind === "cancel"
+            }
+
+            SettingsField {
+                id: keyEditor
+                x: 24
+                y: 76
+                width: parent.width - 48
+                height: 46
+                visible: root.editingKind === "key"
+                password: true
+                showToggle: true
+                placeholderText: "sk-...；留空表示不修改"
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+                y: 158
+                spacing: 10
+
+                SettingsButton {
+                    label: "取消"
+                    onActivated: root.closeEditor()
+                }
+
+                SettingsButton {
+                    label: "确定"
+                    primary: true
+                    onActivated: root.confirmEditor()
+                }
+            }
+        }
     }
 }

@@ -9,6 +9,10 @@ Rectangle {
     property bool showToggle: false
     property bool revealed: false
 
+    function forceInputFocus() {
+        input.forceActiveFocus()
+    }
+
     width: parent ? parent.width : 400
     height: 46
     radius: 10

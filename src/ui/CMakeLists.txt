@@ -189,11 +189,15 @@ qt_add_resources(voice-stack-settings "settings_qml"
     PREFIX "/"
     FILES
         qml/Settings.qml
-        qml/SettingsCard.qml
-        qml/SettingsThemeCard.qml
         qml/SettingsField.qml
         qml/SettingsHotkeyField.qml
         qml/SettingsButton.qml
+        qml/SettingsNavTab.qml
+        qml/SettingsGroup.qml
+        qml/SettingsRow.qml
+        qml/SettingsIcon.qml
+        qml/SettingsSwitch.qml
+        qml/SettingsCapsulePreview.qml
 )
 
 add_executable(voice-stack-settings-tests tests/settings_controller_test.cpp settings/settings_controller.cpp settings/settings_hotkey_rules.cpp)

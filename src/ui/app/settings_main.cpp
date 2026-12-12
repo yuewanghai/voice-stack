@@ -44,9 +44,34 @@ int main(int argc, char *argv[])
         QStringLiteral("渲染设置窗口到 PNG 后退出"),
         QStringLiteral("path"));
     parser.addOption(snapshotOption);
+    const QCommandLineOption snapshotHeightOption(
+        QStringLiteral("snapshot-height"),
+        QStringLiteral("快照高度，用于一次渲染完整长页面"),
+        QStringLiteral("px"));
+    parser.addOption(snapshotHeightOption);
+    const QCommandLineOption settingsPageOption(
+        QStringLiteral("settings-page"),
+        QStringLiteral("快照时显示的设置页索引，从 0 开始"),
+        QStringLiteral("index"),
+        QStringLiteral("0"));
+    parser.addOption(settingsPageOption);
     parser.process(app);
 
     const bool snapshotMode = parser.isSet(snapshotOption);
+    int snapshotHeight = 1120;
+    if (parser.isSet(snapshotHeightOption)) {
+        bool ok = false;
+        const int parsed = parser.value(snapshotHeightOption).toInt(&ok);
+        if (ok && parsed >= 600 && parsed <= 4000)
+            snapshotHeight = parsed;
+    }
+    int initialSettingsPage = 0;
+    if (parser.isSet(settingsPageOption)) {
+        bool ok = false;
+        const int parsed = parser.value(settingsPageOption).toInt(&ok);
+        if (ok && parsed >= 0 && parsed <= 8)
+            initialSettingsPage = parsed;
+    }
     QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (runtimeDir.isEmpty())
         runtimeDir = QDir::tempPath();
@@ -97,13 +122,14 @@ int main(int argc, char *argv[])
     view.setTitle(QStringLiteral("Voice Stack 设置 — ") + controller.appVersion());
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.rootContext()->setContextProperty(QStringLiteral("settingsController"), &controller);
+    view.rootContext()->setContextProperty(QStringLiteral("initialSettingsPage"), initialSettingsPage);
     view.setSource(QUrl(QStringLiteral("qrc:/qml/Settings.qml")));
     if (view.status() == QQuickView::Error) {
         printErrors(view.errors());
         return 2;
     }
 
-    view.resize(680, snapshotMode ? 980 : 720);
+    view.resize(840, snapshotMode ? snapshotHeight : 720);
     if (!snapshotMode && activationServer.isListening()) {
         QObject::connect(&activationServer, &QLocalServer::newConnection, &app,
                          [&activationServer, &view]() {
