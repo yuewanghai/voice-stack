@@ -31,6 +31,7 @@ class SettingsController : public QObject
     Q_PROPERTY(QString githubUrl READ githubUrl CONSTANT)
     Q_PROPERTY(QString configPath READ configPath CONSTANT)
     Q_PROPERTY(QString settingsPath READ settingsPath CONSTANT)
+    Q_PROPERTY(QString windowTitle READ windowTitle WRITE setWindowTitle NOTIFY windowTitleChanged)
 
 public:
     explicit SettingsController(QObject *parent = nullptr);
@@ -61,6 +62,8 @@ public:
 
     QString configPath() const;
     QString settingsPath() const;
+    QString windowTitle() const { return m_windowTitle; }
+    void setWindowTitle(const QString &title);
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE bool save(const QString &theme,
@@ -74,6 +77,8 @@ public:
     Q_INVOKABLE void setWatchdogEnabled(bool enabled);
     Q_INVOKABLE void setRealtimeCapture(bool enabled);
     Q_INVOKABLE void setSentenceSeparator(const QString &separator);
+    Q_INVOKABLE void rememberSettingsPage(int page);
+    int lastSettingsPage() const;
 
 signals:
     void themeChanged();
@@ -85,6 +90,7 @@ signals:
     void systemTogglesChanged();
     void realtimeCaptureChanged();
     void sentenceSeparatorChanged();
+    void windowTitleChanged();
 
 private:
     void setMessage(const QString &message);
@@ -120,6 +126,7 @@ private:
     bool m_watchdogEnabled = true;
     bool m_realtimeCapture = true;
     QString m_sentenceSeparator = QStringLiteral("newline");
+    QString m_windowTitle;
 
     QProcess m_statusProcess;
 };

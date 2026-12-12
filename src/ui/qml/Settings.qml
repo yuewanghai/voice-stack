@@ -8,13 +8,19 @@ Rectangle {
     height: 720
     color: Theme.page
 
-    property int currentPage: initialSettingsPage
+    // 恢复上次页签；命令行显式指定（含 0）时优先命令行。
+    property int currentPage: Math.max(0, Math.min(3, initialSettingsPage))
     property string selectedTheme: settingsController.theme
     property string recordingDraft: settingsController.recordingHotkey
     property string settingsDraft: settingsController.settingsHotkey
     property string cancelDraft: settingsController.cancelHotkey
     property string pendingApiKey: ""
     property string editingKind: ""
+    property bool dirty: selectedTheme !== settingsController.theme
+                         || recordingDraft !== settingsController.recordingHotkey
+                         || settingsDraft !== settingsController.settingsHotkey
+                         || cancelDraft !== settingsController.cancelHotkey
+                         || pendingApiKey.length > 0
     property color ink: Theme.ink
     property color muted: Theme.muted
     property bool statusChecked: settingsController.statusText.length > 0
@@ -28,6 +34,23 @@ Rectangle {
         "开机自启、异常拉起与服务状态。",
         "版本、GitHub 与使用说明。"
     ]
+
+    function updateWindowTitle() {
+        settingsController.windowTitle = pageTitles[currentPage] + " — " + settingsController.appVersion
+    }
+
+    Component.onCompleted: updateWindowTitle()
+
+    onCurrentPageChanged: {
+        settingsController.rememberSettingsPage(currentPage)
+        updateWindowTitle()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+S"
+        enabled: root.editingKind === ""
+        onActivated: root.saveAll()
+    }
 
     function separatorLabel() {
         if (settingsController.sentenceSeparator === "space")
@@ -196,21 +219,6 @@ Rectangle {
                 color: root.muted
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideMiddle
-            }
-
-            Text {
-                width: parent.width
-                text: "GitHub ↗"
-                color: Theme.accent
-                font.pixelSize: Theme.fontCaption
-                elide: Text.ElideRight
-
-                MouseArea {
-                    anchors.fill: parent
-                    anchors.margins: -4
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Qt.openUrlExternally(settingsController.githubUrl)
-                }
             }
         }
     }
@@ -655,7 +663,7 @@ Rectangle {
                     Rectangle {
                         x: 18
                         y: 96
-                        width: 330
+                        width: parent.width - 36 - 214 - 16
                         height: 204
                         radius: 10
                         color: Theme.panel
@@ -672,6 +680,14 @@ Rectangle {
                             boundsBehavior: Flickable.StopAtBounds
 
                             Text {
+                                anchors.centerIn: parent
+                                visible: settingsController.statusText.length === 0
+                                text: "尚未运行自检"
+                                color: Theme.muted
+                                font.pixelSize: Theme.fontCaption
+                            }
+
+                            Text {
                                 id: statusText
                                 width: parent.width
                                 text: settingsController.statusText
@@ -685,7 +701,8 @@ Rectangle {
                     }
 
                     Rectangle {
-                        x: 368
+                        anchors.right: parent.right
+                        anchors.rightMargin: 18
                         y: 46
                         width: 214
                         height: 232
@@ -778,7 +795,7 @@ Rectangle {
 
                     SettingsRow {
                         iconKind: "info"
-                        label: "产品线"
+                        label: "产品版本"
                         value: settingsController.productVersion
                         showChevron: false
                     }
@@ -889,6 +906,7 @@ Rectangle {
                         x: 18
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 14
+                        visible: parent.height >= 280
                         text: "快捷键可在“语音输入”页修改。"
                         color: Theme.disabled
                         font.pixelSize: Theme.fontCaption
@@ -925,8 +943,10 @@ Rectangle {
                     anchors.right: buttonsRow.left
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
-                    text: settingsController.message
-                    color: settingsController.message.indexOf("失败") >= 0 ? Theme.danger : Theme.bodySecondary
+                    text: root.dirty ? "有未保存更改" : settingsController.message
+                    color: root.dirty ? Theme.warning
+                           : settingsController.message.indexOf("失败") >= 0 ? Theme.danger
+                           : Theme.bodySecondary
                     font.pixelSize: Theme.fontSmall
                     elide: Text.ElideRight
                 }

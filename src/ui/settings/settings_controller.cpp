@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
@@ -648,6 +649,30 @@ void SettingsController::setWatchdogEnabled(bool enabled)
     setMessage(enabled ? QStringLiteral("已开启异常退出自动拉起；下次服务启动生效")
                        : QStringLiteral("已关闭异常退出自动拉起；下次服务启动生效"));
     refreshSystemToggles();
+}
+
+void SettingsController::setWindowTitle(const QString &title)
+{
+    if (m_windowTitle == title)
+        return;
+    m_windowTitle = title;
+    emit windowTitleChanged();
+}
+
+void SettingsController::rememberSettingsPage(int page)
+{
+    if (page < 0 || page > 3)
+        return;
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("voice-stack"), QStringLiteral("settings"));
+    settings.setValue(QStringLiteral("ui/lastPage"), page);
+}
+
+int SettingsController::lastSettingsPage() const
+{
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("voice-stack"), QStringLiteral("settings"));
+    return qBound(0, settings.value(QStringLiteral("ui/lastPage"), 0).toInt(), 3);
 }
 
 void SettingsController::setMessage(const QString &message)

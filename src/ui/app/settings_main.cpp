@@ -34,7 +34,7 @@ int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("voice-stack-settings"));
-    app.setApplicationDisplayName(QStringLiteral("Voice Stack 设置"));
+    app.setApplicationDisplayName(QStringLiteral("声流"));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Voice Stack 图形化设置"));
@@ -65,7 +65,8 @@ int main(int argc, char *argv[])
         if (ok && parsed >= 600 && parsed <= 4000)
             snapshotHeight = parsed;
     }
-    int initialSettingsPage = 0;
+    // 未显式指定页签时交给 QML 恢复上次页签；快照默认第一页。
+    int initialSettingsPage = snapshotMode ? 0 : -1;
     if (parser.isSet(settingsPageOption)) {
         bool ok = false;
         const int parsed = parser.value(settingsPageOption).toInt(&ok);
@@ -116,11 +117,15 @@ int main(int argc, char *argv[])
     }
 
     SettingsController controller;
+    if (initialSettingsPage < 0)
+        initialSettingsPage = controller.lastSettingsPage();
 
     QQuickView view;
     view.setColor(Qt::white);
-    view.setTitle(QStringLiteral("Voice Stack 设置 — ") + controller.appVersion());
     view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.setMinimumSize(QSize(720, 720));
+    QObject::connect(&controller, &SettingsController::windowTitleChanged, &view,
+                     [&view, &controller]() { view.setTitle(controller.windowTitle()); });
     view.rootContext()->setContextProperty(QStringLiteral("settingsController"), &controller);
     view.rootContext()->setContextProperty(QStringLiteral("initialSettingsPage"), initialSettingsPage);
     view.setSource(QUrl(QStringLiteral("qrc:/qml/Settings.qml")));
