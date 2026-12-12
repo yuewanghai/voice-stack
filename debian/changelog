@@ -1,3 +1,13 @@
+voice-stack (5.0.0~alpha13-5) unstable; urgency=medium
+
+  * 设置页与胶囊接入共享主题 token 和 11–24 可读字阶，修复低对比度。
+  * 补齐键盘焦点、可访问角色与模态浮层焦点循环；开关扩到 44×24。
+  * Arming 阶段显示实时电平，Cancelling 立即隐藏，Finalizing 清理过期提示。
+  * 设置窗口最小尺寸 720×720，系统页响应式；页签记忆、标题随页切换、Ctrl+S 保存。
+  * 关于页显示安装包版本与产品版本，移除侧栏重复 GitHub 入口。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 15:12:24 +0800
+
 voice-stack (5.0.0~alpha13-4) unstable; urgency=medium
 
   * 设置页改为四页侧栏 + 行式表单，并接入真实 SettingsController。
