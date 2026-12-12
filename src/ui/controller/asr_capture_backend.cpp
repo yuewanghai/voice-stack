@@ -95,6 +95,7 @@ QString commandName(const QByteArray &cmd)
 
 AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     : VoiceBackend(parent)
+    , m_snapshots(std::make_unique<AsrSnapshotRouter>())
 {
     for (int slot = 0; slot < kSlotCount; ++slot) {
         m_ctx[slot] = HandleCtx{this, slot};
@@ -296,7 +297,7 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid, int prerollMs)
         }
         m_draining[oldSlot] = true;
         m_activeSlot = nextSlot;
-        resetSlotText(nextSlot);
+        m_snapshots->resetSlot(nextSlot);
 
         int rc = 0;
         if (m_captureRecording) {
@@ -365,7 +366,7 @@ int AsrCaptureBackend::beginSessionImpl(bool rapid, int prerollMs)
         }
     }
 
-    resetSlotText(slot);
+    m_snapshots->resetSlot(slot);
     if (m_endStopPending) {
         dispatchSlot(m_endSlot, simpleCommand("stop"));
         qInfo().noquote() << "voice-ui: evt end_stop_handoff" << m_endSlot
@@ -488,7 +489,7 @@ int AsrCaptureBackend::beginProvisionalImpl(int prerollMs)
     // 每次新会话都必须清掉该槽位上一轮的文本。只清 overlap 的新槽不够：
     // 普通 provisional 会复用同一个槽，旧 committed_tail 会一直累积到
     // m_text[slot]，下一次 deferredFinal 就会把上一句甚至前几句重新交付。
-    resetSlotText(slot);
+    m_snapshots->resetSlot(slot);
     // provisional 在按下时就分配会话号；真正 run-task 可能晚到数百毫秒。
     // 期间到达的旧槽快照会因 session_id 不匹配被丢弃。
     m_slotSessionId[slot] = m_nextSessionId++;
@@ -849,7 +850,7 @@ int AsrCaptureBackend::discardActive()
     if (m_captureEnding) {
         m_captureEndTimer.start();
     }
-    resetSlotText(slot);
+    m_snapshots->resetSlot(slot);
     prewarmSlot(slot);
     return rc;
 }
@@ -1176,67 +1177,20 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid, int prerollMs)
     return rc;
 }
 
-void AsrCaptureBackend::resetSlotText(int slot)
-{
-    if (slot < 0 || slot >= kSlotCount) {
-        return;
-    }
-    m_text[slot].clear();
-    m_lastComposing[slot].clear();
-    m_sids[slot].clear();
-    QMutexLocker lock(&m_snapshotMutex);
-    m_pendingSnapshot[slot] = {};
-    m_snapshotPending[slot] = false;
-}
-
-void AsrCaptureBackend::noteSnapshotText(int slot, const QJsonObject &root)
-{
-    if (slot < 0 || slot >= kSlotCount) {
-        return;
-    }
-    const QJsonArray tail = root.value(QStringLiteral("committed_tail")).toArray();
-    for (const QJsonValue &value : tail) {
-        const QJsonObject sentence = value.toObject();
-        const int sid = sentence.value(QStringLiteral("sid")).toInt(0);
-        const QString text = sentence.value(QStringLiteral("text")).toString();
-        if (sid <= 0 || text.isEmpty() || m_sids[slot].contains(sid)) {
-            continue;
-        }
-        m_sids[slot].insert(sid);
-        if (!m_text[slot].isEmpty() && !m_text[slot].endsWith(QLatin1Char('\n'))) {
-            m_text[slot] += QLatin1Char('\n');
-        }
-        m_text[slot] += text;
-    }
-    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
-    const QString composingText = composing.value(QStringLiteral("text")).toString();
-    if (!composingText.isEmpty()) {
-        m_lastComposing[slot] = composingText;
-    }
-}
-
 void AsrCaptureBackend::enqueueSnapshot(int slot, const QJsonObject &root, bool important)
 {
     if (slot < 0 || slot >= kSlotCount) {
         return;
     }
-    if (important) {
+    const auto action = m_snapshots->enqueue(slot, root, important);
+    if (action == AsrSnapshotRouter::EnqueueAction::DeliverImmediately) {
         // 带 committed_tail 或状态迁移的快照不能合并，否则会丢正文/丢 final。
         QMetaObject::invokeMethod(this, [self = this, slot, root]() {
             self->deliverSnapshot(slot, root);
         }, Qt::QueuedConnection);
         return;
     }
-    bool schedule = false;
-    {
-        QMutexLocker lock(&m_snapshotMutex);
-        m_pendingSnapshot[slot] = root;
-        if (!m_snapshotPending[slot]) {
-            m_snapshotPending[slot] = true;
-            schedule = true;
-        }
-    }
-    if (!schedule) {
+    if (action != AsrSnapshotRouter::EnqueueAction::ScheduleDrain) {
         return;
     }
     QMetaObject::invokeMethod(this, [self = this, slot]() {
@@ -1246,18 +1200,9 @@ void AsrCaptureBackend::enqueueSnapshot(int slot, const QJsonObject &root, bool 
 
 void AsrCaptureBackend::drainSnapshot(int slot)
 {
-    if (slot < 0 || slot >= kSlotCount) {
-        return;
-    }
     QJsonObject root;
-    {
-        QMutexLocker lock(&m_snapshotMutex);
-        if (!m_snapshotPending[slot]) {
-            return;
-        }
-        root = m_pendingSnapshot[slot];
-        m_pendingSnapshot[slot] = {};
-        m_snapshotPending[slot] = false;
+    if (!m_snapshots->takePending(slot, &root)) {
+        return;
     }
     deliverSnapshot(slot, root);
 }
@@ -1267,74 +1212,60 @@ void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
     if (slot < 0 || slot >= kSlotCount) {
         return;
     }
-    const quint64 sessionId = static_cast<quint64>(
-        root.value(QStringLiteral("session_id")).toDouble(0));
-    const QString state = root.value(QStringLiteral("state")).toString();
-    const QJsonArray committedTail = root.value(QStringLiteral("committed_tail")).toArray();
-    const QJsonObject composing = root.value(QStringLiteral("composing")).toObject();
-    const QString composingText = composing.value(QStringLiteral("text")).toString();
-    const bool hasPayload = !committedTail.isEmpty() || !composingText.isEmpty();
-    // session_id=0 是空闲槽的合法快照（尚未派发任务，或任务收尾后回到 idle）。
-    // 只有“槽位已分配新任务、快照又带着另一个非零 session”时才是旧任务残留；
-    // 把 0 也当残留会让空闲 snapshot 被永久丢弃，并每秒刷日志。
-    if (sessionId != 0 && m_slotSessionId[slot] != 0
-        && sessionId != m_slotSessionId[slot]) {
-        // ASR 每个槽会周期性吐 idle 快照，里面带的是上一次 run-task 的旧
-        // session_id。它是心跳，不是残留；静默丢弃，不能每 500ms 刷一条日志。
-        if (state == QStringLiteral("idle") && !hasPayload) {
-            return;
-        }
-        // 真正的旧任务 streaming/finishing/committed_tail 才告警；同槽限频，
-        // 避免异常时又形成新的日志洪水。
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (now - m_lastStaleSnapshotLogMs[slot] >= 5000) {
-            m_lastStaleSnapshotLogMs[slot] = now;
-            probeEvent(QJsonObject{
-                {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
-                {QStringLiteral("slot"), slot},
-                {QStringLiteral("got"), static_cast<double>(sessionId)},
-                {QStringLiteral("want"), static_cast<double>(m_slotSessionId[slot])},
-                {QStringLiteral("state"), state},
-                {QStringLiteral("has_payload"), hasPayload},
-            });
-        }
+    const AsrSnapshotRouter::RouteContext ctx{
+        m_slotSessionId[slot],
+        slot == m_activeSlot,
+        m_awaitingStart[slot],
+        m_draining[slot],
+    };
+    const AsrSnapshotRouter::RouteResult result = m_snapshots->route(slot, root, ctx);
+
+    if (result.staleLog) {
+        const quint64 sessionId = static_cast<quint64>(
+            root.value(QStringLiteral("session_id")).toDouble(0));
+        const QString state = root.value(QStringLiteral("state")).toString();
+        const QJsonArray committedTail = root.value(QStringLiteral("committed_tail")).toArray();
+        const QString composingText =
+            root.value(QStringLiteral("composing")).toObject()
+                .value(QStringLiteral("text")).toString();
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("got"), static_cast<double>(sessionId)},
+            {QStringLiteral("want"), static_cast<double>(m_slotSessionId[slot])},
+            {QStringLiteral("state"), state},
+            {QStringLiteral("has_payload"),
+             !committedTail.isEmpty() || !composingText.isEmpty()},
+        });
+    }
+    if (result.droppedStaleIdle) {
+        qInfo().noquote() << "voice-ui: drop stale idle slot" << slot
+                          << QDateTime::currentMSecsSinceEpoch();
         return;
     }
-    const int endedSeq = root.value(QStringLiteral("ended_seq")).toInt(0);
-
-    // 代际过滤：新任务 dispatch 之后，先到的旧 idle 不能把新会话结束掉。
-    // 只有看到本次任务的 starting/streaming/finishing/failed 才解除等待。
-    if (slot == m_activeSlot && m_awaitingStart[slot]) {
-        if (state == QStringLiteral("idle")) {
-            qInfo().noquote() << "voice-ui: drop stale idle slot" << slot
-                              << QDateTime::currentMSecsSinceEpoch();
-            return;
-        }
-        if (state == QStringLiteral("starting") || state == QStringLiteral("streaming")
-            || state == QStringLiteral("finishing") || state == QStringLiteral("failed")) {
-            m_awaitingStart[slot] = false;
-        }
+    if (!result.accepted) {
+        return;
     }
 
-    noteSnapshotText(slot, root);
-
-    if (slot == m_activeSlot) {
+    if (result.clearAwaitingStart) {
+        m_awaitingStart[slot] = false;
+    }
+    if (result.emitSnapshot) {
         // 快照已在 ASR 回调线程解析；这里只做槽位文本/状态和 UI 投递。
         emit snapshotObject(root);
     }
-
-    if (state == QStringLiteral("idle") || state == QStringLiteral("failed")) {
+    if (result.clearTaskActive) {
         m_taskActive[slot] = false;
     }
-
-    if (m_draining[slot] && (state == QStringLiteral("idle")
-                             || state == QStringLiteral("failed"))) {
+    if (result.deferredFinal) {
         // 空文本也要回一帧，让 Controller 清掉该槽的 deferred target；否则旧 target
         // 会一直挂着，下一次热切换还会误以为是同一条旧会话。
-        const QString text = state == QStringLiteral("idle") ? m_text[slot].trimmed() : QString();
-        emit deferredFinal(slot, text);
+        emit deferredFinal(slot, result.deferredText);
+    }
+    if (result.clearDraining) {
         m_draining[slot] = false;
-        m_awaitingStart[slot] = false;
+    }
+    if (result.prewarm) {
         prewarmSlot(slot);
     }
 }

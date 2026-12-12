@@ -40,6 +40,8 @@ add_library(voice_ui_core STATIC
     controller/mock_text_delivery.cpp
     controller/session_snapshot.h
     controller/session_snapshot.cpp
+    controller/asr_snapshot_router.h
+    controller/asr_snapshot_router.cpp
     controller/ordered_delivery_queue.h
     controller/ordered_delivery_queue.cpp
     controller/session_core.h
@@ -188,6 +190,10 @@ add_test(NAME voice-ui-stats-tests COMMAND voice-ui-stats-tests)
 add_executable(voice-ui-snapshot-tests tests/snapshot_test.cpp)
 target_link_libraries(voice-ui-snapshot-tests PRIVATE voice_ui_core Qt6::Test)
 add_test(NAME voice-ui-snapshot-tests COMMAND voice-ui-snapshot-tests)
+
+add_executable(voice-ui-asr-snapshot-router-tests tests/asr_snapshot_router_test.cpp)
+target_link_libraries(voice-ui-asr-snapshot-router-tests PRIVATE voice_ui_core Qt6::Test)
+add_test(NAME voice-ui-asr-snapshot-router-tests COMMAND voice-ui-asr-snapshot-router-tests)
 
 add_executable(voice-ui-control-thread-tests tests/control_thread_test.cpp)
 target_link_libraries(voice-ui-control-thread-tests PRIVATE voice_ui_core Qt6::Test)

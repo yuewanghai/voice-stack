@@ -3,16 +3,17 @@
 
 #include "voice_backend.h"
 
+#include "asr_snapshot_router.h"
 #include "qwen_asr.h"
 #include "qwen_capture.h"
 
 #include <QJsonObject>
 #include <QVariantMap>
 #include <QStringList>
-#include <QSet>
 #include <QString>
 #include <QTimer>
-#include <QMutex>
+
+#include <memory>
 
 namespace voice::ui {
 
@@ -81,8 +82,6 @@ private:
     void applyIdleCapturePolicy();
     void installLockWatcher();
     void setPrivacyLocked(bool locked);
-    void noteSnapshotText(int slot, const QJsonObject &root);
-    void resetSlotText(int slot);
     int dispatchSlot(int slot, const QByteArray &cmd);
     int routeTo(int slot);
     int beginCaptureOn(int slot, bool rapid = false, int prerollMs = 0);
@@ -129,16 +128,9 @@ private:
     // 槽位是否可切由 ASR stats 的 prewarm_ready 提供，不再用固定时间猜状态。
     bool m_awaitingStart[kSlotCount] = {false, false, false};
 
-    // 每个句柄的已提交文本，用于旧句柄切走后拼出完整 final。
-    QString m_text[kSlotCount];
-    QString m_lastComposing[kSlotCount];
-    QSet<int> m_sids[kSlotCount];
-
-    // ASR 回调线程只负责解析快照；活跃槽的 composing 快照合并为“最新值”，
-    // 带 committed_tail / 状态迁移的快照逐条投递，避免丢 final。
-    mutable QMutex m_snapshotMutex;
-    QJsonObject m_pendingSnapshot[kSlotCount];
-    bool m_snapshotPending[kSlotCount] = {false, false, false};
+    // 快照文本、最新值合并、代际过滤判定都在这个独立对象里；本类只应用
+    // route() 返回的迁移结果，不再自己维护 m_text/m_pendingSnapshot。
+    std::unique_ptr<AsrSnapshotRouter> m_snapshots;
 
     int findReadySlot() const;
     void prewarmIdleSlots();
@@ -148,9 +140,6 @@ private:
     // 在槽位复用后污染新会话。
     quint64 m_nextSessionId = 1;
     quint64 m_slotSessionId[kSlotCount] = {0, 0, 0};
-    // 旧槽 idle 快照是 ASR 的周期性心跳，不是残留；静默吸收。只有带正文
-    // 或非 idle 的 session 不匹配才告警，并限制到每槽 5s 一条，避免日志洪水。
-    qint64 m_lastStaleSnapshotLogMs[kSlotCount] = {0, 0, 0};
 };
 
 } // namespace voice::ui
