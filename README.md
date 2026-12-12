@@ -16,6 +16,18 @@
 
 Alpha release (`alpha13`). The main target is Deepin 25 / DDE on X11, where the full Fcitx 5 end-to-end path has been exercised on real hardware. Wayland support depends on compositor capabilities and falls back to clipboard delivery when direct injection is unavailable. Treat this as an engineering preview, not a production IME yet.
 
+## Screenshots
+
+| Voice input | Voice service |
+| --- | --- |
+| ![Voice input settings](docs/screenshots/settings-voice-input.png) | ![Voice service settings](docs/screenshots/settings-voice-service.png) |
+| **System** | **About** |
+| ![System settings](docs/screenshots/settings-system.png) | ![About settings](docs/screenshots/settings-about.png) |
+
+The settings app uses a four-page sidebar, row-based forms, inline hotkey and
+API key editing, and a fixed save bar. Screenshots were captured from the
+installed `5.0.0-alpha13-4` package at 840×720.
+
 ## Architecture
 
 ```text

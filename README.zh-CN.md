@@ -19,6 +19,17 @@
 - ASR ABI：`qwen_asr` ABI 4，SONAME `libqwen_asr.so.4`
 - 采集 ABI：`qwen_capture` ABI 4，SONAME `libqwen_capture.so.4`
 
+## 界面截图
+
+| 语音输入 | 语音服务 |
+| --- | --- |
+| ![语音输入设置](docs/screenshots/settings-voice-input.png) | ![语音服务设置](docs/screenshots/settings-voice-service.png) |
+| **系统** | **关于** |
+| ![系统设置](docs/screenshots/settings-system.png) | ![关于设置](docs/screenshots/settings-about.png) |
+
+设置页采用四页侧栏、行式表单、页内快捷键与 API Key 编辑，以及固定保存栏。
+截图来自本机已安装的 `5.0.0-alpha13-4`，窗口尺寸 840×720。
+
 ## 目录
 
 ```text
