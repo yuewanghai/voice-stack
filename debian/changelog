@@ -1,3 +1,11 @@
+voice-stack (5.0.0~alpha13-3) unstable; urgency=medium
+
+  * 设置页新增“版本与 GitHub”卡片：显示当前安装包版本、产品线和仓库入口。
+  * 设置窗口标题携带安装包版本；DEB 增加 Homepage 元数据。
+  * README 改为英文主页面，保留中文说明 README.zh-CN.md。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 18:00:00 +0800
+
 voice-stack (5.0.0~alpha13-2) unstable; urgency=medium
 
   * 增加 raw_onset 诊断：独立记录第一个 5 ms 原始能量起点，不参与任务启动；
