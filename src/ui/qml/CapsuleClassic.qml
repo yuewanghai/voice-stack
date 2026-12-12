@@ -17,7 +17,7 @@ Item {
 
     width: card.width
     height: card.height
-    visible: state !== "Idle" && state !== "Disabled"
+    visible: state !== "Idle" && state !== "Disabled" && state !== "Cancelling"
 
     function mmss(ms) {
         var total = Math.floor(ms / 1000)
@@ -55,7 +55,7 @@ Item {
 
             SequentialAnimation on opacity {
                 running: root.state === "Recording" || root.state === "Arming"
-                loops: Animation.Infinite
+                loops: 3
                 NumberAnimation { to: 0.35; duration: 520 }
                 NumberAnimation { to: 1.0; duration: 520 }
             }
@@ -67,10 +67,9 @@ Item {
             anchors.leftMargin: 10
             anchors.top: parent.top
             anchors.topMargin: root.state === "Error" ? 14 : 13
-            text: root.state === "Arming" ? "正在连接…"
+            text: root.state === "Arming" ? "正在听"
                 : root.state === "Recording" ? "正在听"
-                : root.state === "Finalizing" ? "正在收尾…"
-                : root.state === "Cancelling" ? "正在取消…"
+                : root.state === "Finalizing" ? "正在识别…"
                 : root.state === "Error" ? root.errorText
                 : "语音输入"
             color: root.state === "Error" ? Theme.ink : Theme.ink
@@ -100,7 +99,7 @@ Item {
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
             spacing: 3
-            visible: root.state === "Recording"
+            visible: root.state === "Recording" || root.state === "Arming"
 
             Repeater {
                 model: 12
@@ -129,7 +128,8 @@ Item {
             fadeColor: Theme.surface
             pixelSize: 15
             fontWeight: Font.Medium
-            visible: root.state === "Recording" || root.state === "Finalizing" || root.state === "Arming"
+            visible: root.state === "Recording" || root.state === "Arming"
+                     || (root.state === "Finalizing" && root.partialText.length > 0)
         }
 
         // 错误详情

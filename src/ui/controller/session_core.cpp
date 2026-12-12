@@ -1188,7 +1188,9 @@ void SessionCore::setState(SessionState state)
     m_state = state;
     qInfo().noquote() << "voice-ui: state" << stateName(state)
                       << QDateTime::currentMSecsSinceEpoch();
-    if (state == SessionState::Recording) {
+    // Arming 阶段采集已经启动，电平条应立刻跟随真实麦克风，
+    // 不能等第一次 streaming 状态才亮；否则前 50–150 ms 是死界面。
+    if (state == SessionState::Arming || state == SessionState::Recording) {
         m_levelTimer.start();
     } else {
         m_levelTimer.stop();

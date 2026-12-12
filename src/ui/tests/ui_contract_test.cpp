@@ -157,6 +157,7 @@ class ProvisionalBackend : public VoiceBackend {
 public:
     QStringList calls;
     int onset = -1;
+    int levelValue = 0;
     QList<int> commitRcs;
     bool active = false;
 
@@ -206,6 +207,7 @@ public:
     }
     int cancel() override { active = false; return 0; }
     int lease() override { return 0; }
+    int level() const override { return levelValue; }
 };
 
 class UiContractTest : public QObject {
@@ -249,6 +251,7 @@ private slots:
     void cancelIgnoresLateFinishingSnapshot();
     void delayedReleaseStillUsesFullTail();
     void splitFallbackKeepsRapidMode();
+    void provisionalArmingShowsLevel();
     void provisionalNoVoiceSkipsRunTask();
     void provisionalVoiceCommitsFromOnset();
     void provisionalBusyAtCommitRetries();
@@ -901,6 +904,23 @@ void UiContractTest::splitFallbackKeepsRapidMode()
     QTRY_COMPARE(m_backend->calls().count(QStringLiteral("dispatch_start")), 2);
     QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
     QVERIFY(m_backend->calls().contains(QStringLiteral("begin_session_rapid")));
+}
+
+void UiContractTest::provisionalArmingShowsLevel()
+{
+    ProvisionalBackend backend;
+    backend.levelValue = 6;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Arming"));
+    // Arming 已启动采集：电平必须在第一次 streaming 之前就跟随麦克风。
+    QTRY_VERIFY(controller.level() > 0.3);
+    controller.onHotkeyReleasedAt(600);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
 }
 
 void UiContractTest::provisionalNoVoiceSkipsRunTask()

@@ -14,7 +14,7 @@ Item {
 
     width: loader.item ? loader.item.width : 0
     height: loader.item ? loader.item.height : 0
-    visible: state !== "Idle" && state !== "Disabled"
+    visible: state !== "Idle" && state !== "Disabled" && state !== "Cancelling"
 
     Loader {
         id: loader

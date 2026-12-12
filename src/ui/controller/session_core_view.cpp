@@ -160,7 +160,7 @@ SessionUiState SessionCore::uiState() const
 
 void SessionCore::onLevelTick()
 {
-    if (m_state != SessionState::Recording) {
+    if (m_state != SessionState::Arming && m_state != SessionState::Recording) {
         return;
     }
     const qreal target = m_backend ? static_cast<qreal>(m_backend->level()) : 0.0;
