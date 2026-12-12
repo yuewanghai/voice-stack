@@ -2,6 +2,7 @@
 #define VOICE_UI_SESSION_CORE_H
 
 #include "session_snapshot.h"
+#include "provisional_state.h"
 #include "text_delivery.h"
 #include "ui_contract.h"
 #include "voice_backend.h"
@@ -190,14 +191,8 @@ private:
     quint64 m_deliverySeq = 0;
     QHash<int, quint64> m_slotSessionSeq;
 
-    bool m_provisionalActive = false;
-    bool m_provisionalHadVoice = false;
-    int m_provisionalOnsetMs = -1;
-    // commit 返回 1003 后的重试窗口；超过上限才升级为 Error。
-    qint64 m_provisionalRetryStartMonoMs = 0;
-    // release 时 commit 仍忙：记住物理松手时间，等 tick 提交成功后补走收尾。
-    bool m_provisionalReleasePending = false;
-    qint64 m_provisionalReleaseMonoMs = 0;
+    // provisional 的 active/onset/1003 重试/松手待提交状态集中在独立对象里。
+    ProvisionalState m_provisionalState;
     // 热备 provisional 被丢弃时，恢复旧会话的 target，避免旧 final 写进新目标。
     TargetTicket m_provisionalPreviousTarget;
 
