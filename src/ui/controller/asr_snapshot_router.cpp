@@ -156,6 +156,10 @@ AsrSnapshotRouter::RouteResult AsrSnapshotRouter::route(int slot,
         result.clearDraining = true;
         result.clearAwaitingStart = true;
         result.prewarm = true;
+        // route_back 后旧槽重新成为 activeSlot，但它的 final 只能走 deferredFinal。
+        // 若这里再 emitSnapshot，Controller 会用当前新会话号走 finishSession，
+        // 同一段正文出现两个所有者。收尾帧必须从快照通道摘掉。
+        result.emitSnapshot = false;
     }
     return result;
 }

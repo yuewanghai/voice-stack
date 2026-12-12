@@ -1,3 +1,12 @@
+voice-stack (5.0.0~alpha13-8) unstable; urgency=medium
+
+  * 根治快速重按 route_back 后 final 身份错配：旧段文本固定归旧 host sid，已 resolve 的新段号不再交付。
+  * route_back 后保留旧槽 draining，旧槽 idle 只走 deferredFinal，去掉快照与 deferred 双路径重复提交。
+  * 删除已结束会话的 final 归属歧义；Duplicate 改为幂等诊断，不再升级为 Error 3004。
+  * 补充 route_back 场景的 UI 契约回归测试。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Sat, 12 Dec 2026 19:36:33 +0800
+
 voice-stack (5.0.0~alpha13-7) unstable; urgency=medium
 
   * 压缩自检输出行高，完整显示服务的全部检查行，避免末行被裁切。

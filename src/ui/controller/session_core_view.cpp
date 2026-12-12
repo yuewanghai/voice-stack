@@ -125,7 +125,8 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
             finishCancel();
             return;
         }
-        if (m_state == SessionState::Finalizing || m_snapshotText.endedSeq() > 0) {
+        if (m_state == SessionState::Finalizing
+            || (m_snapshotText.endedSeq() > 0 && !m_sessionActive)) {
             finishSession();
         } else if (m_state == SessionState::Arming && !m_sessionActive) {
             setState(SessionState::Idle);

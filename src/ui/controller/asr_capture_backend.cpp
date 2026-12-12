@@ -617,11 +617,13 @@ void AsrCaptureBackend::discardProvisional()
     m_provisionalPreviousSlot = -1;
 
     // 双句柄热备时，旧任务还在收尾；丢弃本轮新槽后应把采集路由回旧槽，
-    // 否则旧任务剩下的音频会被错误地留在新槽。
+    // 否则旧任务剩下的音频会被错误地留在新槽。route_back 后旧任务仍未交付
+    // final，必须继续标 draining，让 SnapshotRouter 在旧槽 idle 时只发
+    // deferredFinal，而不是把同一段正文再走一遍 UI 快照收尾路径。
     if (previous >= 0 && m_captureRecording) {
         if (routeTo(previous) == 0) {
             m_pool.activeSlot = previous;
-            m_pool.draining[previous] = false;
+            m_pool.draining[previous] = true;
             m_active = false;
             probeEvent(QJsonObject{
                 {QStringLiteral("evt"), QStringLiteral("provisional_discard")},

@@ -13,14 +13,19 @@ namespace voice::ui {
 using detail::monotonicMs;
 using detail::probeEvent;
 
-void SessionCore::deliverFinal()
+void SessionCore::deliverFinal(quint64 seq)
 {
-    if (!m_ordered) {
+    if (!m_ordered || seq == 0) {
         return;
     }
-    const quint64 seq = m_probeSessionId;
     if (m_deliverySeq == seq) {
         return;
+    }
+    if (m_finalOwner.active && m_finalOwner.sid == seq) {
+        if (m_finalOwner.submitted) {
+            return;
+        }
+        m_finalOwner.submitted = true;
     }
     const QString text = m_finalText.trimmed();
     m_deliveryInFlight = true;
@@ -29,6 +34,8 @@ void SessionCore::deliverFinal()
     probeEvent(QJsonObject{
         {QStringLiteral("evt"), QStringLiteral("delivery_queued")},
         {QStringLiteral("sid"), static_cast<double>(seq)},
+        {QStringLiteral("current_sid"), static_cast<double>(m_probeSessionId)},
+        {QStringLiteral("tail_owner"), m_finalOwner.active && m_finalOwner.sid == seq},
         {QStringLiteral("since_press_ms"),
          m_sessionPressMonoMs > 0
              ? static_cast<double>(m_traceDeliverySentMonoMs - m_sessionPressMonoMs)
@@ -49,6 +56,13 @@ void SessionCore::deliverFinal()
             m_deliveryInFlight = false;
             m_deliverySeq = 0;
         }
+        if (submitted == OrderedDeliveryQueue::SubmitResult::Duplicate) {
+            // 同一 final 从快照和 deferred 两条路各到一次时，第一次已经占住
+            // 队头；第二次是幂等重复，不是交付失败，更不能升级成 Error 3004。
+            qWarning("voice-ui: duplicate final ignored sid=%llu slot=%d",
+                     static_cast<unsigned long long>(seq), m_finalOwner.slot);
+            return;
+        }
         qWarning("voice-ui: ordered submit failed sid=%llu result=%d",
                  static_cast<unsigned long long>(seq), static_cast<int>(submitted));
         // 序号没有登记是内部契约破坏，不能静默丢文本，也不能绕过队列直写。
@@ -61,10 +75,22 @@ void SessionCore::deliverFinal()
 
 void SessionCore::handleDelivery(quint64 seq, const DeliveryResult &result)
 {
-    const bool foreground = seq == m_deliverySeq && seq == m_probeSessionId;
+    const bool tailAck = m_finalOwner.active && m_finalOwner.sid == seq;
+    // 旧段在 route_back 后交付时，当前探针会话号已经换成被丢弃的新段；
+    // 只有此时没有新会话在采集，这条旧 final 才是前台。否则新会话正在录音，
+    // 旧 tail 的 ack 不能把它拉回 Idle。
+    const bool foreground = seq == m_deliverySeq
+        && (seq == m_probeSessionId || !m_sessionActive);
     if (seq == m_deliverySeq) {
         m_deliveryInFlight = false;
         m_deliverySeq = 0;
+    }
+    if (tailAck) {
+        if (m_finalOwner.slot >= 0
+            && m_slotSessionSeq.value(m_finalOwner.slot) == m_finalOwner.sid) {
+            m_slotSessionSeq.remove(m_finalOwner.slot);
+        }
+        m_finalOwner = FinalOwner{};
     }
 
     const qint64 now = static_cast<qint64>(monotonicMs());
@@ -73,6 +99,7 @@ void SessionCore::handleDelivery(quint64 seq, const DeliveryResult &result)
         ev.insert(QStringLiteral("evt"), QStringLiteral("delivery_ack"));
         ev.insert(QStringLiteral("sid"), static_cast<double>(seq));
         ev.insert(QStringLiteral("foreground"), foreground);
+        ev.insert(QStringLiteral("tail_owner"), tailAck);
         ev.insert(QStringLiteral("outcome"), outcomeName(result.outcome));
         ev.insert(QStringLiteral("latency_ms"),
                  m_traceDeliverySentMonoMs > 0 && foreground
@@ -153,21 +180,54 @@ void SessionCore::onOrderedDeferredFinal(int slot, const QString &text)
     if (!m_ordered) {
         return;
     }
-    const quint64 seq = m_slotSessionSeq.take(slot);
+    quint64 seq = m_slotSessionSeq.take(slot);
     if (seq == 0) {
-        ++m_probeDeferredDropCount;
-        qWarning("voice-ui: deferred final for unknown slot=%d", slot);
+        // 快照路径可能已经把同一段提交掉了；只要 owner 匹配且已提交，
+        // 这就是迟到的重复回调，不是未知槽位。
+        if (m_finalOwner.active && m_finalOwner.slot == slot
+            && m_finalOwner.submitted) {
+            return;
+        }
+        if (m_finalOwner.active && m_finalOwner.slot == slot) {
+            seq = m_finalOwner.sid;
+        } else {
+            ++m_probeDeferredDropCount;
+            qWarning("voice-ui: deferred final for unknown slot=%d", slot);
+            return;
+        }
+    }
+
+    const bool ownerMatch = m_finalOwner.active && m_finalOwner.sid == seq;
+    if (ownerMatch && m_finalOwner.submitted) {
+        return;
+    }
+    // 只有“当前没有新会话、且刚丢弃了 provisional”的旧段，才由 deferred
+    // final 收口 UI。新会话正在录音时，旧段只能后台提交，不能打断当前状态。
+    const bool ownerForeground = ownerMatch && !m_sessionActive && m_shortDiscard;
+
+    const QString normalized = applySentenceSeparator(text, m_sentenceSeparator);
+    if (ownerForeground) {
+        // deferredFinal 是旧槽的权威正文。覆盖 UI 累加器，避免把 route_back
+        // 过程中的半帧文本当成最终结果；空文本也走 finishSession 的空收口。
+        m_finalText = normalized;
+        m_partialText.clear();
+        finishSession();
         return;
     }
 
     if (text.trimmed().isEmpty()) {
+        if (ownerMatch) {
+            m_finalOwner.submitted = true;
+        }
         m_ordered->resolve(seq);
         qInfo().noquote() << "voice-ui: evt deferred_resolve" << seq
                           << "slot" << slot;
         return;
     }
 
-    const QString normalized = applySentenceSeparator(text, m_sentenceSeparator);
+    if (ownerMatch) {
+        m_finalOwner.submitted = true;
+    }
     const auto submitted = m_ordered->submit(seq, normalized);
     switch (submitted) {
     case OrderedDeliveryQueue::SubmitResult::Submitted:
@@ -196,6 +256,10 @@ void SessionCore::clearDeferred()
         // 不清在途项：已发出的 commit 不能假装撤回，回调仍会收口。
         m_ordered->clearPending();
     }
+    // 离开当前 owner 生命周期后，旧槽映射没有继续存在的意义；不清会在下一次
+    // 同槽复用时把 deferredFinal 误认成上一轮。
+    m_slotSessionSeq.clear();
+    m_finalOwner = FinalOwner{};
 }
 
 void SessionCore::invalidateTarget()

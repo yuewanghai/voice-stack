@@ -125,8 +125,10 @@ private:
     void discardProvisionalSession();
     void applySnapshot(const SnapshotFrame &frame);
     void finishSession();
-    void deliverFinal();
+    void deliverFinal(quint64 seq);
     void handleDelivery(quint64 seq, const DeliveryResult &result);
+    void resolveOpenSessions();
+    quint64 foregroundFinalSeq() const;
     void onOrderedDeferredFinal(int slot, const QString &text);
     void clearDeferred();
     void invalidateTarget();
@@ -190,6 +192,16 @@ private:
     qint64 m_currentPressMonoMs = 0;
     quint64 m_deliverySeq = 0;
     QHash<int, quint64> m_slotSessionSeq;
+
+    // route_back 后真正拥有 final 的旧会话。sid 不随“当前探针会话号”回退：
+    // 新会话号已经 resolve，旧段的文本和队列槽位仍属于旧 sid。只允许提交一次。
+    struct FinalOwner {
+        quint64 sid = 0;
+        int slot = -1;
+        bool active = false;
+        bool submitted = false;
+    };
+    FinalOwner m_finalOwner;
 
     // provisional 的 active/onset/1003 重试/松手待提交状态集中在独立对象里。
     ProvisionalState m_provisionalState;

@@ -210,6 +210,177 @@ public:
     int level() const override { return levelValue; }
 };
 
+/**
+ * 复现真实后端 route_back：旧任务已 release、新 provisional 没有能量，
+ * 丢弃后采集回到旧槽，旧槽 idle 才带回旧正文。
+ */
+class RouteBackProvisionalBackend : public VoiceBackend {
+public:
+    QStringList calls;
+    bool oldTask = false;
+    bool oldEnding = false;
+    bool provisional = false;
+    bool firstProvisional = false;
+    int slot = 0;
+    int seq = 0;
+
+    bool initialize(QString *error) override { if (error) error->clear(); return true; }
+    void shutdown() override
+    {
+        oldTask = false;
+        provisional = false;
+    }
+    bool supportsProvisional() const override { return true; }
+    bool canStartOverlap() const override { return oldTask; }
+    bool isEnding() const override { return oldEnding; }
+    int activeSlot() const override { return slot; }
+
+    int beginSession() override
+    {
+        calls << QStringLiteral("begin_session");
+        oldTask = true;
+        oldEnding = false;
+        slot = 0;
+        publish(QStringLiteral("starting"), QString(), QString());
+        QTimer::singleShot(30, this, [this]() {
+            if (oldTask) {
+                publish(QStringLiteral("streaming"), QStringLiteral("旧段识别中"), QString());
+            }
+        });
+        return 0;
+    }
+
+    int beginProvisional() override
+    {
+        calls << QStringLiteral("begin_provisional");
+        provisional = true;
+        firstProvisional = !oldTask;
+        slot = oldTask ? 1 : 0;
+        return 0;
+    }
+
+    int beginProvisionalAt(int) override
+    {
+        return beginProvisional();
+    }
+
+    int commitProvisional() override
+    {
+        calls << QStringLiteral("commit_provisional");
+        if (!firstProvisional) {
+            return 1003;
+        }
+        firstProvisional = false;
+        provisional = false;
+        oldTask = true;
+        oldEnding = false;
+        slot = 0;
+        publish(QStringLiteral("starting"), QString(), QString());
+        QTimer::singleShot(30, this, [this]() {
+            if (oldTask) {
+                publish(QStringLiteral("streaming"), QStringLiteral("旧段识别中"), QString());
+            }
+        });
+        return 0;
+    }
+
+    int provisionalVoiceOnsetMs() const override
+    {
+        return firstProvisional ? 0 : -1;
+    }
+
+    int endAndStopWithTail(int) override
+    {
+        calls << QStringLiteral("end_tail");
+        oldEnding = true;
+        publish(QStringLiteral("finishing"), QString(), QString());
+        return 0;
+    }
+
+    int endAndStop() override
+    {
+        calls << QStringLiteral("end");
+        oldEnding = true;
+        publish(QStringLiteral("finishing"), QString(), QString());
+        return 0;
+    }
+
+    int endAndStopNow() override
+    {
+        calls << QStringLiteral("end_now");
+        oldEnding = true;
+        publish(QStringLiteral("finishing"), QString(), QString());
+        return 0;
+    }
+
+    void discardProvisional() override
+    {
+        calls << QStringLiteral("discard_provisional");
+        provisional = false;
+        // route_back：旧任务还占着 slot 0，恢复采集后等它自己 idle。
+        slot = 0;
+        oldEnding = true;
+        QTimer::singleShot(40, this, [this]() {
+            publish(QStringLiteral("idle"), QString(), QStringLiteral("旧会话文本"), 1);
+            oldTask = false;
+        });
+    }
+
+    int discardActive() override
+    {
+        calls << QStringLiteral("discard_active");
+        provisional = false;
+        return 0;
+    }
+
+    int cancel() override
+    {
+        oldTask = false;
+        provisional = false;
+        return 0;
+    }
+
+    int lease() override { return 0; }
+    int level() const override { return 0; }
+    QString statsJson() const override { return QStringLiteral("{}"); }
+
+private:
+    void publish(const QString &state,
+                 const QString &composing,
+                 const QString &finalText,
+                 int endedSeq = 0)
+    {
+        QJsonObject root;
+        root.insert(QStringLiteral("v"), 1);
+        root.insert(QStringLiteral("seq"), ++seq);
+        root.insert(QStringLiteral("session_id"), 1);
+        root.insert(QStringLiteral("task"), QStringLiteral("route-back"));
+        root.insert(QStringLiteral("state"), state);
+        root.insert(QStringLiteral("state_seq"), ++seq);
+        root.insert(QStringLiteral("committed_total"), finalText.isEmpty() ? 0 : 1);
+        root.insert(QStringLiteral("ended_seq"), endedSeq);
+        root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+        root.insert(QStringLiteral("level"), state == QStringLiteral("streaming") ? 4 : 0);
+        if (composing.isEmpty()) {
+            root.insert(QStringLiteral("composing"), QJsonValue::Null);
+        } else {
+            QJsonObject c;
+            c.insert(QStringLiteral("sid"), 1);
+            c.insert(QStringLiteral("text"), composing);
+            root.insert(QStringLiteral("composing"), c);
+        }
+        QJsonArray tail;
+        if (!finalText.isEmpty()) {
+            QJsonObject sentence;
+            sentence.insert(QStringLiteral("sid"), 1);
+            sentence.insert(QStringLiteral("text"), finalText);
+            tail.append(sentence);
+        }
+        root.insert(QStringLiteral("committed_tail"), tail);
+        emit snapshotObject(root);
+    }
+};
+
 class UiContractTest : public QObject {
     Q_OBJECT
 
@@ -244,6 +415,7 @@ private slots:
     void immediateRepressSplitsAndOverlaps();
     void splitSkipsEndNowWhenOldCaptureAlreadyEnded();
     void rapidShortPressIsDiscarded();
+    void routeBackDiscardKeepsOldFinalOwner();
     void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
     void focusOutStaleTicketDoesNotCancelNewSession();
@@ -760,6 +932,36 @@ void UiContractTest::rapidShortPressIsDiscarded()
     controller.onHotkeyReleasedAt(1100);
     QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
     QVERIFY(backend.calls.contains(QStringLiteral("discard_active")));
+}
+
+void UiContractTest::routeBackDiscardKeepsOldFinalOwner()
+{
+    RouteBackProvisionalBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Arming"));
+    controller.onHotkeyReleasedAt(1000);
+    QCOMPARE(controller.state(), QStringLiteral("Finalizing"));
+
+    // 旧 final 未到，快速再按：新 provisional 取得新 host sid，旧槽映射到旧 sid。
+    controller.onHotkeyPressedAt(1080);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Arming"));
+    QVERIFY(backend.calls.contains(QStringLiteral("begin_provisional")));
+
+    // 20ms 松手，没有能量：新 provisional 被丢弃，采集 route_back 到旧槽。
+    // 旧槽随后 idle，正文属于旧 sid，不能记到已被 resolve 的新 sid 上。
+    controller.onHotkeyReleasedAt(1100);
+    QVERIFY(backend.calls.contains(QStringLiteral("discard_provisional")));
+
+    QTRY_COMPARE_WITH_TIMEOUT(delivery.deliverCalls(), 1, 2000);
+    QCOMPARE(delivery.lastText(), QStringLiteral("旧会话文本"));
+    QCOMPARE(delivery.lastAppId(), QStringLiteral("old-editor"));
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+    QVERIFY(controller.errorText().isEmpty());
 }
 
 void UiContractTest::normalShortPressIsNotDiscarded()

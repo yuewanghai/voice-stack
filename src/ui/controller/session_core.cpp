@@ -177,9 +177,7 @@ void SessionCore::shutdown()
     m_splitWaitTimer.stop();
     m_armingTimer.stop();
     m_cancelTimer.stop();
-    if (m_ordered && m_probeSessionId > 0) {
-        m_ordered->resolve(m_probeSessionId);
-    }
+    resolveOpenSessions();
     resetTimingState();
     m_sessionActive = false;
     m_pendingStart = PendingStart::None;
@@ -361,14 +359,32 @@ void SessionCore::startSession(bool overlap)
     if (overlapAllowed) {
         // 旧 final 可能比新会话先到；把旧槽位映射到旧 session_seq。
         const int oldSlot = m_backend ? m_backend->activeSlot() : -1;
-        if (oldSlot >= 0 && m_probeSessionId > 0) {
-            m_slotSessionSeq.insert(oldSlot, m_probeSessionId);
+        // route_back 后 m_probeSessionId 是已经被丢弃的新段，真正拥有
+        // activeSlot 的是 m_finalOwner；再按一次时不能把旧槽重新记到新段号。
+        const quint64 oldSid = (m_finalOwner.active && m_finalOwner.slot == oldSlot
+                                && m_finalOwner.sid > 0)
+            ? m_finalOwner.sid : m_probeSessionId;
+        if (oldSlot >= 0 && oldSid > 0) {
+            m_slotSessionSeq.insert(oldSlot, oldSid);
+            // 这一段旧 final 的唯一所有者是旧 sid。新会话只是临时接管采集，
+            // 不能因为 m_probeSessionId 前移就把旧段记到新会话头上。
+            const bool alreadySubmitted = m_finalOwner.active
+                && m_finalOwner.sid == oldSid && m_finalOwner.submitted;
+            m_finalOwner.sid = oldSid;
+            m_finalOwner.slot = oldSlot;
+            m_finalOwner.active = true;
+            m_finalOwner.submitted = alreadySubmitted;
+        } else {
+            m_finalOwner = FinalOwner{};
         }
         m_finalizeTimer.stop();
         qInfo().noquote() << "voice-ui: evt deferred_arm"
                           << QDateTime::currentMSecsSinceEpoch()
                           << "old_slot" << oldSlot
-                          << "old_sid" << m_probeSessionId;
+                          << "old_sid" << oldSid
+                          << "current_sid" << m_probeSessionId;
+    } else {
+        m_finalOwner = FinalOwner{};
     }
     const bool rapidStart = overlapAllowed || m_pendingStart == PendingStart::SplitWaitSlot;
     const int rapidPrerollMs = rapidStart ? m_splitPrerollMs : 0;
@@ -613,7 +629,7 @@ void SessionCore::onCancel()
     }
     // 只有“当前会话”的 commit 已经发出时才不能取消；旧会话的在途交付
     // 不能阻止新会话取消自己的采集。
-    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
+    if (m_deliveryInFlight && m_deliverySeq == foregroundFinalSeq()) {
         return;
     }
 
@@ -675,7 +691,7 @@ void SessionCore::cancelForFocusLoss()
         && m_state != SessionState::Finalizing) {
         return;
     }
-    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
+    if (m_deliveryInFlight && m_deliverySeq == foregroundFinalSeq()) {
         return;
     }
 
@@ -693,7 +709,7 @@ void SessionCore::cancelForFocusLoss()
 
 void SessionCore::retryDelivery()
 {
-    if (m_deliveryInFlight && m_deliverySeq == m_probeSessionId) {
+    if (m_deliveryInFlight && m_deliverySeq == foregroundFinalSeq()) {
         return;
     }
     const QString text = m_finalText.trimmed();
@@ -718,6 +734,7 @@ void SessionCore::retryDelivery()
     // 不能绕过队列直写，也不能复用已经被移除的旧 seq。
     const quint64 retrySeq = ++m_probeSessionSeq;
     m_probeSessionId = retrySeq;
+    m_finalOwner = FinalOwner{};
     m_deliverySeq = retrySeq;
     m_deliveryInFlight = true;
     m_ordered->beginSession(retrySeq, m_targets.session());
@@ -738,12 +755,13 @@ void SessionCore::copyCurrentText()
     }
 
     // 复制不进入提交序列，但仍复用同一条回调路径更新 UI 状态。
-    m_deliverySeq = m_probeSessionId;
+    const quint64 copySeq = foregroundFinalSeq();
+    m_deliverySeq = copySeq;
     m_deliveryInFlight = true;
     QPointer<SessionCore> self(this);
-    m_delivery->copy(text, [self](const DeliveryResult &result) {
+    m_delivery->copy(text, [self, copySeq](const DeliveryResult &result) {
         if (self) {
-            self->handleDelivery(self->m_probeSessionId, result);
+            self->handleDelivery(copySeq, result);
         }
     });
 }
@@ -1045,8 +1063,24 @@ void SessionCore::discardProvisionalSession()
 
     // 热备 provisional 没有能量时要恢复旧 target；旧 final 仍可能晚到。
     if (m_targets.restorePreviousOnDiscard()) {
-        if (m_ordered && m_probeSessionId > 0) {
-            m_ordered->setTarget(m_probeSessionId, m_targets.session());
+        // 后端 route_back 后，采集已经回到旧槽；旧 final 的正文和队列位置
+        // 都归旧 sid。这里只切换 owner，不回退 m_probeSessionId：新会话号
+        // 已经 resolve，回退会让它重新参与后续 probe/seq 语义。
+        const int tailSlot = m_backend ? m_backend->activeSlot() : -1;
+        const quint64 tailSid = m_slotSessionSeq.value(tailSlot, 0);
+        if (tailSid > 0) {
+            const bool alreadySubmitted =
+                m_finalOwner.active && m_finalOwner.sid == tailSid
+                && m_finalOwner.submitted;
+            m_finalOwner.sid = tailSid;
+            m_finalOwner.slot = tailSlot;
+            m_finalOwner.active = true;
+            m_finalOwner.submitted = alreadySubmitted;
+        } else if (m_finalOwner.active) {
+            m_finalOwner.slot = tailSlot;
+        }
+        if (m_ordered && m_finalOwner.sid > 0) {
+            m_ordered->setTarget(m_finalOwner.sid, m_targets.session());
         }
         setState(SessionState::Finalizing);
         // 旧任务的 final 还在路上；恢复 UI 轮询才能收口，不能停在 Arming。
@@ -1256,6 +1290,30 @@ void SessionCore::setError(int code,
     setState(SessionState::Error);
 }
 
+void SessionCore::resolveOpenSessions()
+{
+    if (!m_ordered) {
+        return;
+    }
+    if (m_probeSessionId > 0) {
+        m_ordered->resolve(m_probeSessionId);
+    }
+    // 当前会话号可能已经被 provisional 丢弃 resolve；旧 final 的队头仍归
+    // m_finalOwner。两者不是同一个 seq，失败/取消时必须一起收口。
+    if (m_finalOwner.active && m_finalOwner.sid > 0
+        && m_finalOwner.sid != m_probeSessionId) {
+        m_ordered->resolve(m_finalOwner.sid);
+    }
+}
+
+quint64 SessionCore::foregroundFinalSeq() const
+{
+    if (m_finalOwner.active && m_finalOwner.sid > 0 && !m_sessionActive) {
+        return m_finalOwner.sid;
+    }
+    return m_probeSessionId;
+}
+
 void SessionCore::failSession(int code,
                                          const QString &userText,
                                          const QString &detail,
@@ -1271,9 +1329,7 @@ void SessionCore::failSession(int code,
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
     m_armingTimer.stop();
-    if (m_ordered && m_probeSessionId > 0) {
-        m_ordered->resolve(m_probeSessionId);
-    }
+    resolveOpenSessions();
     resetTimingState();
     m_rapidSession = false;
     m_shortDiscard = false;
@@ -1292,13 +1348,22 @@ void SessionCore::finishSession()
     if (m_finished) {
         return;
     }
+    const bool tailDelivery = m_shortDiscard && m_finalOwner.active
+        && m_finalOwner.sid > 0 && !m_sessionActive;
+    const quint64 ownerSid = tailDelivery ? m_finalOwner.sid : m_probeSessionId;
+    const int ownerSlot = tailDelivery && m_finalOwner.slot >= 0
+        ? m_finalOwner.slot
+        : (m_backend ? m_backend->activeSlot() : -1);
     m_finished = true;
     {
         const qint64 hold = m_sessionPressMonoMs > 0
             ? static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs : -1;
         QJsonObject ev;
         ev.insert(QStringLiteral("evt"), QStringLiteral("session_end"));
-        ev.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("sid"), static_cast<double>(ownerSid));
+        ev.insert(QStringLiteral("owner_sid"), static_cast<double>(ownerSid));
+        ev.insert(QStringLiteral("current_sid"), static_cast<double>(m_probeSessionId));
+        ev.insert(QStringLiteral("tail_owner"), tailDelivery);
         ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
         ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
         ev.insert(QStringLiteral("partial_chars"), m_partialText.size());
@@ -1320,7 +1385,7 @@ void SessionCore::finishSession()
                      ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_probeLastReleaseMonoMs)
                      : -1.0);
         ev.insert(QStringLiteral("rapid"), m_rapidSession);
-        ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
+        ev.insert(QStringLiteral("slot"), ownerSlot);
         ev.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
         ev.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
         ev.insert(QStringLiteral("discard_total"), static_cast<double>(m_probeDiscardCount));
@@ -1339,8 +1404,15 @@ void SessionCore::finishSession()
     m_armingTimer.stop();
 
     if (m_finalText.trimmed().isEmpty()) {
-        if (m_ordered && m_probeSessionId > 0) {
-            m_ordered->resolve(m_probeSessionId);
+        if (m_ordered && ownerSid > 0) {
+            m_ordered->resolve(ownerSid);
+        }
+        if (m_finalOwner.active && m_finalOwner.sid == ownerSid) {
+            if (m_finalOwner.slot >= 0) {
+                m_slotSessionSeq.remove(m_finalOwner.slot);
+            }
+            m_finalOwner.submitted = true;
+            m_finalOwner = FinalOwner{};
         }
         m_deliveryOutcome = QStringLiteral("None");
         m_deliveryDetail = QStringLiteral("没有识别到文本");
@@ -1354,7 +1426,7 @@ void SessionCore::finishSession()
         return;
     }
 
-    deliverFinal();
+    deliverFinal(ownerSid);
 }
 
 } // namespace voice::ui

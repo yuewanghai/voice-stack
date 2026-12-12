@@ -170,6 +170,8 @@ private slots:
         QVERIFY(idle.clearAwaitingStart);
         QVERIFY(idle.prewarm);
         QVERIFY(idle.clearTaskActive);
+        // 收尾正文只能走 deferredFinal；再进 UI 快照就会用当前会话号收口。
+        QVERIFY(!idle.emitSnapshot);
     }
 
     void drainingFailedReturnsEmptyDeferredFinal()
