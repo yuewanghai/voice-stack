@@ -1,7 +1,8 @@
 # Settings screenshots
 
-These screenshots were rendered from the installed `5.0.0-alpha13-4` package on
-Deepin 25 / DDE (X11) at 840×720.
+These screenshots were rendered from the installed `5.0.0-alpha13-7` package on
+Deepin 25 / DDE (X11) at 840×720 on 2026-12-12. The system page includes the
+aligned service self-check panels and responsive typography from alpha13-7.
 
 ```bash
 voice-stack-settings --snapshot <path> --snapshot-height 720 --settings-page <0..3>

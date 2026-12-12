@@ -26,7 +26,7 @@ Alpha release (`alpha13`). The main target is Deepin 25 / DDE on X11, where the 
 
 The settings app uses a four-page sidebar, row-based forms, inline hotkey and
 API key editing, and a fixed save bar. Screenshots were captured from the
-installed `5.0.0-alpha13-4` package at 840×720.
+installed `5.0.0-alpha13-7` package at 840×720 on 2026-12-12.
 
 ## Architecture
 

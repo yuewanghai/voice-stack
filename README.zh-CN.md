@@ -28,7 +28,7 @@
 | ![系统设置](docs/screenshots/settings-system.png) | ![关于设置](docs/screenshots/settings-about.png) |
 
 设置页采用四页侧栏、行式表单、页内快捷键与 API Key 编辑，以及固定保存栏。
-截图来自本机已安装的 `5.0.0-alpha13-4`，窗口尺寸 840×720。
+截图来自本机已安装的 `5.0.0-alpha13-7`，窗口尺寸 840×720（2026-12-12）。
 
 ## 目录
 
