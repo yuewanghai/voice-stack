@@ -21,6 +21,8 @@ extern "C" {
     fn pwshim_stop();
     fn pwshim_rate() -> c_int;
     fn pwshim_channels() -> c_int;
+    // 预留的垫片格式诊断接口；当前 Rust 侧重采样器自行维护输入格式。
+    #[allow(dead_code)]
     fn pwshim_format() -> c_int;
     fn pwshim_state() -> c_int;
     fn pwshim_target_lost() -> c_int;

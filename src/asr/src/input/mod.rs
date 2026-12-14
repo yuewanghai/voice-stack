@@ -5,5 +5,4 @@
 
 pub mod resample;
 
-// 输入层门面：统一导出下混与重采样，供 ABI 的 feed_pcm_ex 使用。
-pub use resample::{downmix_to_mono, Resampler};
+// ABI 通过 `input::resample::{downmix_to_mono, Resampler}` 使用这些类型。

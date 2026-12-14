@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 生成脱敏诊断包：不读取/导出系统密钥环，不保留 API Key、token、密码原文。
+# 用法：voice-stack-diagnostics [输出路径.tar.gz]
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+OUT="${1:-$PWD/voice-stack-diagnostics-$STAMP.tar.gz}"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/config" "$WORK/logs"
+
+redact() {
+    # 覆盖 env、INI 和常见 JSON 字段；诊断包只需要知道配置项是否存在。
+    sed -E \
+        -e 's/((api[_-]?key|token|secret|password|authorization)([^:=]*)[:=][[:space:]]*)("?)[^"[:space:],}]+/\1\4***REDACTED***/Ig' \
+        -e 's/(DASHSCOPE_API_KEY=).*/\1***REDACTED***/Ig'
+}
+
+run_capture() {
+    local name="$1"
+    shift
+    {
+        echo "\$ $*"
+        "$@" 2>&1 || true
+    } > "$WORK/$name.txt"
+}
+
+{
+    echo "generated_at=$(date -Is)"
+    echo "user=$(id -un) uid=$(id -u)"
+    echo "host=$(hostname 2>/dev/null || true)"
+    echo "pwd=$PWD"
+} > "$WORK/summary.txt"
+
+if [[ -r /etc/os-release ]]; then
+    cat /etc/os-release > "$WORK/os-release.txt"
+fi
+
+run_capture uname uname -a
+run_capture dpkg dpkg -s voice-stack
+run_capture systemd-system systemctl --user status voice-stack-ui.service --no-pager -l
+run_capture systemd-show systemctl --user show voice-stack-ui.service \
+    -p ActiveState -p SubState -p ExecMainPID -p ExecStart -p FragmentPath -p DropInPaths
+run_capture status "$SELF_DIR/voice-stack-status"
+run_capture socket ss -xap
+run_capture pipewire pactl info
+run_capture fcitx-process pgrep -a fcitx5
+
+if command -v journalctl >/dev/null 2>&1; then
+    journalctl --user -u voice-stack-ui.service --since '-24 hours' --no-pager \
+        > "$WORK/logs/voice-stack-ui.log" 2>&1 || true
+fi
+
+FCITX_LOG="${XDG_CACHE_HOME:-$HOME/.cache}/fcitx5/fcitx5.log"
+if [[ -f "$FCITX_LOG" ]]; then
+    tail -n 4000 "$FCITX_LOG" > "$WORK/logs/fcitx5-tail.log" 2>&1 || true
+fi
+
+for name in settings.ini settings.json; do
+    if [[ -f "$CONFIG_DIR/$name" ]]; then
+        redact < "$CONFIG_DIR/$name" > "$WORK/config/$name.redacted"
+    fi
+done
+
+if [[ -f "$CONFIG_DIR/voice-ui.env" ]]; then
+    redact < "$CONFIG_DIR/voice-ui.env" > "$WORK/config/voice-ui.env.redacted"
+fi
+
+# 只记录配置文件名和大小，避免把未知命名的凭据文件原样打包。
+if [[ -d "$CONFIG_DIR" ]]; then
+    find "$CONFIG_DIR" -maxdepth 1 -type f -printf '%f\t%s bytes\n' \
+        | sort > "$WORK/config/file-list.txt"
+fi
+
+mkdir -p "$(dirname "$OUT")"
+tar -czf "$OUT" -C "$WORK" .
+chmod 0600 "$OUT"
+
+echo "$OUT"

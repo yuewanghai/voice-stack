@@ -25,8 +25,10 @@ Alpha release (`alpha13`). The main target is Deepin 25 / DDE on X11, where the 
 | ![System settings](docs/screenshots/settings-system.png) | ![About settings](docs/screenshots/settings-about.png) |
 
 The settings app uses a four-page sidebar, row-based forms, inline hotkey and
-API key editing, and a fixed save bar. Screenshots were captured from the
-installed `5.0.0-alpha13-7` package at 840×720 on 2026-12-12.
+API key editing, and a fixed save bar. The screenshots were last refreshed from
+`5.0.0-alpha13-7` at 840×720 on 2026-12-12; alpha13-8 through alpha13-10 focused
+on session ownership, delivery ordering, diagnostics and packaging, so these
+settings layouts remain visually unchanged.
 
 ## Architecture
 

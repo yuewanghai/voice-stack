@@ -16,6 +16,7 @@ echo "== 安装公开入口与脚本 =="
 install -Dm755 "$ROOT/tools/voice-stack-ui"       "$DEST/usr/bin/voice-stack-ui"
 install -Dm755 "$ROOT/tools/voice-stack-config"   "$DEST/usr/bin/voice-stack-config"
 install -Dm755 "$ROOT/tools/voice-stack-status"   "$DEST/usr/bin/voice-stack-status"
+install -Dm755 "$ROOT/tools/voice-stack-diagnostics" "$DEST/usr/bin/voice-stack-diagnostics"
 install -Dm755 "$ROOT/tools/voice-stack-autostart" "$DEST/usr/bin/voice-stack-autostart"
 
 echo "== 安装私有运行库 =="

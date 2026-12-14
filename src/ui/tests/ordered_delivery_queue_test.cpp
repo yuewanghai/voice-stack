@@ -1,6 +1,8 @@
 #include "ordered_delivery_queue.h"
 
 #include <QDateTime>
+#include <QRandomGenerator>
+#include <QSet>
 #include <QtTest>
 
 #include <deque>
@@ -40,6 +42,7 @@ private slots:
     void clearPendingKeepsInFlight();
     void resultCarriesSessionSeq();
     void targetCanBeRestoredBeforeSubmit();
+    void randomizedProduceAndAckPreservesOrderAndNoHole();
 };
 
 void OrderedDeliveryQueueTest::secondFinalWaitsForFirst()
@@ -228,6 +231,84 @@ void OrderedDeliveryQueueTest::targetCanBeRestoredBeforeSubmit()
     queue.submit(1, QStringLiteral("text"));
     QCOMPARE(targetId, QStringLiteral("ticket-old"));
     pending(inserted());
+}
+
+void OrderedDeliveryQueueTest::randomizedProduceAndAckPreservesOrderAndNoHole()
+{
+    constexpr int kSessionCount = 24;
+
+    for (quint32 seed = 0; seed < 120; ++seed) {
+        QRandomGenerator rng(seed);
+        std::deque<std::function<void(const DeliveryResult &)>> pending;
+        QStringList started;
+        QSet<quint64> produced;
+        QSet<quint64> completed;
+        bool emptySession[kSessionCount + 1] = {};
+
+        OrderedDeliveryQueue queue(
+            [&](const QString &text, const TargetTicket &,
+                std::function<void(const DeliveryResult &)> done) {
+                started.append(text);
+                pending.push_back(std::move(done));
+                return true;
+            },
+            [&](quint64 seq, const DeliveryResult &) { completed.insert(seq); },
+            [](const QString &) {});
+
+        for (int i = 1; i <= kSessionCount; ++i) {
+            const auto seq = static_cast<quint64>(i);
+            queue.beginSession(seq, makeTicket(QStringLiteral("ticket-%1").arg(i)));
+            emptySession[i] = rng.bounded(3) == 0;
+        }
+
+        int steps = 0;
+        while (completed.size() < kSessionCount && steps++ < 5000) {
+            QList<quint64> candidates;
+            for (quint64 seq = 1; seq <= kSessionCount; ++seq) {
+                if (!produced.contains(seq)) {
+                    candidates.append(seq);
+                }
+            }
+
+            const bool shouldProduce = !candidates.isEmpty()
+                && (pending.empty() || rng.bounded(3) != 0);
+            if (shouldProduce) {
+                const quint64 seq = candidates.at(rng.bounded(candidates.size()));
+                produced.insert(seq);
+                if (emptySession[static_cast<int>(seq)]) {
+                    queue.resolve(seq);
+                    completed.insert(seq);
+                } else {
+                    QCOMPARE(queue.submit(seq, QString::number(seq)),
+                             OrderedDeliveryQueue::SubmitResult::Submitted);
+                }
+            }
+
+            if (!pending.empty()
+                && (candidates.isEmpty() || produced.size() == kSessionCount
+                    || rng.bounded(2) == 0)) {
+                auto done = std::move(pending.front());
+                pending.pop_front();
+                done(inserted());
+            }
+        }
+
+        QVERIFY2(completed.size() == kSessionCount,
+                 qPrintable(QStringLiteral("seed=%1 completed=%2 pending=%3 next=%4")
+                                .arg(seed).arg(completed.size())
+                                .arg(queue.pendingCount()).arg(queue.nextSeq())));
+        QVERIFY(!queue.busy());
+        QCOMPARE(queue.pendingCount(), 0);
+
+        quint64 previous = 0;
+        for (const QString &text : started) {
+            const quint64 seq = text.toULongLong();
+            QVERIFY2(seq > previous,
+                     qPrintable(QStringLiteral("seed=%1 delivery order %2 after %3")
+                                    .arg(seed).arg(seq).arg(previous)));
+            previous = seq;
+        }
+    }
 }
 
 QTEST_MAIN(OrderedDeliveryQueueTest)

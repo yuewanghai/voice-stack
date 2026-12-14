@@ -400,6 +400,7 @@ private slots:
     void expiredSensitiveTargetStillDoesNotStartCapture();
     void outcomeUnknownDoesNotAutoRetry();
     void explicitRetryIsCounted();
+    void failedDeliveryKeepsTextAvailableForCopy();
     void doubleRetryWaitsForResult();
     void dismissIgnoresStaleFailure();
     void pressDuringCancellingRestartsAfterIdle();
@@ -656,6 +657,21 @@ void UiContractTest::explicitRetryIsCounted()
 
     m_controller->retryDelivery();
     QCOMPARE(m_delivery->deliverCalls(), 2);
+}
+
+void UiContractTest::failedDeliveryKeepsTextAvailableForCopy()
+{
+    m_delivery->setForceOutcome(DeliveryOutcome::TargetUnavailable);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+
+    const QString failedText = m_controller->finalText().trimmed();
+    QVERIFY(failedText.contains(QStringLiteral("测试文本")));
+
+    m_controller->copyCurrentText();
+    QTRY_COMPARE(m_delivery->copyCalls(), 1);
+    QCOMPARE(m_delivery->lastText().trimmed(), failedText);
 }
 
 void UiContractTest::dismissIgnoresStaleFailure()

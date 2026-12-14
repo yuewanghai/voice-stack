@@ -756,13 +756,15 @@ impl Capture {
             self.counters.diag_frames_max.load(Ordering::Relaxed),
         );
         let vad = format!(
-            "\"vad\":{{\"state\":{},\"prob_milli\":{},\"windows\":{},\"errors\":{},\"last_onset_ms\":{},\"infer_us_max\":{},\"fallback\":{}}}",
+            "\"vad\":{{\"state\":{},\"prob_milli\":{},\"windows\":{},\"errors\":{},\"last_onset_ms\":{},\"infer_us_max\":{},\"fast_gate_onsets\":{},\"fallback\":{}}}",
             self.counters.vad_state.load(Ordering::Relaxed),
             self.counters.vad_prob_milli.load(Ordering::Relaxed),
             self.counters.vad_windows.load(Ordering::Relaxed),
             self.counters.vad_errors.load(Ordering::Relaxed),
             self.counters.vad_last_onset_ms.load(Ordering::Relaxed),
             self.counters.vad_infer_us_max.load(Ordering::Relaxed),
+            self.counters.vad_fallback.load(Ordering::Relaxed),
+            // fallback 是旧版 stats 字段名，实际表示快速能量门先于模型确认的起点数。
             self.counters.vad_fallback.load(Ordering::Relaxed),
         );
         format!(

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feature/**]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ui-contract:
+    name: C++ UI/controller tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ pkg-config \
+            qt6-base-dev qt6-declarative-dev \
+            libsecret-1-dev
+
+      - name: Configure
+        run: >
+          cmake -S src/ui -B build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DVOICE_UI_WITH_REAL_BACKEND=OFF
+          -DVOICE_UI_WITH_FCITX5_ADDON=OFF
+
+      - name: Build
+        run: cmake --build build/ci --parallel "$(nproc)"
+
+      - name: CTest
+        run: ctest --test-dir build/ci --output-on-failure
+
+  rust:
+    name: Rust ${{ matrix.package }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: src/capture
+            features: ""
+            packages: "libpipewire-0.3-dev libspa-0.2-dev libclang-dev"
+          - package: src/asr
+            features: "abi-v4"
+            packages: "libclang-dev"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config ${{ matrix.packages }}
+
+      - name: Install Rust 1.92
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain 1.92.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        working-directory: ${{ matrix.package }}
+        run: |
+          if [ -n "${{ matrix.features }}" ]; then
+            cargo test --locked --features "${{ matrix.features }}"
+          else
+            cargo test --locked
+          fi

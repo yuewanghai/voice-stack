@@ -92,7 +92,7 @@ DASHSCOPE_API_KEY=... ./build/ui/voice-ui --real --broker
 脚本会做五件事：
 
 1. 通过 `sudo` 把 `voice-ui` 安装到 `/usr/local/bin`，运行库安装到 `/usr/local/lib/voice-stack`，安装后的 RUNPATH 为 `$ORIGIN/../lib/voice-stack`，不再依赖源码目录。
-2. 安装 `voice-stack-ui` 包装器、`voice-stack-config`、`voice-stack-settings`、`voice-stack-status`、`voice-stack-autostart`。
+2. 安装 `voice-stack-ui` 包装器、`voice-stack-config`、`voice-stack-settings`、`voice-stack-status`、`voice-stack-diagnostics`、`voice-stack-autostart`。
 3. 安装 systemd user unit `/usr/lib/systemd/user/voice-stack-ui.service`，`Restart=on-failure`；配置缺失时退出码 78，不进入重启循环。
 4. 安装 XDG autostart `/etc/xdg/autostart/voice-stack-ui.desktop`，登录后自动拉起，不需要手工跑 UI。
 5. 复用 `tools/install_fcitx_addon.sh --system` 安装系统级 addon。
@@ -114,6 +114,8 @@ voice-stack-settings        # 图形化设置：主题、快捷键、Key、Endpo
 默认快捷键为录音 `F8`、打开设置 `Control+Alt+V`，可在设置窗口内直接按键修改，保存后写入 `settings.json`；addon 在启动和 `hello_ack` 后读取该文件。字母/数字快捷键必须带 Ctrl、Alt 或 Super，F1–F24 可单独使用；录音键与设置键不能相同。
 
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
+
+排查难以复现的问题时，运行 `voice-stack-diagnostics [输出.tar.gz]` 可生成脱敏诊断包；其中包含版本、服务状态、最近 24 小时用户服务日志、Fcitx 日志尾部和脱敏配置，不导出系统密钥环或 API Key 原文。
 
 如果只想安装当前用户：
 
