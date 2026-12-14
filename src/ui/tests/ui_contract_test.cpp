@@ -416,8 +416,10 @@ private slots:
     void splitSkipsEndNowWhenOldCaptureAlreadyEnded();
     void rapidShortPressIsDiscarded();
     void routeBackDiscardKeepsOldFinalOwner();
+    void backgroundTailFailureWhileRecordingKeepsSession();
     void normalShortPressIsNotDiscarded();
     void cancelDuringDeliveryIsIgnored();
+    void cancelDuringRetryDeliveryIsIgnored();
     void focusOutStaleTicketDoesNotCancelNewSession();
     void cancelDuringFinalizingDoesNotRestart();
     void cancelIgnoresLateFinishingSnapshot();
@@ -964,6 +966,50 @@ void UiContractTest::routeBackDiscardKeepsOldFinalOwner()
     QVERIFY(controller.errorText().isEmpty());
 }
 
+void UiContractTest::backgroundTailFailureWhileRecordingKeepsSession()
+{
+    OverlapBackend backend;
+    MockTextDelivery delivery;
+    delivery.setDefer(true);
+    delivery.setForceOutcome(DeliveryOutcome::TargetUnavailable);
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    QSignalSpy deliveryEvents(&controller, &VoiceSessionController::deliveryEvent);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleasedAt(1000);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Finalizing"));
+
+    controller.setMockTarget(QStringLiteral("new-editor"), false, 60000);
+    controller.onHotkeyPressedAt(1060);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+
+    // 旧 tail 在新会话录音期间才完成交付，并且结果是目标丢失：它只能作为
+    // 后台延迟失败通知，不能把正在录音的新会话打成 Error/Idle。
+    QTRY_COMPARE(delivery.deliverCalls(), 1);
+    QCOMPARE(delivery.lastAppId(), QStringLiteral("old-editor"));
+    QCOMPARE(controller.state(), QStringLiteral("Recording"));
+
+    delivery.completeNext();
+    QTRY_COMPARE(deliveryEvents.count(), 1);
+    QCOMPARE(deliveryEvents.takeFirst().at(0).toString(),
+             QStringLiteral("DeferredFailed"));
+    QCOMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(controller.errorText().isEmpty());
+
+    // 旧 seq 已由队列终态出队；恢复成功结果后，新会话仍可正常顺序交付。
+    delivery.setDefer(false);
+    delivery.clearForceOutcome();
+    controller.onHotkeyReleased();
+    QTRY_COMPARE(delivery.deliverCalls(), 2);
+    QCOMPARE(delivery.lastAppId(), QStringLiteral("new-editor"));
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+}
+
 void UiContractTest::normalShortPressIsNotDiscarded()
 {
     // 普通模式有非零 pre，短按仍可能包含有效开头，不能套用 rapid 的丢弃规则。
@@ -991,6 +1037,38 @@ void UiContractTest::cancelDuringDeliveryIsIgnored()
     QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("Inserted"));
 }
 
+
+void UiContractTest::cancelDuringRetryDeliveryIsIgnored()
+{
+    m_delivery->setDefer(true);
+    m_delivery->setForceOutcome(DeliveryOutcome::OutcomeUnknown);
+    startRecording();
+    m_controller->onHotkeyReleased();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Finalizing"));
+    QTRY_COMPARE(m_delivery->deliverCalls(), 1);
+
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("OutcomeUnknown"));
+
+    m_controller->retryDelivery();
+    QCOMPARE(m_delivery->deliverCalls(), 2);
+    QCOMPARE(m_delivery->pendingCalls(), 1);
+
+    const int cancelCallsBefore = m_backend->calls().count(QStringLiteral("dispatch_cancel"));
+    m_controller->onCancel();
+
+    // retry 的 commit 已在途，取消不能清文本、cancel 后端或假装回到 Cancelling。
+    QCOMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_delivery->deliverCalls(), 2);
+    QCOMPARE(m_backend->calls().count(QStringLiteral("dispatch_cancel")),
+             cancelCallsBefore);
+
+    m_delivery->completeNext();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Error"));
+    QCOMPARE(m_controller->deliveryOutcome(), QStringLiteral("OutcomeUnknown"));
+    QCOMPARE(m_delivery->deliverCalls(), 2);
+}
 
 void UiContractTest::doubleRetryWaitsForResult()
 {
