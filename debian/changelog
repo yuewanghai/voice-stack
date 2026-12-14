@@ -1,3 +1,13 @@
+voice-stack (5.0.0~alpha13-10) unstable; urgency=medium
+
+  * 增加 GitHub Actions 的 C++ 契约测试与 Rust 采集/ASR 测试入口，以及发布前版本、脚本语法、DEB 版本校验脚本。
+  * 增加有序交付队列随机生产/完成时序回归，并固化交付失败后原文仍可复制的 UI 契约。
+  * 新增 voice-stack-diagnostics 脱敏诊断包，收集服务状态、近期日志与脱敏配置，不导出密钥环和 API Key。
+  * 采集 stats 增加语义更准确的 vad.fast_gate_onsets 字段并保留旧 fallback 字段；清理一处 Rust 编译告警。
+  * 文档明确截图最后视觉刷新版本为 alpha13-7，避免将会话可靠性版本误标为界面重做版本。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Tue, 15 Dec 2026 04:24:23 +0800
+
 voice-stack (5.0.0~alpha13-9) unstable; urgency=medium
 
   * 补充旧 tail 后台失败与在途 retry 取消的 UI 状态机回归测试；无运行时行为变更。
