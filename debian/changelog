@@ -1,3 +1,10 @@
+voice-stack (5.0.0~alpha13-9) unstable; urgency=medium
+
+  * 补充旧 tail 后台失败与在途 retry 取消的 UI 状态机回归测试；无运行时行为变更。
+  * 打包脚本在 rustup 不可用时回退到已安装的 Rust 1.92 cargo，避免干净打包流程被 ~/.cargo/bin 路径硬编码阻断。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Mon, 14 Dec 2026 23:05:45 +0800
+
 voice-stack (5.0.0~alpha13-8) unstable; urgency=medium
 
   * 根治快速重按 route_back 后 final 身份错配：旧段文本固定归旧 host sid，已 resolve 的新段号不再交付。

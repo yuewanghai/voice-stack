@@ -7,14 +7,28 @@ cd "$ROOT"
 export PATH="${HOME}/.cargo/bin:${PATH}"
 export CARGO_NET_OFFLINE=true
 
-RUSTUP="${HOME}/.cargo/bin/rustup"
-if [ ! -x "$RUSTUP" ]; then
-    echo "voice-stack: rustup 不在 ~/.cargo/bin" >&2
-    exit 1
+RUSTUP="${RUSTUP:-}"
+if [ -z "$RUSTUP" ] || [ ! -x "$RUSTUP" ]; then
+    if [ -x "${HOME}/.cargo/bin/rustup" ]; then
+        RUSTUP="${HOME}/.cargo/bin/rustup"
+    elif command -v rustup >/dev/null 2>&1; then
+        RUSTUP="$(command -v rustup)"
+    fi
 fi
-# 系统 /usr/bin/cargo 是 1.81，低于本仓库要求的 1.85；固定用 1.92 工具链。
+
+CARGO_192="${CARGO_192:-${HOME}/.rustup/toolchains/1.92-x86_64-unknown-linux-gnu/bin/cargo}"
+
+# 系统 /usr/bin/cargo 是 1.81，低于本仓库要求的 1.85；优先通过 rustup 固定
+# 1.92，rustup 被移除但工具链目录仍在时直接调用对应 cargo。
 cargo92() {
-    "$RUSTUP" run 1.92 cargo "$@"
+    if [ -n "$RUSTUP" ] && [ -x "$RUSTUP" ]; then
+        "$RUSTUP" run 1.92 cargo "$@"
+    elif [ -x "$CARGO_192" ]; then
+        PATH="$(dirname "$CARGO_192"):${PATH}" "$CARGO_192" "$@"
+    else
+        echo "voice-stack: 未找到 rustup 或 Rust 1.92 cargo" >&2
+        exit 1
+    fi
 }
 
 echo "== 构建 ASR（ABI4） =="

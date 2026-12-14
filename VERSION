@@ -1,5 +1,5 @@
 product_version=5.0.0-alpha.13
-release_date=2026-12-12
+release_date=2026-12-14
 abi.qwen_asr_core=4
 abi.qwen_capture=4
 soname.qwen_asr_core=libqwen_asr.so.4
