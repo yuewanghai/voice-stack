@@ -48,6 +48,9 @@ run_capture systemd-show systemctl --user show voice-stack-ui.service \
 run_capture status "$SELF_DIR/voice-stack-status"
 run_capture socket ss -xap
 run_capture pipewire pactl info
+run_capture audio-default-source pactl get-default-source
+run_capture audio-sources pactl list sources short
+run_capture wpctl-status wpctl status
 run_capture fcitx-process pgrep -a fcitx5
 
 if command -v journalctl >/dev/null 2>&1; then

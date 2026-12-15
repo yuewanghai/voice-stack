@@ -290,6 +290,11 @@ struct Counters {
     vad_last_onset_ms: Arc<AtomicU64>,
     vad_infer_us_max: Arc<AtomicU64>,
     vad_fallback: Arc<AtomicU64>,
+    /// 本次 begin 的时刻与首帧真正进入 ring 的时刻。
+    /// 只做 Instant 相减，给宿主一个“采集启动 → 首帧可用”的毫秒数，
+    /// 用于区分“没出字”是采集没流还是后续链路慢。不参与任何控制判定。
+    begin_at: Mutex<Option<Instant>>,
+    first_fed_at: Mutex<Option<Instant>>,
 }
 
 impl Capture {
@@ -408,6 +413,7 @@ impl Capture {
                 self.counters
                     .fed_bytes
                     .fetch_add((n * 2) as u64, Ordering::Relaxed);
+                self.note_first_fed();
                 PumpOutcome::Fed(n)
             }
             Some(rc) => {
@@ -588,6 +594,7 @@ impl Capture {
             self.counters
                 .fed_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
+            self.note_first_fed();
         }
     }
 
@@ -735,7 +742,46 @@ impl Capture {
         }
     }
 
+    /// 记录首帧真正进入 ring 的时刻；只记一次，之后是空检查。
+    fn note_first_fed(&self) {
+        let begin = *self
+            .counters
+            .begin_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if begin.is_none() {
+            return;
+        }
+        let mut slot = self
+            .counters
+            .first_fed_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(Instant::now());
+        }
+    }
+
+    /// `begin → 首帧进 ring` 的毫秒数；-1 表示本次还没喂进任何帧。
+    fn first_fed_ms(&self) -> i64 {
+        let begin = *self
+            .counters
+            .begin_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let fed = *self
+            .counters
+            .first_fed_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match (begin, fed) {
+            (Some(b), Some(f)) => f.saturating_duration_since(b).as_millis() as i64,
+            _ => -1,
+        }
+    }
+
     pub fn stats_json(&self) -> String {
+        let first_fed_ms = self.first_fed_ms();
         let fill_ms = self.ring.available() / 16;
         let state = match self.state.load(Ordering::Acquire) {
             1 => "running",
@@ -771,7 +817,7 @@ impl Capture {
             "{{\"ring_fill_ms\":{},\"preroll_ms\":{},\"preroll_floor_rms\":{},\
              \"preroll_threshold_rms\":{},\"preroll_voice_gap_ms\":{},\
              \"preroll_voiced_blocks\":{},\"tail_actual_ms\":{},\"tail_early_cuts\":{},\
-             \"fed_bytes\":{},\"rejected_bytes\":{},\
+             \"fed_bytes\":{},\"rejected_bytes\":{},\"first_fed_ms\":{first_fed_ms},\
              \"dropped_bytes\":{},\"xruns\":{},\"active\":{},\"feed_active\":{},\"write_active\":{},\
              \"stream_state\":\"{}\",\"suspended\":{},\
              \"neg_rate\":{},\"neg_channels\":{},\"resampler\":\"{}\",\"task\":\"{}\",\
@@ -872,6 +918,16 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>, exact_pr
         s.ring.clear();
     }
 
+    // 每次 begin 重新锚定“采集启动 → 首帧可用”的计时起点。
+    *s.counters
+        .begin_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    *s.counters
+        .first_fed_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+
     // 1. 解析喂帧入口。必须在开麦之前——开了麦却没人消费，ring 立刻绕圈。
     let feed = resolve_feed_fn();
     if feed == 0 {
@@ -970,7 +1026,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>, exact_pr
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        if source_changed(pinned.as_deref(), default_source_name().as_deref()) {
+        if source_changed(pinned.as_deref(), default_source_target().as_deref()) {
             s.stop_stream();
             s.ring.clear();
             s.ring.mark_floor();
@@ -1001,7 +1057,7 @@ fn begin_impl(arc: &Arc<Capture>, task: &str, trim: Option<(u32, u32)>, exact_pr
     // 2. 开麦。按下时解析当前默认源并钉住它：跟随默认源会让设备拔插被 PipeWire
     // 静默转接，流状态不报错，1014 永远触发不了。
     let name = format!("qwen-capture-{}", std::process::id());
-    let target = default_source_name();
+    let target = default_source_target();
     let mut backend = match pw::Resampler::start(
         &name,
         target.as_deref(),
@@ -1532,14 +1588,35 @@ pub unsafe extern "C" fn qwen_capture_bind(cap: *mut qwen_capture, asr: *mut c_v
     })
 }
 
-/// 只在两次都拿得到默认源、且节点 id 确实不同的时候重开流。
-/// 探测失败（None）不重开，避免把一次 wpctl 抖动变成用户可感知的冷启动。
+/// 只在两次都拿得到默认源、且稳定目标名确实不同的时候重开流。
+/// 探测失败（None）不重开，避免把一次 wpctl/pactl 抖动变成用户可感知的冷启动。
 fn source_changed(pinned: Option<&str>, current: Option<&str>) -> bool {
     matches!((pinned, current), (Some(old), Some(cur)) if old != cur)
 }
 
-/// 取当前默认源的节点编号（`target.object` 用 id 在 PipeWire 里最稳）。
-fn default_source_name() -> Option<String> {
+/// 解析 `wpctl inspect` 输出中的 `node.name`。
+///
+/// `target.object` 接受节点名或 `object.serial`，不接受 `wpctl` 首行打印的
+/// PipeWire global id；把 `111` 这类 id 传进去会导致目标解析失败，并被会话
+/// 管理器静默回退到其他 monitor 源。
+fn parse_wpctl_node_name(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().trim_start_matches('*').trim();
+        if key != "node.name" {
+            continue;
+        }
+        let value = raw_value.trim().trim_matches('"').trim();
+        if !value.is_empty() {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+fn default_source_from_wpctl() -> Option<String> {
     let out = std::process::Command::new("wpctl")
         .args(["inspect", "@DEFAULT_AUDIO_SOURCE@"])
         .output()
@@ -1547,15 +1624,24 @@ fn default_source_name() -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let first = text.lines().next()?.trim();
-    let id = first.strip_prefix("id ")?;
-    let id = id.split(',').next()?.trim();
-    if id.chars().all(|c| c.is_ascii_digit()) {
-        Some(id.to_string())
-    } else {
-        None
+    parse_wpctl_node_name(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn default_source_from_pactl() -> Option<String> {
+    let out = std::process::Command::new("pactl")
+        .arg("get-default-source")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+/// 取当前默认源的稳定目标名；探测失败返回 None，调用方不因此重开流。
+fn default_source_target() -> Option<String> {
+    default_source_from_wpctl().or_else(default_source_from_pactl)
 }
 
 #[no_mangle]
@@ -2076,14 +2162,26 @@ mod vad_integration_tests {
 
 #[cfg(test)]
 mod source_switch_tests {
-    use super::source_changed;
+    use super::{parse_wpctl_node_name, source_changed};
 
     #[test]
     fn detects_only_real_source_change() {
-        assert!(source_changed(Some("41"), Some("52")));
-        assert!(!source_changed(Some("41"), Some("41")));
-        assert!(!source_changed(None, Some("52")));
-        assert!(!source_changed(Some("41"), None));
+        assert!(source_changed(Some("echo-cancel-source"), Some("alsa-mic")));
+        assert!(!source_changed(Some("echo-cancel-source"), Some("echo-cancel-source")));
+        assert!(!source_changed(None, Some("alsa-mic")));
+        assert!(!source_changed(Some("alsa-mic"), None));
         assert!(!source_changed(None, None));
+    }
+
+    #[test]
+    fn parses_node_name_not_global_id() {
+        let text = r#"
+id 111, type PipeWire:Interface:Node
+  * object.serial = "118"
+    media.class = "Audio/Source"
+    node.description = "Echo-Cancel Source"
+  * node.name = "echo-cancel-source"
+"#;
+        assert_eq!(parse_wpctl_node_name(text).as_deref(), Some("echo-cancel-source"));
     }
 }

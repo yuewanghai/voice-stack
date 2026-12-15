@@ -164,20 +164,52 @@ static const struct pw_stream_events stream_events = {
     .process = on_process,
 };
 
+#define PWSHIM_TARGET_LEN 256
+
 static volatile int g_target_lost_flag;
 static volatile uint32_t g_target_id;
+static char g_target[PWSHIM_TARGET_LEN];
+
+static int target_matches_registry(uint32_t id, const struct spa_dict *props)
+{
+    if (g_target[0] == '\0')
+        return 0;
+
+    if (props != NULL) {
+        const char *name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+        if (name != NULL && strcmp(name, g_target) == 0)
+            return 1;
+
+        const char *serial = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
+        if (serial != NULL && strcmp(serial, g_target) == 0)
+            return 1;
+    }
+
+    /* 兼容数字目标：PipeWire 现在把数字解释为 object.serial；旧调用方可能传 global id。
+     * 注册表回调里的 id 是 global id，因此这里额外按 id 匹配，保证拔插检测仍有效。 */
+    char *end = NULL;
+    unsigned long numeric = strtoul(g_target, &end, 10);
+    if (end != g_target && end != NULL && *end == '\0' && numeric == id)
+        return 1;
+
+    return 0;
+}
 
 static void on_registry_global(void *data, uint32_t id, uint32_t perm, const char *type,
                                uint32_t version, const struct spa_dict *props)
 {
-    (void)data; (void)id; (void)perm; (void)type; (void)version; (void)props;
+    (void)data; (void)perm; (void)type; (void)version;
+    if (g_target_id == 0 && target_matches_registry(id, props))
+        g_target_id = id;
 }
 
 static void on_registry_global_remove(void *data, uint32_t id)
 {
     (void)data;
-    if (g_target_id != 0 && id == g_target_id)
+    if (g_target_id != 0 && id == g_target_id) {
         g_target_lost_flag = 1;
+        g_target_id = 0;
+    }
 }
 
 static const struct pw_registry_events registry_events = {
@@ -228,12 +260,10 @@ int pwshim_start(const char *name, const char *target, pwshim_cb cb, int *out_er
 
     g_target_lost_flag = 0;
     g_target_id = 0;
-    if (target && *target) {
-        char *end = NULL;
-        unsigned long v = strtoul(target, &end, 10);
-        if (end && *end == 0 && v > 0)
-            g_target_id = (uint32_t)v;
-    }
+    g_target[0] = '\0';
+    if (target != NULL && target[0] != '\0')
+        snprintf(g_target, sizeof(g_target), "%s", target);
+
     struct pw_registry *reg = pw_core_get_registry(g.core, PW_VERSION_REGISTRY, 0);
     if (reg != NULL) {
         static struct spa_hook reg_hook;
