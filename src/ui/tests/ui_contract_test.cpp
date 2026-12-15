@@ -211,6 +211,92 @@ public:
 };
 
 /**
+ * 复现真实链路的顺序：provisional 能量起点先 commit，把状态推到 Recording，
+ * ASR 的 TaskStarted（streaming）快照随后才到。打点不能依赖“仍在 Arming”。
+ */
+class StreamingAfterCommitBackend : public ProvisionalBackend {
+public:
+    int seq = 0;
+
+    int commitProvisional() override
+    {
+        const int rc = ProvisionalBackend::commitProvisional();
+        if (rc != 0) {
+            return rc;
+        }
+        QTimer::singleShot(0, this, [this]() { publishStreaming(); });
+        // 真实 ASR 会持续推 streaming 心跳；只有第一帧应该打点。
+        QTimer::singleShot(20, this, [this]() { publishStreaming(); });
+        return rc;
+    }
+
+private:
+    void publishStreaming()
+    {
+        if (!active) {
+            return;
+        }
+        QJsonObject root;
+        root.insert(QStringLiteral("v"), 1);
+        root.insert(QStringLiteral("seq"), ++seq);
+        root.insert(QStringLiteral("session_id"), 1);
+        root.insert(QStringLiteral("state"), QStringLiteral("streaming"));
+        root.insert(QStringLiteral("state_seq"), ++seq);
+        root.insert(QStringLiteral("committed_total"), 0);
+        root.insert(QStringLiteral("ended_seq"), 0);
+        root.insert(QStringLiteral("last_error"), QJsonValue::Null);
+        root.insert(QStringLiteral("level"), 5);
+        root.insert(QStringLiteral("composing"), QJsonValue::Null);
+        root.insert(QStringLiteral("committed_tail"), QJsonArray());
+        root.insert(QStringLiteral("truncated"), false);
+        emit snapshotJson(QString::fromUtf8(
+            QJsonDocument(root).toJson(QJsonDocument::Compact)));
+    }
+};
+
+namespace {
+
+QStringList g_capturedLogs;
+bool g_capturingLogs = false;
+
+void captureLogHandler(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    if (g_capturingLogs) {
+        g_capturedLogs.append(message);
+    }
+}
+
+/** 截获 probeEvent 的 qInfo 输出，避免为了测试给生产类加只读接口。 */
+struct ProbeLogCapture {
+    QtMessageHandler previous = nullptr;
+
+    ProbeLogCapture()
+    {
+        g_capturedLogs.clear();
+        g_capturingLogs = true;
+        previous = qInstallMessageHandler(captureLogHandler);
+    }
+
+    ~ProbeLogCapture()
+    {
+        g_capturingLogs = false;
+        qInstallMessageHandler(previous);
+    }
+
+    bool contains(const QString &needle) const
+    {
+        for (const QString &line : g_capturedLogs) {
+            if (line.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+/**
  * 复现真实后端 route_back：旧任务已 release、新 provisional 没有能量，
  * 丢弃后采集回到旧槽，旧槽 idle 才带回旧正文。
  */
@@ -434,6 +520,11 @@ private slots:
     void snapshotCarriesHostSessionId();
     void staleReleaseDoesNotEndNewProvisional();
     void repeatedFinishingDoesNotResetFinalizeTimeout();
+    void firstStreamingRecordedAfterProvisionalCommit();
+    void cancelEmitsTerminalOutcome();
+    void rapidDiscardEmitsTerminalOutcome();
+    void terminalEventIsSingleAndCarriesOutcome();
+    void sessionTraceFileIsSingleLineAndSelfHealing();
 
 private:
     static quint64 monoNow();
@@ -1353,6 +1444,149 @@ void UiContractTest::repeatedFinishingDoesNotResetFinalizeTimeout()
     QVERIFY(m_controller->errorText().contains(QStringLiteral("没等到最终结果")));
 }
 
+
+void UiContractTest::firstStreamingRecordedAfterProvisionalCommit()
+{
+    StreamingAfterCommitBackend backend;
+    backend.onset = 12;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    ProbeLogCapture capture;
+
+    controller.onHotkeyPressedAt(500);
+    // provisional 提交后状态已经是 Recording，此时 streaming 快照才到。
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        capture.contains(QStringLiteral("\"evt\":\"first_streaming\"")), 2000);
+
+    // 等第二帧 streaming 心跳到达后，确认仍然只打了一次点。
+    QTest::qWait(120);
+    int hits = 0;
+    for (const QString &line : g_capturedLogs) {
+        if (line.contains(QStringLiteral("\"evt\":\"first_streaming\""))) {
+            ++hits;
+        }
+    }
+    QCOMPARE(hits, 1);
+    QCOMPARE(controller.state(), QStringLiteral("Recording"));
+}
+
+
+void UiContractTest::cancelEmitsTerminalOutcome()
+{
+    StreamingAfterCommitBackend backend;
+    backend.onset = 12;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    ProbeLogCapture capture;
+    controller.onHotkeyPressedAt(400);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+
+    controller.onCancel();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Cancelling"));
+
+    // 取消路径以前完全不产 session_end，日志里这次按键就消失了。
+    QVERIFY(capture.contains(QStringLiteral("\"evt\":\"session_end\"")));
+    QVERIFY(capture.contains(QStringLiteral("\"outcome\":\"cancelled\"")));
+}
+
+void UiContractTest::rapidDiscardEmitsTerminalOutcome()
+{
+    OverlapBackend backend;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("old-editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(500);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onHotkeyReleasedAt(1000);
+    controller.onHotkeyPressedAt(1080);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    QVERIFY(backend.calls.contains(QStringLiteral("overlap_begin")));
+
+    ProbeLogCapture capture;
+    // rapid 新段只按了 20ms：走丢弃分支，这条路径以前同样不产 session_end。
+    controller.onHotkeyReleasedAt(1100);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Idle"));
+    QVERIFY(backend.calls.contains(QStringLiteral("discard_active")));
+    QVERIFY(capture.contains(QStringLiteral("\"outcome\":\"rapid\"")));
+}
+
+void UiContractTest::terminalEventIsSingleAndCarriesOutcome()
+{
+    StreamingAfterCommitBackend backend;
+    backend.onset = 12;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    ProbeLogCapture capture;
+    controller.onHotkeyPressedAt(300);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onCancel();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Cancelling"));
+    controller.onCancel();  // 重复取消不能产生第二个终局
+    QTest::qWait(200);
+
+    int terminals = 0;
+    for (const QString &line : g_capturedLogs) {
+        if (line.contains(QStringLiteral("\"evt\":\"session_end\""))) {
+            ++terminals;
+        }
+    }
+    QCOMPARE(terminals, 1);
+    QVERIFY(capture.contains(QStringLiteral("\"outcome\":\"cancelled\"")));
+}
+
+
+void UiContractTest::sessionTraceFileIsSingleLineAndSelfHealing()
+{
+    QTemporaryDir traceDir;
+    QVERIFY(traceDir.isValid());
+    qputenv("VOICE_STACK_SESSION_TRACE_DIR", traceDir.path().toUtf8());
+    const QString path = traceDir.path() + QStringLiteral("/sessions.jsonl");
+
+    // 预置一条半行残迹（模拟进程被杀），写入方应当把它清掉而不是继续累积。
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"evt\":\"session_en");
+    }
+
+    StreamingAfterCommitBackend backend;
+    backend.onset = 12;
+    MockTextDelivery delivery;
+    VoiceSessionController controller(&backend, &delivery);
+    QVERIFY(controller.initialize());
+    controller.setMockTarget(QStringLiteral("editor"), false, 60000);
+
+    controller.onHotkeyPressedAt(600);
+    QTRY_COMPARE(controller.state(), QStringLiteral("Recording"));
+    controller.onCancel();
+    QTRY_COMPARE(controller.state(), QStringLiteral("Cancelling"));
+    QTest::qWait(100);
+
+    QFile out(path);
+    QVERIFY(out.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QStringList lines =
+        QString::fromUtf8(out.readAll()).split('\n', Qt::SkipEmptyParts);
+    out.close();
+    qunsetenv("VOICE_STACK_SESSION_TRACE_DIR");
+
+    // 一次取消只留一条终局；pairing_warn 只进 journal，不进这个文件。
+    QCOMPARE(lines.size(), 1);
+    QVERIFY(lines.first().contains(QStringLiteral("\"evt\":\"session_end\"")));
+    QVERIFY(lines.first().contains(QStringLiteral("\"outcome\":\"cancelled\"")));
+    QVERIFY(!lines.first().contains(QStringLiteral("session_en\"")));
+}
 
 QTEST_GUILESS_MAIN(UiContractTest)
 #include "ui_contract_test.moc"

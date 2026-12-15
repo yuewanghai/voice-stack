@@ -49,6 +49,12 @@ pub(crate) struct SessionShared {
     lag_frames: AtomicU64,
     /// 预连接是否已完成且仍空闲。只用于宿主选择备用槽，不参与任务状态判定。
     prewarm_ready: AtomicBool,
+    /// 任务启动（`TaskState::Starting`）与首帧成功上行的时刻。
+    /// 只用 `Instant` 做差，不依赖绝对墙钟：宿主拿到的是“任务启动→首包上行”的
+    /// 毫秒差，可以直接与自己的按键时刻相加，用来把首字延迟拆成
+    /// “本端上行链路”与“服务端识别”两段。
+    task_started_at: Mutex<Option<Instant>>,
+    first_uplink_at: Mutex<Option<Instant>>,
 }
 
 /// `qwen_asr_session_get_stats` 的取值快照；字段语义与 C 侧 `QwenAsrStats` 一一对应。
@@ -57,6 +63,8 @@ pub(crate) struct StatsSnapshot {
     pub frames_submitted: u64,
     pub frames_buffered: u64,
     pub frames_sent: u64,
+    /// 任务启动到首帧成功上行的毫秒数；-1 表示本次任务还没有成功上行。
+    pub first_uplink_ms: i64,
     pub queue_dropped: u64,
     pub queue_rejected: u64,
     pub channel_full: u64,
@@ -100,6 +108,8 @@ impl SessionShared {
             pong_late_count: AtomicU64::new(0),
             lag_frames: AtomicU64::new(0),
             prewarm_ready: AtomicBool::new(false),
+            task_started_at: Mutex::new(None),
+            first_uplink_at: Mutex::new(None),
         })
     }
 
@@ -128,6 +138,17 @@ impl SessionShared {
     }
 
     pub(crate) fn set_task(&self, task: TaskState) {
+        // 每次进入 Starting 都重新锚定：首包上行延迟只对本次任务有意义。
+        if task == TaskState::Starting {
+            *self
+                .task_started_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            *self
+                .first_uplink_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+        }
         *self.task.lock().unwrap() = task;
     }
 
@@ -169,6 +190,34 @@ impl SessionShared {
 
     pub(crate) fn bump_frames_sent(&self) {
         self.frames_sent.fetch_add(1, Ordering::Relaxed);
+        self.note_first_uplink();
+    }
+
+    /// 记录本次任务首帧成功上行的时刻；只记一次，后续帧走原子的自增快路径。
+    fn note_first_uplink(&self) {
+        let mut slot = self
+            .first_uplink_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(Instant::now());
+        }
+    }
+
+    /// 任务启动 → 首帧成功上行的毫秒数；-1 表示还没有成功上行。
+    pub(crate) fn first_uplink_ms(&self) -> i64 {
+        let started = *self
+            .task_started_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let first = *self
+            .first_uplink_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match (started, first) {
+            (Some(s), Some(f)) => f.saturating_duration_since(s).as_millis() as i64,
+            _ => -1,
+        }
     }
 
     /// 已提交但未确认上行的帧数：上行泵被阻塞（对端不回 ACK / 出口被切断）时它会只涨不落，
@@ -231,6 +280,7 @@ impl SessionShared {
             frames_submitted: self.frames_submitted.load(Ordering::Relaxed),
             frames_buffered: self.frames_buffered.load(Ordering::Relaxed),
             frames_sent: self.frames_sent.load(Ordering::Relaxed),
+            first_uplink_ms: self.first_uplink_ms(),
             queue_dropped: self.queue_dropped.load(Ordering::Relaxed),
             queue_rejected: self.queue_rejected.load(Ordering::Relaxed),
             channel_full: self.channel_full.load(Ordering::Relaxed),

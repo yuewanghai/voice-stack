@@ -493,6 +493,8 @@ press 切点实验暴露了根因：旧 ASR 在 release 后仍然按实时流吃
 
 **API Key 存储**：优先写入系统 Secret Service（libsecret），由 `voice-stack-keyring` CLI 与 Qt 设置后端共用同一 schema；密钥环不可用、未解锁或构建时未启用 libsecret 时，回退到权限 0600 的 `voice-ui.env`。设置页显示当前实际存储位置。迁移是惰性的：首次保存时把旧 env Key 写入密钥环并清空 env 中的 Key；`voice-stack-ui` 启动脚本在 env 为空时从密钥环读取，`voice-stack-status` 也会识别密钥环中的 Key。
 
+**可观测性**：每个会话都必然以一条 `session_end` 收口，`outcome` 取值 `completed`/`cancelled`/`focus_lost`/`failed`/`rapid`/`no_voice`/`dismissed`，因此「按了几次键、每次怎么结束」可以对齐验证，不再需要靠事件总数推断。终局只发一次，重复收口走 `session_tail` 补交付结果；`press_total` 与 `release_total` 不配平时额外发 `pairing_warn`（仅 journal）。最近 32 条终局以原子写方式落在 `$XDG_RUNTIME_DIR/voice-stack/sessions.jsonl`，由 `voice-stack-status --sessions [N]` 读取。跨进程时序补了两个相对量：采集侧 `first_fed_ms`（采集开始到首帧入 ring）、ASR 侧 `first_uplink_ms`（任务启动到首帧上行成功）；录音期每 500 ms 采样 ring 水位，收尾时输出 `capture_stats` 与 `asr_stats`。快照丢弃按 `stale_session`/`stale_idle`/`unrouted` 分原因计数，不再静默丢帧。
+
 **常驻入口**：`voice-ui` 进程内只创建 `TrayIcon`，不再创建 `DesktopBadge` 或任何桌面浮动角标。托盘位于 Deepin dock 的折叠区，菜单提供“打开设置 / 重启语音服务”，左键单击/双击直接打开设置。它只做 `openSettings()` 的启动入口，不持有会话状态，也不是独立进程。设置窗口本身单实例，重复点击托盘不会堆出多个窗口。
 
 细节：

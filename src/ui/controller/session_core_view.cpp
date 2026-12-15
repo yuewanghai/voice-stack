@@ -68,7 +68,11 @@ void SessionCore::applySnapshot(const SnapshotFrame &frame)
     }
     if (asrState == QStringLiteral("streaming")) {
         m_armingTimer.stop();
-        if (m_state == SessionState::Arming) {
+        // provisional 路径会在能量起点先把状态推到 Recording，等 ASR 的
+        // TaskStarted 快照到达时通常已经不在 Arming 了。若把打点绑在
+        // Arming 上，真实链路里 first_streaming 永远是 -1。
+        // 这里改成“本会话只记一次”，与当前处于哪个中间态无关。
+        if (m_traceFirstStreamingMonoMs == 0 && m_sessionActive) {
             const qint64 now = static_cast<qint64>(monotonicMs());
             m_traceFirstStreamingMonoMs = now;
             qInfo().noquote() << "voice-ui: evt first_streaming"

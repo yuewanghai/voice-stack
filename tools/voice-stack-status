@@ -2,9 +2,33 @@
 set -euo pipefail
 
 QUIET=0
-if [[ "${1:-}" == "--quiet" ]]; then
-    QUIET=1
-fi
+SESSIONS=0
+SESSIONS_N=10
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --quiet) QUIET=1 ;;
+        --sessions)
+            SESSIONS=1
+            if [[ "${2:-}" =~ ^[0-9]+$ ]]; then
+                SESSIONS_N="$2"
+                shift
+            fi
+            ;;
+        --help|-h)
+            cat <<'EOF'
+用法: voice-stack-status [--quiet] [--sessions [N]]
+  --quiet       只输出结论行
+  --sessions N  读最近 N 条会话终局记录（默认 10），不做健康检查
+EOF
+            exit 0
+            ;;
+        *)
+            printf 'voice-stack-status: 未知参数 %s（--help 看用法）\n' "$1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
 
 say() {
     [[ "$QUIET" -eq 1 ]] || printf '%s\n' "$*"
@@ -21,6 +45,74 @@ status_line() {
     say "$(printf '%-14s %-5s %s' "$name" "$state" "$detail")"
     [[ "$state" == "OK" ]] || fail=1
 }
+
+# 会话终局记录：由 UI 进程在每条会话收口时追加，容量固定 32 行。
+# 这里是唯一的“拉”入口——排查时不需要再去 grep journal。
+UID_NUM_S="${UID_NUM:-$(id -u)}"
+SESSIONS_FILE="${XDG_RUNTIME_DIR:-/run/user/$UID_NUM_S}/voice-stack/sessions.jsonl"
+
+print_sessions() {
+    if [[ ! -s "$SESSIONS_FILE" ]]; then
+        echo "没有会话记录：$SESSIONS_FILE 不存在或为空。"
+        echo "先录一次，或确认 voice-ui 以当前用户身份运行。"
+        return 0
+    fi
+    echo "== 最近 $SESSIONS_N 条会话终局（$SESSIONS_FILE）=="
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$SESSIONS_FILE" "$SESSIONS_N" <<'PYEOF'
+import json, sys
+path, n = sys.argv[1], int(sys.argv[2])
+rows = []
+skipped = 0
+with open(path, encoding="utf-8", errors="replace") as f:
+    for line in f:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            skipped += 1
+            continue
+        # 环形文件里可能混入早期版本的 session_tail 等非终局记录，
+        # 只认 session_end，避免同一会话被统计两次。
+        if row.get("evt") != "session_end":
+            continue
+        rows.append(row)
+def fmt(v):
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    return str(v)
+print("sid       outcome   slot      hold      chars/fin firstP")
+for row in rows[-n:]:
+    line = " ".join([
+        fmt(row.get("sid")).ljust(9),
+        str(row.get("outcome", "-")).ljust(9),
+        fmt(row.get("slot")).ljust(9),
+        fmt(row.get("hold_ms")).ljust(9),
+        (f'{fmt(row.get("final_chars"))}/{fmt(row.get("partial_chars"))}').ljust(9),
+        fmt(row.get("first_partial_ms")).ljust(9),
+    ])
+    print(line)
+counts = {}
+for row in rows:
+    counts[row.get("outcome", "?")] = counts.get(row.get("outcome", "?"), 0) + 1
+summary = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+extra = f"，跳过非终局/损坏 {skipped} 行" if skipped else ""
+print(f"共 {len(rows)} 条（文件保留上限 32{extra}）；outcome 分布: {summary}")
+PYEOF
+    else
+        tail -n "$SESSIONS_N" "$SESSIONS_FILE"
+        echo "（没有 python3，只输出原始行）"
+    fi
+}
+
+if [[ "$SESSIONS" -eq 1 ]]; then
+    print_sessions
+    exit 0
+fi
 
 # 1. Fcitx5
 FCITX_PID="$(pgrep -x fcitx5 | head -1 || true)"

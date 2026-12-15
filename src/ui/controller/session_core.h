@@ -114,7 +114,7 @@ private:
     void clearError();
     void setError(int code, const QString &userText, const QString &detail, ErrorAction action);
     void failSession(int code, const QString &userText, const QString &detail, ErrorAction action);
-    void beginCancelTransition();
+    void beginCancelTransition(const QString &outcome = QStringLiteral("cancelled"));
     void cancelForFocusLoss();
     void resetTimingState();
     void finishCancel();
@@ -125,6 +125,10 @@ private:
     void discardProvisionalSession();
     void applySnapshot(const SnapshotFrame &frame);
     void finishSession();
+    /// 每个会话必须有且只有一个终局事件；`outcome` 说明是怎么结束的。
+    /// 取消 / 失败 / 丢弃这些路径以前不产 `session_end`，日志里会话会凭空消失。
+    void emitSessionTerminal(const QString &outcome);
+    QJsonObject buildSessionSummary() const;
     void deliverFinal(quint64 seq);
     void handleDelivery(quint64 seq, const DeliveryResult &result);
     void resolveOpenSessions();
@@ -176,6 +180,9 @@ private:
     SnapshotTextAccumulator m_snapshotText;
     QString m_sentenceSeparator = QStringLiteral("newline");
     bool m_finished = false;
+    /// 本会话是否已经发过终局事件（session_end）。与 m_finished 分开：
+    /// 丢弃/取消路径先收口终局，后到的 tail 交付只补一条 session_tail。
+    bool m_terminalEmitted = false;
     bool m_sessionActive = false;
     PendingStart m_pendingStart = PendingStart::None;
     bool m_pendingReleased = false;

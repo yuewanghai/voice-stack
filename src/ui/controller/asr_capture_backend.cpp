@@ -106,6 +106,11 @@ AsrCaptureBackend::AsrCaptureBackend(QObject *parent)
     m_idlePolicyTimer.setSingleShot(false);
     connect(&m_idlePolicyTimer, &QTimer::timeout, this,
             &AsrCaptureBackend::applyIdleCapturePolicy);
+    m_statSampleTimer.setParent(this);
+    m_statSampleTimer.setInterval(500);
+    m_statSampleTimer.setSingleShot(false);
+    connect(&m_statSampleTimer, &QTimer::timeout, this,
+            &AsrCaptureBackend::sampleCaptureStats);
 }
 
 AsrCaptureBackend::~AsrCaptureBackend()
@@ -719,6 +724,43 @@ int AsrCaptureBackend::endAndStopWithTail(int tailMs)
         qInfo().noquote() << "voice-ui: capture-stats"
                           << QString::fromUtf8(
                                  QJsonDocument(captureStats).toJson(QJsonDocument::Compact));
+        // 同一份数据再出一条 probe：capture-stats 是给人看的 qInfo，
+        // probe 才能按 evt 过滤、按 sid 归并。
+        QJsonObject ev = captureStats;
+        ev.insert(QStringLiteral("evt"), QStringLiteral("capture_stats"));
+        ev.insert(QStringLiteral("sid"),
+                  static_cast<double>(slot >= 0 && slot < kSlotCount
+                                          ? m_pool.slotSessionId[slot] : 0));
+        ev.insert(QStringLiteral("slot"), slot);
+        ev.insert(QStringLiteral("ring_fill_max_ms"), m_ringFillMaxMs);
+        probeEvent(ev);
+    }
+    // ASR 侧：首帧上行相对任务启动的延迟，用来把首字延迟拆成本端/服务端两段。
+    if (m_pool.handle(slot)) {
+        const QJsonObject asrStats = detail::readStatsJson([this, slot](char *buf, size_t *len) {
+            return qwen_asr_stats(m_pool.handle(slot), buf, len);
+        });
+        if (!asrStats.isEmpty()) {
+            QJsonObject ev;
+            ev.insert(QStringLiteral("evt"), QStringLiteral("asr_stats"));
+            ev.insert(QStringLiteral("sid"),
+                      static_cast<double>(slot >= 0 && slot < kSlotCount
+                                              ? m_pool.slotSessionId[slot] : 0));
+            ev.insert(QStringLiteral("slot"), slot);
+            ev.insert(QStringLiteral("first_uplink_ms"),
+                      asrStats.value(QStringLiteral("first_uplink_ms")).toDouble(-1));
+            ev.insert(QStringLiteral("sent_frames"),
+                      asrStats.value(QStringLiteral("sent_frames")).toDouble(0));
+            ev.insert(QStringLiteral("queue_dropped"),
+                      asrStats.value(QStringLiteral("queue_dropped")).toDouble(0));
+            ev.insert(QStringLiteral("dropped_frames"),
+                      asrStats.value(QStringLiteral("dropped_frames")).toDouble(0));
+            ev.insert(QStringLiteral("rtt_ms"),
+                      asrStats.value(QStringLiteral("rtt_ms")).toDouble(0));
+            ev.insert(QStringLiteral("lag_ms"),
+                      asrStats.value(QStringLiteral("lag_ms")).toDouble(0));
+            probeEvent(ev);
+        }
     }
     qInfo("voice-ui: capture end async queued (slot=%d)", slot);
     probeEvent(QJsonObject{
@@ -1069,6 +1111,24 @@ QString AsrCaptureBackend::statsJson() const
     return QString::fromUtf8(QJsonDocument(stats).toJson(QJsonDocument::Compact));
 }
 
+void AsrCaptureBackend::sampleCaptureStats()
+{
+    if (!m_captureRecording || !m_capture) {
+        m_statSampleTimer.stop();
+        return;
+    }
+    const QJsonObject stats = detail::readStatsJson([this](char *buf, size_t *len) {
+        return qwen_capture_stats(m_capture, buf, len);
+    });
+    if (stats.isEmpty()) {
+        return;
+    }
+    const int fill = stats.value(QStringLiteral("ring_fill_ms")).toInt(0);
+    if (fill > m_ringFillMaxMs) {
+        m_ringFillMaxMs = fill;
+    }
+}
+
 int AsrCaptureBackend::dispatchSlot(int slot, const QByteArray &cmd)
 {
     if (slot < 0 || slot >= kSlotCount || !m_pool.handle(slot)) {
@@ -1138,6 +1198,9 @@ int AsrCaptureBackend::beginCaptureOn(int slot, bool rapid, int prerollMs)
         }
         m_captureEnding = false;
         m_captureRecording = true;
+        // 仅录音期间采样；非录音态自己停掉，不需要在每个收尾分支各写一遍。
+        m_ringFillMaxMs = 0;
+        m_statSampleTimer.start();
         // 默认恢复消费；provisional 路径会在返回前立刻置 defer=1。
         qwen_capture_set_defer_consume(m_capture, 0);
         if (m_endStopPending && m_endSlot >= 0) {
@@ -1205,7 +1268,8 @@ void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
             root.value(QStringLiteral("composing")).toObject()
                 .value(QStringLiteral("text")).toString();
         probeEvent(QJsonObject{
-            {QStringLiteral("evt"), QStringLiteral("snapshot_drop_stale_session")},
+            {QStringLiteral("evt"), QStringLiteral("snapshot_drop")},
+            {QStringLiteral("reason"), QStringLiteral("stale_session")},
             {QStringLiteral("slot"), slot},
             {QStringLiteral("got"), static_cast<double>(sessionId)},
             {QStringLiteral("want"), static_cast<double>(m_pool.slotSessionId[slot])},
@@ -1215,11 +1279,30 @@ void AsrCaptureBackend::deliverSnapshot(int slot, const QJsonObject &root)
         });
     }
     if (result.droppedStaleIdle) {
+        // 待启动窗口里先到的旧 idle：过滤正确，但过去只在 qInfo 里留一行，
+        // 机器查不到。这里和 stale_session 用同一个 evt，靠 reason 区分。
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("snapshot_drop")},
+            {QStringLiteral("reason"), QStringLiteral("stale_idle")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("got"), static_cast<double>(
+                 root.value(QStringLiteral("session_id")).toDouble(0))},
+            {QStringLiteral("want"), static_cast<double>(m_pool.slotSessionId[slot])},
+        });
         qInfo().noquote() << "voice-ui: drop stale idle slot" << slot
                           << QDateTime::currentMSecsSinceEpoch();
         return;
     }
     if (!result.accepted) {
+        probeEvent(QJsonObject{
+            {QStringLiteral("evt"), QStringLiteral("snapshot_drop")},
+            {QStringLiteral("reason"), QStringLiteral("unrouted")},
+            {QStringLiteral("slot"), slot},
+            {QStringLiteral("got"), static_cast<double>(
+                 root.value(QStringLiteral("session_id")).toDouble(0))},
+            {QStringLiteral("state"),
+             root.value(QStringLiteral("state")).toString()},
+        });
         return;
     }
 

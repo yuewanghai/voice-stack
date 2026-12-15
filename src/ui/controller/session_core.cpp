@@ -424,6 +424,7 @@ void SessionCore::startSession(bool overlap)
     clearSessionText();
     clearError();
     m_finished = false;
+    m_terminalEmitted = false;
     setState(SessionState::Arming);
     qInfo().noquote() << "voice-ui: evt start_session" << QDateTime::currentMSecsSinceEpoch();
 
@@ -643,7 +644,7 @@ void SessionCore::onCancel()
     m_deliveryDetail = QStringLiteral("已取消");
     publishUiState();
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
-    beginCancelTransition();
+    beginCancelTransition(QStringLiteral("cancelled"));
 }
 
 void SessionCore::onCancelForTicket(const QString &ticketId)
@@ -704,7 +705,7 @@ void SessionCore::cancelForFocusLoss()
     m_deliveryDetail = QStringLiteral("目标窗口已切换，本次已取消");
     publishUiState();
     emit deliveryEvent(m_deliveryOutcome, m_deliveryDetail);
-    beginCancelTransition();
+    beginCancelTransition(QStringLiteral("focus_lost"));
 }
 
 void SessionCore::retryDelivery()
@@ -776,7 +777,7 @@ void SessionCore::dismissError()
     clearError();
     invalidateTarget();
     m_deliveryInFlight = false;
-    beginCancelTransition();
+    beginCancelTransition(QStringLiteral("dismissed"));
 }
 
 void SessionCore::resetTimingState()
@@ -788,11 +789,14 @@ void SessionCore::resetTimingState()
     m_provisionalState.clearReleasePending();
 }
 
-void SessionCore::beginCancelTransition()
+void SessionCore::beginCancelTransition(const QString &outcome)
 {
     if (m_state == SessionState::Cancelling) {
         return;
     }
+    // 先把终局写出去：resetTimingState 会清掉 hold/first_partial 这些计时，
+    // 清完再打点就只剩 -1 了。
+    emitSessionTerminal(outcome);
     m_uiTimer.stop();
     m_leaseTimer.stop();
     m_finalizeTimer.stop();
@@ -1052,6 +1056,9 @@ void SessionCore::discardProvisionalSession()
     if (m_ordered && m_probeSessionId > 0) {
         m_ordered->resolve(m_probeSessionId);
     }
+    // 无语音丢弃同样要有终局：否则日志里只有 provisional_discard_ui，
+    // 看不出这次按键最后是怎么收场的。
+    emitSessionTerminal(QStringLiteral("no_voice"));
     m_sessionActive = false;
     m_shortDiscard = true;
     probeEvent(QJsonObject{
@@ -1174,6 +1181,8 @@ void SessionCore::discardRapidSession()
         ev.insert(QStringLiteral("slot"), m_backend ? m_backend->activeSlot() : -1);
         probeEvent(ev);
     }
+    // 先收终局：此时 m_sessionActive 仍为真，sid 归当前会话而不是旧 tail。
+    emitSessionTerminal(QStringLiteral("rapid"));
     m_shortDiscard = true;
     m_sessionActive = false;
     m_uiTimer.stop();
@@ -1330,6 +1339,8 @@ void SessionCore::failSession(int code,
     m_finalizeTimer.stop();
     m_armingTimer.stop();
     resolveOpenSessions();
+    // 会话中途失败也必须留终局证据，否则日志里这次按键就凭空消失了。
+    emitSessionTerminal(QStringLiteral("failed"));
     resetTimingState();
     m_rapidSession = false;
     m_shortDiscard = false;
@@ -1343,6 +1354,78 @@ void SessionCore::failSession(int code,
     }
 }
 
+QJsonObject SessionCore::buildSessionSummary() const
+{
+    const bool tailDelivery = m_shortDiscard && m_finalOwner.active
+        && m_finalOwner.sid > 0 && !m_sessionActive;
+    const quint64 ownerSid = tailDelivery ? m_finalOwner.sid : m_probeSessionId;
+    const int ownerSlot = tailDelivery && m_finalOwner.slot >= 0
+        ? m_finalOwner.slot
+        : (m_backend ? m_backend->activeSlot() : -1);
+    const qint64 hold = m_sessionPressMonoMs > 0
+        ? static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs : -1;
+    QJsonObject ev;
+    ev.insert(QStringLiteral("sid"), static_cast<double>(ownerSid));
+    ev.insert(QStringLiteral("owner_sid"), static_cast<double>(ownerSid));
+    ev.insert(QStringLiteral("current_sid"), static_cast<double>(m_probeSessionId));
+    ev.insert(QStringLiteral("tail_owner"), tailDelivery);
+    ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
+    ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
+    ev.insert(QStringLiteral("partial_chars"), m_partialText.size());
+    ev.insert(QStringLiteral("partial_updates"), m_tracePartialUpdates);
+    ev.insert(QStringLiteral("first_partial_ms"),
+             m_traceFirstPartialMonoMs > 0 && m_sessionPressMonoMs > 0
+                 ? static_cast<double>(m_traceFirstPartialMonoMs - m_sessionPressMonoMs)
+                 : -1.0);
+    ev.insert(QStringLiteral("first_streaming_ms"),
+             m_traceFirstStreamingMonoMs > 0 && m_sessionPressMonoMs > 0
+                 ? static_cast<double>(m_traceFirstStreamingMonoMs - m_sessionPressMonoMs)
+                 : -1.0);
+    ev.insert(QStringLiteral("since_press_ms"),
+             m_sessionPressMonoMs > 0
+                 ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs)
+                 : -1.0);
+    ev.insert(QStringLiteral("since_release_ms"),
+             m_probeLastReleaseMonoMs > 0
+                 ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_probeLastReleaseMonoMs)
+                 : -1.0);
+    ev.insert(QStringLiteral("rapid"), m_rapidSession);
+    ev.insert(QStringLiteral("slot"), ownerSlot);
+    ev.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
+    ev.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
+    ev.insert(QStringLiteral("discard_total"), static_cast<double>(m_probeDiscardCount));
+    ev.insert(QStringLiteral("err1003_total"), static_cast<double>(m_probeError1003Count));
+    ev.insert(QStringLiteral("deferred_drop_total"), static_cast<double>(m_probeDeferredDropCount));
+    return ev;
+}
+
+void SessionCore::emitSessionTerminal(const QString &outcome)
+{
+    if (m_terminalEmitted) {
+        return;
+    }
+    m_terminalEmitted = true;
+    QJsonObject ev = buildSessionSummary();
+    ev.insert(QStringLiteral("evt"), QStringLiteral("session_end"));
+    ev.insert(QStringLiteral("outcome"), outcome);
+    probeEvent(ev);
+    detail::appendSessionTrace(ev);
+
+    // 不变量自检：一次按键应当对应一次松键。不一致说明事件在链路某处丢了，
+    // 过去只能靠人肉比对总数，现在会在终局旁边直接指出来。
+    if (m_probePressCount != m_probeReleaseCount && m_sessionPressMonoMs > 0) {
+        QJsonObject warn;
+        warn.insert(QStringLiteral("evt"), QStringLiteral("pairing_warn"));
+        warn.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
+        warn.insert(QStringLiteral("outcome"), outcome);
+        warn.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
+        warn.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
+        // pairing_warn 只进 journal：环形文件只留一条会话一条终局，
+        // 否则按行读取的工具会被同一会话的多条记录误导。
+        probeEvent(warn);
+    }
+}
+
 void SessionCore::finishSession()
 {
     if (m_finished) {
@@ -1351,47 +1434,22 @@ void SessionCore::finishSession()
     const bool tailDelivery = m_shortDiscard && m_finalOwner.active
         && m_finalOwner.sid > 0 && !m_sessionActive;
     const quint64 ownerSid = tailDelivery ? m_finalOwner.sid : m_probeSessionId;
-    const int ownerSlot = tailDelivery && m_finalOwner.slot >= 0
-        ? m_finalOwner.slot
-        : (m_backend ? m_backend->activeSlot() : -1);
     m_finished = true;
-    {
-        const qint64 hold = m_sessionPressMonoMs > 0
-            ? static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs : -1;
+    if (m_terminalEmitted) {
+        // 终局已经在丢弃/取消路径给出，这里只补旧段 tail 的实际交付结果，
+        // 让“会话怎么结束的”和“旧段最后出了多少字”都能被查到。
         QJsonObject ev;
-        ev.insert(QStringLiteral("evt"), QStringLiteral("session_end"));
+        ev.insert(QStringLiteral("evt"), QStringLiteral("session_tail"));
         ev.insert(QStringLiteral("sid"), static_cast<double>(ownerSid));
-        ev.insert(QStringLiteral("owner_sid"), static_cast<double>(ownerSid));
         ev.insert(QStringLiteral("current_sid"), static_cast<double>(m_probeSessionId));
-        ev.insert(QStringLiteral("tail_owner"), tailDelivery);
-        ev.insert(QStringLiteral("hold_ms"), static_cast<double>(hold));
         ev.insert(QStringLiteral("final_chars"), m_finalText.trimmed().size());
         ev.insert(QStringLiteral("partial_chars"), m_partialText.size());
-        ev.insert(QStringLiteral("partial_updates"), m_tracePartialUpdates);
-        ev.insert(QStringLiteral("first_partial_ms"),
-                 m_traceFirstPartialMonoMs > 0 && m_sessionPressMonoMs > 0
-                     ? static_cast<double>(m_traceFirstPartialMonoMs - m_sessionPressMonoMs)
-                     : -1.0);
-        ev.insert(QStringLiteral("first_streaming_ms"),
-                 m_traceFirstStreamingMonoMs > 0 && m_sessionPressMonoMs > 0
-                     ? static_cast<double>(m_traceFirstStreamingMonoMs - m_sessionPressMonoMs)
-                     : -1.0);
-        ev.insert(QStringLiteral("since_press_ms"),
-                 m_sessionPressMonoMs > 0
-                     ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_sessionPressMonoMs)
-                     : -1.0);
-        ev.insert(QStringLiteral("since_release_ms"),
-                 m_probeLastReleaseMonoMs > 0
-                     ? static_cast<double>(static_cast<qint64>(monotonicMs()) - m_probeLastReleaseMonoMs)
-                     : -1.0);
-        ev.insert(QStringLiteral("rapid"), m_rapidSession);
-        ev.insert(QStringLiteral("slot"), ownerSlot);
-        ev.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
-        ev.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
-        ev.insert(QStringLiteral("discard_total"), static_cast<double>(m_probeDiscardCount));
-        ev.insert(QStringLiteral("err1003_total"), static_cast<double>(m_probeError1003Count));
-        ev.insert(QStringLiteral("deferred_drop_total"), static_cast<double>(m_probeDeferredDropCount));
+        ev.insert(QStringLiteral("tail_owner"), tailDelivery);
         probeEvent(ev);
+    } else {
+        emitSessionTerminal(m_state == SessionState::Error
+                                ? QStringLiteral("failed")
+                                : QStringLiteral("completed"));
     }
     m_sessionActive = false;
     m_rapidSession = false;

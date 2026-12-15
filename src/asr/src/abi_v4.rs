@@ -1180,7 +1180,7 @@ pub extern "C" fn qwen_asr_stats(h: *mut qwen_asr, buf: *mut c_char, len: *mut u
             "{{\"lag_ms\":{lag_ms},\"sent_frames\":{},\"fed_frames\":{fed_frames},\
 \"dropped_frames\":{},\"in_ring_frames\":{in_ring_frames},\"rtt_ms\":{},\
 \"preroll_frames\":{preroll},\"queue_dropped\":{},\"tasks_done\":{done},\
-\"tasks_failed\":{failed},\"lease_suspect\":{},\"lease_late_count\":{},\"lease_hard_count\":{},\"prewarm_ready\":{},\"last_error\":\"{}\",\"last_error_code\":{err_code}}}",
+\"tasks_failed\":{failed},\"lease_suspect\":{},\"lease_late_count\":{},\"lease_hard_count\":{},\"prewarm_ready\":{},\"first_uplink_ms\":{},\"last_error\":\"{}\",\"last_error_code\":{err_code}}}",
             st.frames_sent,
             st.rtt_ms,
             st.queue_dropped + st.queue_rejected,
@@ -1189,6 +1189,7 @@ pub extern "C" fn qwen_asr_stats(h: *mut qwen_asr, buf: *mut c_char, len: *mut u
             h.watch.late_count.load(Ordering::Relaxed),
             h.watch.hard_count.load(Ordering::Relaxed),
             st.prewarm_ready as u8,
+            st.first_uplink_ms,
             json_escape(&err_msg)
         );
         let need = text.len() + 1;

@@ -1,3 +1,22 @@
+voice-stack (5.0.0~alpha13-12) unstable; urgency=medium
+
+  * 会话终局事件全覆盖：取消、焦点丢失、失败、快速重按丢弃、无语音丢弃等此前静默收口的路径，现在都会产出一条 session_end，并带 outcome 字段（completed/cancelled/focus_lost/failed/rapid/no_voice/dismissed），首次让"每次按键都有结论"成为可验证的不变量。
+  * 终局事件单次保证：同一会话重复收口不会重复记流水；press/release 计数不配平时额外发 pairing_warn，便于定位按键丢失。
+  * 新增会话终局环形记录 $XDG_RUNTIME_DIR/voice-stack/sessions.jsonl（保留最近 32 条），并用 voice-stack-status --sessions [N] 提供拉取式查询，排查不再依赖翻 journal。写入改为 QSaveFile 原子替换，进程被杀不会留下半行 JSON；文件只收 session_end，pairing_warn 等辅助事件仍走 journal。
+  * 跨进程首帧时延：采集侧新增 first_fed_ms（采集开始到首帧入 ring），ASR 侧新增 first_uplink_ms（任务启动到首帧上行成功），补齐"按键→首帧→上行"的分段预算。
+  * 快照丢弃按原因分类（stale_session / stale_idle / unrouted），不再静默丢帧；录音期每 500 ms 采样 ring 水位，收尾时输出 capture_stats 与 asr_stats 两条探针。
+  * 修复 first_streaming_ms 恒为 -1 的埋点缺陷：provisional 提交会把状态提前推进到 Recording，原判定条件导致对话中的流式首帧永远打不上点。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Tue, 15 Dec 2026 13:20:00 +0800
+
+voice-stack (5.0.0~alpha13-11) unstable; urgency=medium
+
+  * 修复 PipeWire 采集目标误用 wpctl 数字 global id 的问题：target.object 改为传递稳定的 node.name，并支持 object.serial，避免目标解析失败后被静默回退到 null-sink monitor，导致胶囊出现但始终判定无语音。
+  * 采集垫片按 node.name/object.serial 解析热拔插目标，并在目标节点移除时正确上报 target_lost。
+  * 脱敏诊断包增加默认源、Pulse/PipeWire 源列表和 wpctl 拓扑，便于定位虚拟麦克风、回声消除源和错误 monitor 路由。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Tue, 15 Dec 2026 10:00:05 +0800
+
 voice-stack (5.0.0~alpha13-10) unstable; urgency=medium
 
   * 增加 GitHub Actions 的 C++ 契约测试与 Rust 采集/ASR 测试入口，以及发布前版本、脚本语法、DEB 版本校验脚本。

@@ -74,6 +74,7 @@ private:
     void drainSnapshot(int slot);
     void deliverSnapshot(int slot, const QJsonObject &root);
     void onCaptureEndPoll();
+    void sampleCaptureStats();
     void applyIdleCapturePolicy();
     void installLockWatcher();
     void setPrivacyLocked(bool locked);
@@ -97,6 +98,10 @@ private:
     bool m_endStopPending = false;
     int m_endSlot = -1;
     QTimer m_captureEndTimer;
+    // 录音期间按 500ms 采样采集侧水位，只求“本轮最大 ring 占用”。
+    // 单点快照抓不到瞬时尖峰，逐帧打点又会进热路径，采样是中间解。
+    QTimer m_statSampleTimer;
+    int m_ringFillMaxMs = 0;
     // 空闲期每 250ms 把 ring 裁到最近 1 秒；常开流仍保留热态。
     QTimer m_idlePolicyTimer;
     // capture_begin 已执行、dispatch(start) 还没发：Finalizing 期间预开麦。

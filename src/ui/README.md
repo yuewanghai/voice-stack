@@ -115,6 +115,8 @@ voice-stack-settings        # 图形化设置：主题、快捷键、Key、Endpo
 
 `voice-stack-status` 检查 `fcitx5`、`libvoicebroker.so` 是否加载、`voice-ui` 是否运行、broker socket 是否 `ESTAB`、配置文件是否存在；任一项失败返回非零。
 
+`voice-stack-status --sessions [N]` 直接读会话流水，不跑健康检查。每条会话收口时（`completed`/`cancelled`/`focus_lost`/`failed`/`rapid`/`no_voice`/`dismissed`）都会往 `$XDG_RUNTIME_DIR/voice-stack/sessions.jsonl` 追加一条 `session_end`，带 `outcome`、`hold_ms`、`first_partial_ms`、`first_streaming_ms` 和按键配平计数；文件只保留最近 32 条，写入走 `QSaveFile` 原子替换，进程被杀不会留下半行。打开 `VOICE_STACK_PROBE=1` 时同一条记录也会出现在 journal 的 `probe` 行里，`pairing_warn` 只进 journal、不进这个文件。
+
 排查难以复现的问题时，运行 `voice-stack-diagnostics [输出.tar.gz]` 可生成脱敏诊断包；其中包含版本、服务状态、最近 24 小时用户服务日志、Fcitx 日志尾部和脱敏配置，不导出系统密钥环或 API Key 原文。
 
 如果只想安装当前用户：
