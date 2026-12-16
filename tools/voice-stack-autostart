@@ -14,6 +14,9 @@ fi
 if command -v systemctl >/dev/null 2>&1 \
     && systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
+    # Caps->F13 守护只在 X 会话里才有意义，由 autostart 拉起；它自己会持续
+    # 检测映射漂移（fcitx5 启动会重置键盘映射），不需要 enable。
+    systemctl --user start voice-stack-capslock-osd-guard.service >/dev/null 2>&1 || true
     if systemctl --user start voice-stack-ui.service >/dev/null 2>&1; then
         # start 只代表 job 已提交；等服务真正进入 active 再退出。
         sleep 1

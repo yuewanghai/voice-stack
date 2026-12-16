@@ -1,3 +1,20 @@
+voice-stack (5.0.0~alpha13-13) unstable; urgency=medium
+
+  * 修复 CapsLock 录音键在登录后失效：fcitx5 启动会重设 X 键盘映射，把 ~/.Xmodmap 里
+    的 keycode 66 = F13 覆盖回 Caps_Lock，而原来的一次性守护只在启动时应用一次、失败
+    30 次后即放弃，之后永不重试。表现是按住 Caps 完全不产生按键事件，胶囊不出现。
+  * Caps 守护改为收敛控制：每 3 秒比对 keycode 66 的实时映射（单个 xmodmap -pke 进程，
+    微秒级开销），只在漂移时重应用；启动期 X 未就绪也不再放弃重试。实测漂移注入后约
+    2 秒内自愈。
+  * voice-stack-status 新增 caps 检查：录音键为 F13 时比对 ~/.Xmodmap 期望值与实时映射，
+    漂移直接报 FAIL 并给出重启守护的动作，不再是只有服务全绿、按键却没反应的盲区。
+  * Caps 守护脚本与用户单元纳入 DEB（/usr/bin/voice-stack-capslock-osd-guard、
+    /usr/lib/systemd/user/voice-stack-capslock-osd-guard.service），由 XDG autostart 拉起，
+    避免重装或换机后这套映射丢失；删除指向不存在脚本的 voice-stack-capslock-f13.service
+    （203/EXEC 无限重启，纯日志噪音）。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Wed, 16 Dec 2026 14:05:00 +0800
+
 voice-stack (5.0.0~alpha13-12) unstable; urgency=medium
 
   * 会话终局事件全覆盖：取消、焦点丢失、失败、快速重按丢弃、无语音丢弃等此前静默收口的路径，现在都会产出一条 session_end，并带 outcome 字段（completed/cancelled/focus_lost/failed/rapid/no_voice/dismissed），首次让"每次按键都有结论"成为可验证的不变量。

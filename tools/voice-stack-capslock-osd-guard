@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Keep CapsLock mapped to F13 for voice PTT, and hide the Deepin Caps OSD.
+
+Why a loop instead of a one-shot xmodmap:
+
+fcitx5 (and any other xkb client) re-applies the X keyboard map when it starts
+or when the layout changes. On this machine fcitx5 starts about one second
+after the session's xmodmap, which silently reverts keycode 66 back to
+Caps_Lock - the PTT key then sends Caps_Lock while settings.json expects F13,
+so holding Caps does nothing at all. A one-shot mapper loses that race and,
+because the process stays alive, never retries.
+
+This guard therefore converges: it reads the wanted mapping from ~/.Xmodmap,
+polls keycode 66, and re-applies only when the live map drifts. Polling is a
+fork of `xmodmap -pke` every few seconds (single-digit milliseconds), which is
+cheaper and far more robust than trying to guess who reset the map.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+HOME = os.path.expanduser("~")
+XMODMAP_FILE = os.path.join(HOME, ".Xmodmap")
+CAPS_KEYCODE = 66
+POLL_SECONDS = float(os.environ.get("VOICE_STACK_CAPS_POLL_MS", "3000")) / 1000.0
+OSD_WINDOW_PATTERN = r"^org\.deepin\.ds\.osd$"
+FILTER = (
+    "type='method_call',"
+    "destination='org.deepin.dde.shell',"
+    "interface='org.deepin.dde.shell.osd',"
+    "member='ShowOSD'"
+)
+
+_KEYCODE_RE = re.compile(r"^\s*keycode\s+%d\s*=\s*(.+?)\s*$" % CAPS_KEYCODE)
+
+
+def build_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env.setdefault("DISPLAY", ":0")
+    env.setdefault("XAUTHORITY", os.path.join(HOME, ".Xauthority"))
+    return env
+
+
+def wanted_mapping() -> list[str] | None:
+    """Read the wanted symbol list for keycode 66 from ~/.Xmodmap."""
+    try:
+        with open(XMODMAP_FILE, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("!"):
+                    continue
+                match = _KEYCODE_RE.match(line)
+                if match:
+                    return match.group(1).split()
+    except OSError:
+        return None
+    return None
+
+
+def live_mapping(env: dict[str, str]) -> list[str] | None:
+    try:
+        result = subprocess.run(
+            ["/usr/bin/xmodmap", "-pke"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in result.stdout.splitlines():
+        match = _KEYCODE_RE.match(line)
+        if match:
+            return match.group(1).split()
+    return None
+
+
+def apply_xmodmap(env: dict[str, str]) -> bool:
+    if not os.path.exists(XMODMAP_FILE):
+        return False
+    try:
+        result = subprocess.run(
+            ["/usr/bin/xmodmap", XMODMAP_FILE],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"caps-f13: xmodmap error: {exc}", file=sys.stderr, flush=True)
+        return False
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "unknown error"
+        print(f"caps-f13: xmodmap failed: {detail}", file=sys.stderr, flush=True)
+        return False
+    return True
+
+
+def converge_once(env: dict[str, str], *, loud: bool = True) -> bool:
+    want = wanted_mapping()
+    if want is None:
+        print("caps-f13: ~/.Xmodmap missing keycode 66, nothing to do", file=sys.stderr, flush=True)
+        return False
+    if live_mapping(env) == want:
+        return True
+    if not apply_xmodmap(env):
+        return False
+    time.sleep(0.05)
+    ok = live_mapping(env) == want
+    if ok and loud:
+        print("caps-f13: mapping applied: %s" % " ".join(want), flush=True)
+    return ok
+
+
+def converge_loop(env: dict[str, str]) -> None:
+    want = wanted_mapping()
+    if want is None:
+        return
+    failures = 0
+    while True:
+        if live_mapping(env) == want:
+            failures = 0
+            time.sleep(POLL_SECONDS)
+            continue
+        if apply_xmodmap(env):
+            time.sleep(0.05)
+            if live_mapping(env) == want:
+                print("caps-f13: mapping re-applied after drift", flush=True)
+                failures = 0
+                time.sleep(POLL_SECONDS)
+                continue
+        failures += 1
+        # 只在首次和每 20 次失败时出声，避免 X 未就绪时刷屏。
+        if failures == 1 or failures % 20 == 0:
+            print(
+                "caps-f13: still drifting, retry #%d" % failures,
+                file=sys.stderr,
+                flush=True,
+            )
+        time.sleep(1.0)
+
+
+def unmap_caps_osd(env: dict[str, str]) -> None:
+    try:
+        windows = subprocess.check_output(
+            ["/usr/bin/xdotool", "search", "--name", OSD_WINDOW_PATTERN],
+            env=env,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=1,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return
+    for wid in windows.split():
+        try:
+            subprocess.run(
+                ["/usr/bin/xdotool", "windowunmap", wid],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1,
+                check=False,
+            )
+        except (subprocess.SubprocessError, OSError):
+            pass
+
+
+def schedule_unmap(env: dict[str, str]) -> None:
+    # DDE creates/maps the QML surface asynchronously after the DBus call.
+    for delay in (0.03, 0.10, 0.22):
+        timer = threading.Timer(delay, unmap_caps_osd, args=(env,))
+        timer.daemon = True
+        timer.start()
+
+
+def monitor_osd(env: dict[str, str]) -> None:
+    while True:
+        try:
+            proc = subprocess.Popen(
+                ["/usr/bin/dbus-monitor", "--session", FILTER],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if 'string "CapsLockOn"' in line or 'string "CapsLockOff"' in line:
+                    schedule_unmap(env)
+            proc.wait()
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"caps-f13: dbus monitor error: {exc}", file=sys.stderr, flush=True)
+        time.sleep(1)
+
+
+def main(argv: list[str]) -> int:
+    env = build_env()
+    if "--check" in argv:
+        want = wanted_mapping()
+        if want is None:
+            return 2
+        return 0 if live_mapping(env) == want else 1
+    if "--once" in argv:
+        return 0 if converge_once(env) else 1
+
+    # 启动时先同步收敛一次（X 可能还没起来，失败也无所谓，循环会继续重试）。
+    converge_once(env)
+    threading.Thread(target=converge_loop, args=(env,), daemon=True).start()
+    monitor_osd(env)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

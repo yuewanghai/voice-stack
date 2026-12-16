@@ -168,6 +168,30 @@ else
     status_line "ort" "FAIL" "缺少 $ORT_LIB（VAD 会回退能量门）"
 fi
 
+# 6. Caps -> F13 映射：只在录音键是 F13 时才有意义。
+# fcitx5 启动会重设 X 键盘映射，这一层最容易在登录后被悄悄冲掉，
+# 而冲掉之后按键完全不产生事件，光看服务状态是发现不了的。
+rec_hotkey="$(sed -n 's/.*"recording_hotkey"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/voice-stack/settings.json" 2>/dev/null | head -1)"
+if [[ "$rec_hotkey" == "F13" ]]; then
+    want_sym="$(sed -n 's/^keycode[[:space:]]*66[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' \
+        "${HOME}/.Xmodmap" 2>/dev/null | head -1)"
+    guard_pid="$(pgrep -f voice-stack-capslock-osd-guard 2>/dev/null | head -1 || true)"
+    if [[ "$want_sym" != "F13" ]]; then
+        status_line "caps" "FAIL" "~/.Xmodmap 缺 keycode 66 = F13"
+    elif [[ -z "${DISPLAY:-}" ]]; then
+        say "$(printf '%-14s %-5s %s' "caps" "SKIP" "无 DISPLAY，跳过映射检查")"
+    else
+        have_sym="$(xmodmap -pke 2>/dev/null \
+            | sed -n 's/^keycode[[:space:]]*66[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' | head -1)"
+        if [[ "$have_sym" == "F13" ]]; then
+            status_line "caps" "OK" "F13${guard_pid:+ (guard pid=$guard_pid)}"
+        else
+            status_line "caps" "FAIL" "映射=${have_sym:-未知}，按住不会触发；重启 voice-stack-capslock-osd-guard"
+        fi
+    fi
+fi
+
 # 6. 配置：只检查是否存在，不输出 Key。优先看系统密钥环。
 key_value=""
 if [[ -r "$CONFIG" ]]; then

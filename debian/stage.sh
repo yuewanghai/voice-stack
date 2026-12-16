@@ -18,6 +18,8 @@ install -Dm755 "$ROOT/tools/voice-stack-config"   "$DEST/usr/bin/voice-stack-con
 install -Dm755 "$ROOT/tools/voice-stack-status"   "$DEST/usr/bin/voice-stack-status"
 install -Dm755 "$ROOT/tools/voice-stack-diagnostics" "$DEST/usr/bin/voice-stack-diagnostics"
 install -Dm755 "$ROOT/tools/voice-stack-autostart" "$DEST/usr/bin/voice-stack-autostart"
+install -Dm755 "$ROOT/tools/voice-stack-capslock-osd-guard" \
+    "$DEST/usr/bin/voice-stack-capslock-osd-guard"
 
 echo "== 安装私有运行库 =="
 install -Dm755 "$ROOT/src/asr/target/abi4/release/libqwen_asr.so.4" \
@@ -53,6 +55,9 @@ sed "s|@SETTINGS_BIN@|/usr/bin/voice-stack-settings|g" \
 sed "s|@BINDIR@|/usr/bin|g" \
     "$ROOT/packaging/voice-stack-ui.service" \
     > "$DEST/usr/lib/systemd/user/voice-stack-ui.service"
+sed "s|@BINDIR@|/usr/bin|g" \
+    "$ROOT/packaging/voice-stack-capslock-osd-guard.service" \
+    > "$DEST/usr/lib/systemd/user/voice-stack-capslock-osd-guard.service"
 sed "s|@AUTOSTART_BIN@|/usr/bin/voice-stack-autostart|g" \
     "$ROOT/packaging/voice-stack-ui.desktop" \
     > "$DEST/etc/xdg/autostart/voice-stack-ui.desktop"
@@ -66,6 +71,7 @@ chmod 0644 \
     "$DEST/usr/share/applications/voice-stack-config.desktop" \
     "$DEST/usr/share/applications/voice-stack-settings.desktop" \
     "$DEST/usr/lib/systemd/user/voice-stack-ui.service" \
+    "$DEST/usr/lib/systemd/user/voice-stack-capslock-osd-guard.service" \
     "$DEST/etc/xdg/autostart/voice-stack-ui.desktop" \
     "$DEST/usr/share/fcitx5/addon/voicebroker.conf"
 
