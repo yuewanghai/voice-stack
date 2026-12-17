@@ -256,6 +256,7 @@ void SessionCore::onHotkeyPressedAt(quint64 eventMonoMs)
     m_keyDown = true;
     m_currentPressMonoMs = static_cast<qint64>(eventMonoMs);
     ++m_probePressCount;
+    ++m_probeUnpairedPress;
     {
         const qint64 now = static_cast<qint64>(monotonicMs());
         QJsonObject ev;
@@ -495,6 +496,9 @@ void SessionCore::onHotkeyReleasedAt(quint64 eventMonoMs)
     }
     m_keyDown = false;
     ++m_probeReleaseCount;
+    if (m_probeUnpairedPress > 0) {
+        --m_probeUnpairedPress;
+    }
     {
         const qint64 now = static_cast<qint64>(monotonicMs());
         const qint64 hold = m_sessionActive
@@ -1411,15 +1415,25 @@ void SessionCore::emitSessionTerminal(const QString &outcome)
     probeEvent(ev);
     detail::appendSessionTrace(ev);
 
-    // 不变量自检：一次按键应当对应一次松键。不一致说明事件在链路某处丢了，
-    // 过去只能靠人肉比对总数，现在会在终局旁边直接指出来。
-    if (m_probePressCount != m_probeReleaseCount && m_sessionPressMonoMs > 0) {
+    // 取消/失焦/放弃/失败这类终局：addon 会先清 m_pressed，随后松键按设计不再
+    // 上报 release。这次的按下属于正常收口，补记为隐式配对，不能让累计差值
+    // 把之后每一场 completed 会话都打成 pairing_warn。
+    if (outcome != QLatin1String("completed") && m_probeUnpairedPress > 0) {
+        m_probeImplicitReleases += m_probeUnpairedPress;
+        m_probeUnpairedPress = 0;
+    }
+
+    // 不变量自检：normal 完成的会话必须由松键收尾；这里仍有未配对的按下，
+    // 才说明 press/release 在链路某处真的丢了。只看未配对计数，不看累计总数。
+    if (m_probeUnpairedPress > 0) {
         QJsonObject warn;
         warn.insert(QStringLiteral("evt"), QStringLiteral("pairing_warn"));
         warn.insert(QStringLiteral("sid"), static_cast<double>(m_probeSessionId));
         warn.insert(QStringLiteral("outcome"), outcome);
         warn.insert(QStringLiteral("press_total"), static_cast<double>(m_probePressCount));
         warn.insert(QStringLiteral("release_total"), static_cast<double>(m_probeReleaseCount));
+        warn.insert(QStringLiteral("implicit_total"), static_cast<double>(m_probeImplicitReleases));
+        warn.insert(QStringLiteral("unpaired"), static_cast<double>(m_probeUnpairedPress));
         // pairing_warn 只进 journal：环形文件只留一条会话一条终局，
         // 否则按行读取的工具会被同一会话的多条记录误导。
         probeEvent(warn);

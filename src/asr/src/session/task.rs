@@ -96,6 +96,7 @@ impl SessionTask {
         self.task_announced = false;
         // 统计与 close 指纹都按任务计：新任务从零开始（§21.9、§21.8）。
         self.shared.reset_lag();
+        self.shared.reset_task_counters();
         self.last_close_fp = None;
         self.close_repeats = 0;
 

@@ -256,6 +256,7 @@ private:
         m_modifierRecording = false;
         m_settingsKeyHeld = false;
         m_cancelConsumed = false;
+        m_orphanRecordingSwallow = false;
     }
 
     void readFromUi()
@@ -333,6 +334,7 @@ private:
                 == voice::ui::broker::kProtocolVersion) {
                 m_helloAck = true;
                 m_connected = true;
+                m_orphanRecordingSwallow = false;
                 loadHotkeys();
                 FCITX_INFO() << "voicebroker: connected to voice-stack UI";
             } else {
@@ -553,6 +555,20 @@ private:
         }
         const quint64 eventMs = monotonicMs();
         if (!m_connected) {
+            // UI 未连接：录音键不会产生任何会话，但也不能透传给应用——
+            // Insert 在部分编辑器里会切换“改写模式”，用户按了录音键却毫无反应
+            // 还以为在录音。非修饰键的按下与对应松开都由 addon 吞掉。
+            if (!m_recordingKey.isModifier()) {
+                if (keyEvent.isRelease()) {
+                    if (m_orphanRecordingSwallow) {
+                        m_orphanRecordingSwallow = false;
+                        keyEvent.filterAndAccept();
+                    }
+                } else {
+                    m_orphanRecordingSwallow = true;
+                    keyEvent.filterAndAccept();
+                }
+            }
             return;
         }
         // 以本次按键事件携带的 InputContext 为准。焦点切换事件的到达顺序
@@ -960,6 +976,8 @@ private:
     fcitx::Key m_cancelKey{FcitxKey_Escape};
     // 当前取消键序列已被 addon 吃掉，release 也要吃掉，避免半套按键漏给应用。
     bool m_cancelConsumed = false;
+    // UI 断连期间录音键的按下已被吞掉，对应松开也要吞掉，避免半套按键漏给应用。
+    bool m_orphanRecordingSwallow = false;
     quint64 m_pressEventMonoMs = 0;
     // release 定时器只用于“物理键仍按下”的自动重复确认；真实松键直接上报。
     quint64 m_pendingReleaseSerial = 0;

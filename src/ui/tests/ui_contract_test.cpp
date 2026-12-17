@@ -524,6 +524,7 @@ private slots:
     void cancelEmitsTerminalOutcome();
     void rapidDiscardEmitsTerminalOutcome();
     void terminalEventIsSingleAndCarriesOutcome();
+    void cancelDoesNotPoisonPairingWarn();
     void sessionTraceFileIsSingleLineAndSelfHealing();
 
 private:
@@ -1546,6 +1547,35 @@ void UiContractTest::terminalEventIsSingleAndCarriesOutcome()
     QVERIFY(capture.contains(QStringLiteral("\"outcome\":\"cancelled\"")));
 }
 
+
+void UiContractTest::cancelDoesNotPoisonPairingWarn()
+{
+    // 取消路径 addon 按设计不发 release（先清 m_pressed）。之后一场正常完成的
+    // 会话不能因为累计 press/release 差 1 就报 pairing_warn。
+    ProbeLogCapture capture;
+
+    m_controller->onHotkeyPressedAt(400);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onCancel();
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+
+    // 取消会作废当前目标票据，下一次按下前 broker 会重新下发 focus_in。
+    m_controller->setMockTarget(QStringLiteral("mock-editor"), false, 60000);
+    m_controller->onHotkeyPressedAt(2000);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Recording"));
+    m_controller->onHotkeyReleasedAt(2600);
+    QTRY_COMPARE(m_controller->state(), QStringLiteral("Idle"));
+
+    bool sawCompleted = false;
+    for (const QString &line : g_capturedLogs) {
+        if (line.contains(QStringLiteral("\"outcome\":\"completed\""))) {
+            sawCompleted = true;
+        }
+        QVERIFY2(!line.contains(QStringLiteral("\"evt\":\"pairing_warn\"")),
+                 qPrintable(line));
+    }
+    QVERIFY(sawCompleted);
+}
 
 void UiContractTest::sessionTraceFileIsSingleLineAndSelfHealing()
 {

@@ -269,6 +269,17 @@ impl SessionShared {
         self.lag_frames.store(0, Ordering::Relaxed);
     }
 
+    /// 新任务启动时清零统计计数，使 `stats_snapshot` 的 sent/dropped/rejected
+    /// 口径是“本任务”。`frames_submitted` 与 `frames_sent` 必须同批清零，
+    /// 否则 `uplink_backlog()`（两者之差）会失真；`task_started_at` 不在此处动，
+    /// 它由进入 Starting 时的 `set_task` 重新锚定。
+    pub(crate) fn reset_task_counters(&self) {
+        self.frames_submitted.store(0, Ordering::Relaxed);
+        self.frames_sent.store(0, Ordering::Relaxed);
+        self.queue_dropped.store(0, Ordering::Relaxed);
+        self.queue_rejected.store(0, Ordering::Relaxed);
+    }
+
     /// 任务结束时写入服务端 `usage.duration` 折算毫秒；未提供写 -1（不清零历史调用方的判断）。
     pub(crate) fn set_last_task_audio_ms(&self, ms: Option<i64>) {
         self.last_task_audio_ms.store(ms.unwrap_or(-1), Ordering::Relaxed);

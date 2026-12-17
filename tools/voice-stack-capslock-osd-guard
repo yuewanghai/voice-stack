@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep CapsLock mapped to F13 for voice PTT, and hide the Deepin Caps OSD.
+"""Keep the Caps Lock key usable: map it to F13 only while PTT uses F13.
 
 Why a loop instead of a one-shot xmodmap:
 
@@ -10,14 +10,22 @@ Caps_Lock - the PTT key then sends Caps_Lock while settings.json expects F13,
 so holding Caps does nothing at all. A one-shot mapper loses that race and,
 because the process stays alive, never retries.
 
-This guard therefore converges: it reads the wanted mapping from ~/.Xmodmap,
-polls keycode 66, and re-applies only when the live map drifts. Polling is a
-fork of `xmodmap -pke` every few seconds (single-digit milliseconds), which is
-cheaper and far more robust than trying to guess who reset the map.
+This guard therefore converges on every poll:
+
+* settings.json `recording_hotkey == "F13"`  -> keycode 66 = the F13 mapping
+  from ~/.Xmodmap;
+* any other recording hotkey (e.g. Insert)  -> keycode 66 = Caps_Lock again,
+  so the physical Caps Lock key still toggles capitals. Leaving F13 in place
+  would silently make Caps Lock a dead key.
+
+Polling is a fork of `xmodmap -pke` every few seconds (single-digit
+milliseconds), which is cheaper and far more robust than trying to guess who
+reset the map.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -26,6 +34,8 @@ import threading
 import time
 
 HOME = os.path.expanduser("~")
+CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
+SETTINGS_FILE = os.path.join(CONFIG_ROOT, "voice-stack", "settings.json")
 XMODMAP_FILE = os.path.join(HOME, ".Xmodmap")
 CAPS_KEYCODE = 66
 POLL_SECONDS = float(os.environ.get("VOICE_STACK_CAPS_POLL_MS", "3000")) / 1000.0
@@ -37,6 +47,9 @@ FILTER = (
     "member='ShowOSD'"
 )
 
+# 录音键不是 F13 时要恢复成的默认 CapsLock 映射（xmodmap -pke 的原样输出）。
+DEFAULT_CAPS_LOCK = ["Caps_Lock", "NoSymbol", "Caps_Lock"]
+
 _KEYCODE_RE = re.compile(r"^\s*keycode\s+%d\s*=\s*(.+?)\s*$" % CAPS_KEYCODE)
 
 
@@ -47,7 +60,21 @@ def build_env() -> dict[str, str]:
     return env
 
 
-def wanted_mapping() -> list[str] | None:
+def recording_hotkey() -> str:
+    """Read settings.json `recording_hotkey`; missing/broken file -> "" (not F13)."""
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as handle:
+            data = json.load(handle)
+        value = data.get("recording_hotkey")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    except (OSError, ValueError):
+        pass
+    # 缺配置时 addon 会退回 F8；这里按“不是 F13”处理，至少保证 Caps Lock 可用。
+    return ""
+
+
+def xmodmap_file_mapping() -> list[str] | None:
     """Read the wanted symbol list for keycode 66 from ~/.Xmodmap."""
     try:
         with open(XMODMAP_FILE, encoding="utf-8") as handle:
@@ -61,6 +88,13 @@ def wanted_mapping() -> list[str] | None:
     except OSError:
         return None
     return None
+
+
+def wanted_mapping() -> list[str] | None:
+    """Desired keycode 66 mapping for the *current* recording hotkey."""
+    if recording_hotkey() != "F13":
+        return list(DEFAULT_CAPS_LOCK)
+    return xmodmap_file_mapping()
 
 
 def live_mapping(env: dict[str, str]) -> list[str] | None:
@@ -83,12 +117,16 @@ def live_mapping(env: dict[str, str]) -> list[str] | None:
     return None
 
 
-def apply_xmodmap(env: dict[str, str]) -> bool:
-    if not os.path.exists(XMODMAP_FILE):
-        return False
+def apply_mapping(env: dict[str, str], want: list[str]) -> bool:
+    if want == DEFAULT_CAPS_LOCK:
+        argv = ["/usr/bin/xmodmap", "-e", "keycode %d = %s" % (CAPS_KEYCODE, " ".join(want))]
+    else:
+        if not os.path.exists(XMODMAP_FILE):
+            return False
+        argv = ["/usr/bin/xmodmap", XMODMAP_FILE]
     try:
         result = subprocess.run(
-            ["/usr/bin/xmodmap", XMODMAP_FILE],
+            argv,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -112,7 +150,7 @@ def converge_once(env: dict[str, str], *, loud: bool = True) -> bool:
         return False
     if live_mapping(env) == want:
         return True
-    if not apply_xmodmap(env):
+    if not apply_mapping(env, want):
         return False
     time.sleep(0.05)
     ok = live_mapping(env) == want
@@ -122,19 +160,22 @@ def converge_once(env: dict[str, str], *, loud: bool = True) -> bool:
 
 
 def converge_loop(env: dict[str, str]) -> None:
-    want = wanted_mapping()
-    if want is None:
-        return
     failures = 0
     while True:
+        # 每轮重读 settings.json：用户在设置页把录音键在 F13 与非 F13 之间切换后，
+        # 守护要在下一次轮询内收敛到对应映射，而不是等重启。
+        want = wanted_mapping()
+        if want is None:
+            time.sleep(POLL_SECONDS)
+            continue
         if live_mapping(env) == want:
             failures = 0
             time.sleep(POLL_SECONDS)
             continue
-        if apply_xmodmap(env):
+        if apply_mapping(env, want):
             time.sleep(0.05)
             if live_mapping(env) == want:
-                print("caps-f13: mapping re-applied after drift", flush=True)
+                print("caps-f13: mapping re-applied after drift: %s" % " ".join(want), flush=True)
                 failures = 0
                 time.sleep(POLL_SECONDS)
                 continue

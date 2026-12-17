@@ -1,3 +1,23 @@
+voice-stack (5.0.0~alpha13-14) unstable; urgency=medium
+
+  * CapsLock 守护改为热键感知：按 settings.json 的 recording_hotkey 决定 keycode 66
+    的映射。录音键为 F13 时收敛到 ~/.Xmodmap 的 F13 映射；录音键是 Insert/F8 等
+    其他键时还原为 Caps_Lock，物理 Caps Lock 不再变成只发 F13 的死键。切换录音键后
+    下一个 3 秒轮询周期自动收敛，无需重启守护。
+  * voice-stack-status 的 caps 检查两种情况都显示：F13 时比对 ~/.Xmodmap 与实时
+    映射，其他录音键时校验实时映射首符号为 Caps_Lock；失败给出重启守护的提示。
+  * 取消后的 ASR 租约看门狗未停：cancel 分支补 on_stop()，取消后不再误报「租约软
+    到期」并累加 lease_hard_count。
+  * pairing_warn 改为按未配对按下判断：取消/失焦等不发 release 的路径按隐式配对
+    处理（session_end 新增 implicit_total），一次取消后不会让后续每个会话都误报
+    pairing_warn（新增 unpaired 字段，UI 契约测试覆盖）。
+  * asr_stats 的 sent_frames/dropped_frames/queue_rejected 等任务级计数在每个新任务
+    启动时清零，不再按槽位生命周期累计。
+  * UI 未连接时录音键按下/松开不再透传给应用（避免 Insert 切换改写模式），只吞掉
+    该键的按下与对应松开，连接恢复自动清除状态。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 17 Dec 2026 19:15:00 +0800
+
 voice-stack (5.0.0~alpha13-13) unstable; urgency=medium
 
   * 修复 CapsLock 录音键在登录后失效：fcitx5 启动会重设 X 键盘映射，把 ~/.Xmodmap 里

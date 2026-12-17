@@ -1002,6 +1002,9 @@ pub extern "C" fn qwen_asr_dispatch(h: *mut qwen_asr, json: *const c_char, len: 
                 let _ = post4(&inner.shared, Command::Reset);
                 inner.agg.reset_for_task();
                 inner.state = State::Idle;
+                // 停掉租约看门狗：否则它还按上一次续租时刻计时，1–2 秒后误报
+                // “租约软到期”并在硬到期时累加 lease_hard_count。
+                h.watch.on_stop();
                 inner.last_error = None;
                 inner.killed = false;
                 // 采集层掉线时保留 1014 作为 `last_error`，其余 cancel 仍清错误。

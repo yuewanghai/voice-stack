@@ -218,6 +218,10 @@ private:
     quint64 m_probeSessionId = 0;
     quint64 m_probePressCount = 0;
     quint64 m_probeReleaseCount = 0;
+    // 尚未被松键配对的按下数（0/1），以及取消/失焦等“addon 按设计不发 release”
+    // 路径的隐式配对累计。pairing_warn 只看前者，不用两个累计总数相减。
+    quint64 m_probeUnpairedPress = 0;
+    quint64 m_probeImplicitReleases = 0;
     quint64 m_probeDiscardCount = 0;
     quint64 m_probeDeferredDropCount = 0;
     quint64 m_probeError1003Count = 0;
