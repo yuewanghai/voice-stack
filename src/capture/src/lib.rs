@@ -1457,6 +1457,9 @@ fn drain_loop(cap: Arc<Capture>, stop: Arc<AtomicBool>) {
             cap.counters
                 .fed_bytes
                 .fetch_add((n * 2) as u64, Ordering::Relaxed);
+            // 与 flush_ring_to 对齐：实时 drain 成功喂帧也要记下首帧时刻，
+            // 否则 capture_stats.first_fed_ms 在生产路径恒为 -1。
+            cap.note_first_fed();
             first_fed = true;
             last_fed_at = std::time::Instant::now();
         } else {

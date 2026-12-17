@@ -1185,8 +1185,10 @@ pub extern "C" fn qwen_asr_stats(h: *mut qwen_asr, buf: *mut c_char, len: *mut u
 \"preroll_frames\":{preroll},\"queue_dropped\":{},\"tasks_done\":{done},\
 \"tasks_failed\":{failed},\"lease_suspect\":{},\"lease_late_count\":{},\"lease_hard_count\":{},\"prewarm_ready\":{},\"first_uplink_ms\":{},\"last_error\":\"{}\",\"last_error_code\":{err_code}}}",
             st.frames_sent,
-            st.rtt_ms,
+            // 顺序必须与格式串一致：dropped_frames 在前、rtt_ms 在后。
+            // 之前这两个参数互换，导致日志里 dropped_frames 恒等于 RTT、rtt_ms 恒为 0。
             st.queue_dropped + st.queue_rejected,
+            st.rtt_ms,
             st.queue_dropped,
             h.watch.suspect.load(Ordering::Relaxed) as u8,
             h.watch.late_count.load(Ordering::Relaxed),
@@ -1262,13 +1264,34 @@ mod watchdog_tests {
             serde_json::from_slice(&exact[..need - 1]).expect("stats JSON");
         assert!(v.get("lag_ms").is_some());
 
-        let mut short = vec![0xAAu8; need - 1];
+        // 字段与值必须一一对应：rtt_ms 来自 RTT，dropped_frames = dropped + rejected。
+        {
+            let guard = unsafe { (*h).inner.lock().unwrap() };
+            guard.shared.set_rtt_ms(41);
+            guard.shared.bump_queue_dropped();
+            guard.shared.bump_queue_rejected();
+            guard.shared.bump_queue_rejected();
+        }
+        // 数字多一位后文本变长，先按 null 查询拿到新的 need 再分配。
+        let mut need2 = 0usize;
+        assert_eq!(qwen_asr_stats(h, std::ptr::null_mut(), &mut need2), 0);
+        let mut buf2 = vec![0u8; need2];
+        let mut len2 = need2;
+        assert_eq!(qwen_asr_stats(h, buf2.as_mut_ptr() as *mut c_char, &mut len2), 0);
+        assert_eq!(len2, need2);
+        let v: serde_json::Value =
+            serde_json::from_slice(&buf2[..need2 - 1]).expect("stats JSON");
+        assert_eq!(v["rtt_ms"].as_u64(), Some(41), "rtt_ms 应原样上报 RTT");
+        assert_eq!(v["dropped_frames"].as_u64(), Some(3), "dropped_frames = dropped + rejected");
+        assert_eq!(v["queue_dropped"].as_u64(), Some(1));
+
+        let mut short = vec![0xAAu8; need2 - 1];
         let mut short_len = short.len();
         assert_eq!(
             qwen_asr_stats(h, short.as_mut_ptr() as *mut c_char, &mut short_len),
             0
         );
-        assert_eq!(short_len, need, "容量不足时回填完整 need");
+        assert_eq!(short_len, need2, "容量不足时回填完整 need");
         assert!(short.iter().all(|b| *b == 0xAA), "容量不足时不得写 buf");
 
         qwen_asr_destroy(h);

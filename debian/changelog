@@ -1,3 +1,14 @@
+voice-stack (5.0.0~alpha13-15) unstable; urgency=medium
+
+  * 修复 qwen_asr_stats 的 JSON 参数错位：dropped_frames 之前拿到的是 RTT
+    （日志里每场恒为 41–43），rtt_ms 拿到的是 queue_dropped+queue_rejected
+    （恒为 0）；现按字段语义归位，并在 Rust 单测里断言三个字段的取值。
+  * 修复 capture 实时 drain 路径未调用 note_first_fed：capture_stats 的
+    first_fed_ms 在生产路径恒为 -1；现与 flush_ring_to 对齐，首帧成功喂入
+    即记录。
+
+ -- yuewanghai <yuewanghai@users.noreply.github.com>  Thu, 17 Dec 2026 23:58:00 +0800
+
 voice-stack (5.0.0~alpha13-14) unstable; urgency=medium
 
   * CapsLock 守护改为热键感知：按 settings.json 的 recording_hotkey 决定 keycode 66
